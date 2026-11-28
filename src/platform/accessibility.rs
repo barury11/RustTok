@@ -30,7 +30,10 @@ use windows::{
         UI::{
             Accessibility::*,
             HiDpi::GetDpiForWindow,
-            WindowsAndMessaging::{GetForegroundWindow, IsIconic, PostMessageW, WM_APP},
+            WindowsAndMessaging::{
+                GUITHREADINFO, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId,
+                IsIconic, PostMessageW, WM_APP,
+            },
         },
     },
     core::{
@@ -219,6 +222,40 @@ struct Tree {
 
 type SharedTree = Arc<Mutex<Tree>>;
 
+/// UIA may query us on a COM/RPC worker. GetFocus would inspect that worker's
+/// input queue, so explicitly ask for the input queue belonging to our HWND.
+fn thread_keyboard_focus(hwnd: isize) -> Option<isize> {
+    if hwnd == 0 {
+        return None;
+    }
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: These read-only OS queries accept an HWND without dereferencing
+    // application memory. No snapshot lock is held across the calls.
+    unsafe {
+        let thread = GetWindowThreadProcessId(hwnd, None);
+        if thread == 0 {
+            return None;
+        }
+        let mut info = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        GetGUIThreadInfo(thread, &mut info).ok()?;
+        (!info.hwndFocus.0.is_null()).then_some(info.hwndFocus.0 as isize)
+    }
+}
+
+fn native_window_has_keyboard_focus(hwnd: isize) -> bool {
+    if hwnd == 0 {
+        return false;
+    }
+    // SAFETY: Read-only system state; this runs outside the snapshot lock.
+    let foreground = unsafe { GetForegroundWindow() }.0 as isize;
+    // A WebView2 child or modal control can own keyboard focus while the native
+    // root remains foreground. In that case its own provider reports focus.
+    foreground == hwnd && thread_keyboard_focus(hwnd) == Some(hwnd)
+}
+
 #[derive(Clone)]
 struct Node {
     tree: SharedTree,
@@ -237,20 +274,51 @@ impl Node {
     }
 
     fn post(&self, message: u32, action: usize) -> Result<()> {
-        let hwnd = HWND(self.state()?.hwnd as *mut _);
+        let hwnd = {
+            // Recheck membership on every invocation, not just when the client
+            // first obtained its retained IInvokeProvider/RangeValue interface.
+            let tree = self.state()?;
+            let root_focus = self.id == 0 && action == 0 && message == ACCESSIBILITY_FOCUS_MESSAGE;
+            let same_control = action_from_id(action).map(id_from_action) == Some(self.id);
+            if !matches!(
+                message,
+                ACCESSIBILITY_ACTION_MESSAGE | ACCESSIBILITY_FOCUS_MESSAGE
+            ) || (!root_focus && !same_control)
+            {
+                return Err(Error::from_hresult(E_INVALIDARG));
+            }
+            HWND(tree.hwnd as *mut _)
+        };
         // SAFETY: The live tree is registered for this HWND; only integer action
-        // data is posted, and the UI thread owns actual application mutations.
+        // data is posted after releasing the lock. The UI thread owns actual
+        // application mutations and validates the action against current mode.
         unsafe { PostMessageW(Some(hwnd), message, WPARAM(action), LPARAM(0)) }
     }
 
+    fn focused_native_id(&self) -> Result<Option<usize>> {
+        let hwnd = { self.state()?.hwnd };
+        if !native_window_has_keyboard_focus(hwnd) {
+            return Ok(None);
+        }
+        // Revalidate lifetime/membership after the unlocked Windows queries.
+        let tree = self.state()?;
+        let id = tree
+            .focus
+            .filter(|id| tree.children.iter().any(|child| child.id == *id));
+        Ok(Some(id.unwrap_or(0)))
+    }
+
     fn property(&self, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
+        if property == UIA_HasKeyboardFocusPropertyId {
+            return Ok(VARIANT::from(self.focused_native_id()? == Some(self.id)));
+        }
+        if property == UIA_IsOffscreenPropertyId {
+            let hwnd = { HWND(self.state()?.hwnd as *mut _) };
+            // SAFETY: Read-only OS query after releasing the snapshot lock.
+            return Ok(VARIANT::from(unsafe { IsIconic(hwnd).as_bool() }));
+        }
         let tree = self.state()?;
         let child = tree.children.iter().find(|element| element.id == self.id);
-        let hwnd = HWND(tree.hwnd as *mut _);
-        // SAFETY: These are read-only queries of the window owned by the tree.
-        let foreground = unsafe { GetForegroundWindow() == hwnd };
-        // SAFETY: IsIconic does not dereference application memory.
-        let offscreen = unsafe { IsIconic(hwnd).as_bool() };
         let value = match property {
             UIA_NamePropertyId => {
                 VARIANT::from(child.map_or("RustTok", |element| element.name.as_str()))
@@ -274,10 +342,6 @@ impl Node {
             | UIA_IsContentElementPropertyId
             | UIA_IsEnabledPropertyId => VARIANT::from(true),
             UIA_IsKeyboardFocusablePropertyId => VARIANT::from(true),
-            UIA_HasKeyboardFocusPropertyId => {
-                VARIANT::from(foreground && tree.focus.unwrap_or(0) == self.id)
-            }
-            UIA_IsOffscreenPropertyId => VARIANT::from(offscreen),
             UIA_IsPasswordPropertyId => VARIANT::from(false),
             UIA_AcceleratorKeyPropertyId => {
                 VARIANT::from(child.map_or("", |element| element.accelerator))
@@ -579,14 +643,12 @@ impl RawRoot_Impl for RootProvider_Impl {
     }
 
     unsafe fn GetFocus(&self, out: *mut *mut c_void) -> HRESULT {
-        let value = self.node.state().map(|tree| {
-            // SAFETY: This read-only HWND query does not access application data.
-            if unsafe { GetForegroundWindow() }.0 as isize != tree.hwnd {
-                return None;
-            }
-            Some(fragment(&self.node.tree, tree.focus.unwrap_or(0)))
-        });
-        // SAFETY: No focus outside this window is represented as S_OK plus NULL.
+        let value = self
+            .node
+            .focused_native_id()
+            .map(|id| id.map(|id| fragment(&self.node.tree, id)));
+        // SAFETY: Focus in another HWND, including our WebView child, is
+        // represented as S_OK plus NULL instead of stale native-control focus.
         unsafe { write_interface(out, value) }
     }
 }
@@ -945,7 +1007,7 @@ mod tests {
         let simple: IRawElementProviderSimple = child.cast()?;
         // SAFETY: The button exposes an Invoke pattern through a live interface.
         let invoke = unsafe { simple.GetPatternProvider(UIA_InvokePatternId)? };
-        let _: IInvokeProvider = invoke.cast()?;
+        let invoke: IInvokeProvider = invoke.cast()?;
         absent = std::ptr::dangling_mut();
         // SAFETY: Unsupported patterns must write NULL despite S_OK. The output
         // pointer starts non-null to detect missing initialization.
@@ -963,7 +1025,39 @@ mod tests {
             unsafe { slider_simple.GetPatternProvider(UIA_RangeValuePatternId)? }.cast()?;
         // SAFETY: Querying a live range provider reads its owned snapshot.
         assert_eq!(unsafe { range.Value()? }, 50.0);
-        tree.lock().expect("test tree lock").alive = false;
+        tree.lock().expect("test tree lock").children.clear();
+        // SAFETY: These retained interfaces were valid before the UI switched
+        // mode. Hidden controls must fail before posting any action to HWND.
+        let stale_invoke = unsafe { invoke.Invoke() };
+        assert_eq!(
+            stale_invoke.expect_err("removed button").code(),
+            unavailable().code()
+        );
+        // SAFETY: A removed slider must reject writes as well as reads.
+        let stale_slider = unsafe { range.SetValue(75.0) };
+        assert_eq!(
+            stale_slider.expect_err("removed slider").code(),
+            unavailable().code()
+        );
+        // SAFETY: Old fragment references must not move focus to hidden nodes.
+        let stale_focus = unsafe { child.SetFocus() };
+        assert_eq!(
+            stale_focus.expect_err("removed focus target").code(),
+            unavailable().code()
+        );
+        {
+            let mut state = tree.lock().expect("test tree lock");
+            // Restore a valid member before disconnecting, so the lifetime
+            // assertion below is independent of stale-node membership checks.
+            state.children.push(Element {
+                id: VOLUME_ID,
+                name: "Volume".into(),
+                accelerator: "",
+                bounds: Rect::default(),
+                value: Some(50.0),
+            });
+            state.alive = false;
+        }
         // SAFETY: A disconnected object must return unavailable while retained
         // external COM references still exist; it must never access an App.
         let disconnected = unsafe { range.Value() };
@@ -971,6 +1065,116 @@ mod tests {
             disconnected.expect_err("disconnected provider").code(),
             unavailable().code()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn keyboard_focus_uses_the_owner_queue_and_does_not_claim_child_focus() -> Result<()> {
+        use windows::{
+            Win32::UI::{
+                Input::KeyboardAndMouse::SetFocus,
+                WindowsAndMessaging::{
+                    CreateWindowExW, DestroyWindow, WS_CHILD, WS_EX_TOOLWINDOW, WS_POPUP,
+                    WS_VISIBLE,
+                },
+            },
+            core::w,
+        };
+
+        struct TestWindow(HWND);
+        impl Drop for TestWindow {
+            fn drop(&mut self) {
+                // SAFETY: The test creates and destroys this parent on one
+                // thread; destroying it also destroys its owned child HWND.
+                let _ = unsafe { DestroyWindow(self.0) };
+            }
+        }
+
+        // SAFETY: Built-in STATIC windows have no application callbacks. The
+        // offscreen tool window keeps this focus test out of the user's layout.
+        let owner = TestWindow(unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!("RustTok UIA focus test"),
+                WS_POPUP | WS_VISIBLE,
+                -30000,
+                -30000,
+                32,
+                32,
+                None,
+                None,
+                None,
+                None,
+            )?
+        });
+        // SAFETY: This child belongs to the live test parent on the same thread.
+        let child = unsafe {
+            CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!("Embedded focus owner"),
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                16,
+                16,
+                Some(owner.0),
+                None,
+                None,
+                None,
+            )?
+        };
+        let owner_handle = owner.0.0 as isize;
+        // SAFETY: SetFocus runs on the window-owning thread. Its return value
+        // represents the *previous* focus and can be NULL on successful focus.
+        let _ = unsafe { SetFocus(Some(owner.0)) };
+        let root_focus = std::thread::spawn(move || thread_keyboard_focus(owner_handle))
+            .join()
+            .expect("focus observer did not panic");
+        assert_eq!(root_focus, Some(owner_handle));
+
+        // SAFETY: Switch keyboard focus to a child as WebView2 does, leaving
+        // the custom-drawn parent's retained selected control unchanged.
+        let _ = unsafe { SetFocus(Some(child)) };
+        let child_focus = std::thread::spawn(move || thread_keyboard_focus(owner_handle))
+            .join()
+            .expect("focus observer did not panic");
+        assert_eq!(child_focus, Some(child.0 as isize));
+        let tree = Arc::new(Mutex::new(Tree {
+            hwnd: owner_handle,
+            alive: true,
+            bounds: Rect::default(),
+            description: String::new(),
+            focus: Some(8),
+            children: vec![Element {
+                id: 8,
+                name: "Retained native playback button".into(),
+                accelerator: "",
+                bounds: Rect::default(),
+                value: None,
+            }],
+        }));
+        let observer_tree = tree.clone();
+        let native_has_focus = std::thread::spawn(move || {
+            let node = Node {
+                tree: observer_tree,
+                id: 8,
+            };
+            bool::try_from(&node.property(UIA_HasKeyboardFocusPropertyId)?)
+        })
+        .join()
+        .expect("UIA property observer did not panic")?;
+        assert!(!native_has_focus);
+
+        let provider: IRawElementProviderFragmentRoot = root(&tree).cast()?;
+        let mut focused = std::ptr::dangling_mut::<c_void>();
+        // SAFETY: The official UIA vtable sees a live provider and writable
+        // output storage; child focus must return S_OK and initialize NULL.
+        let status = unsafe { (provider.vtable().GetFocus)(provider.as_raw(), &mut focused) };
+        assert_eq!(status, S_OK);
+        assert!(focused.is_null());
+        assert_eq!(thread_keyboard_focus(0), None);
         Ok(())
     }
 }

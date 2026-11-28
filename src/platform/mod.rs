@@ -380,6 +380,7 @@ struct Options {
     smoke_online_site: bool,
     smoke_online_external: bool,
     browser_capture: Option<PathBuf>,
+    smoke_hold_ms: u64,
 }
 impl Options {
     fn parse() -> Result<Self> {
@@ -434,6 +435,13 @@ impl Options {
                             .into(),
                     )
                 }
+                "--smoke-hold-ms" => {
+                    options.smoke_hold_ms = args
+                        .next()
+                        .and_then(|value| value.to_str().and_then(|s| s.parse::<u64>().ok()))
+                        .filter(|&value| value <= 5000)
+                        .ok_or_else(|| fail("--smoke-hold-ms wymaga liczby od 0 do 5000."))?;
+                }
                 other if other.starts_with("--") => {
                     return Err(fail(format!("Nieznana opcja: {other}")));
                 }
@@ -443,6 +451,11 @@ impl Options {
         if options.online && (!options.inputs.is_empty() || options.smoke_ui) {
             return Err(fail(
                 "Tryb online i testy lokalnego odtwarzacza uruchamiaj osobno.",
+            ));
+        }
+        if options.smoke_hold_ms != 0 && (!options.smoke || !options.online) {
+            return Err(fail(
+                "--smoke-hold-ms jest dostępne tylko w testach panelu online.",
             ));
         }
         if (options.smoke_online || options.smoke_online_site) && !cfg!(feature = "online") {
@@ -521,6 +534,7 @@ struct Application {
     last_accessibility_update: Instant,
     last_accessibility_focus: Option<UiAction>,
     external_dispatched: bool,
+    smoke_finished_at: Option<Instant>,
     #[cfg(feature = "online")]
     online_smoke: online_app::OnlineSmoke,
 }
@@ -584,6 +598,7 @@ impl Application {
             last_accessibility_update: started,
             last_accessibility_focus: None,
             external_dispatched: false,
+            smoke_finished_at: None,
             #[cfg(feature = "online")]
             online_smoke: online_app::OnlineSmoke::default(),
         };
@@ -876,6 +891,23 @@ impl Application {
     }
 
     fn action(&mut self, action: UiAction) -> Result<()> {
+        // UIA clients can retain a provider after its control disappears. The
+        // application enforces this invariant even for queued/stale Invokes.
+        if self.view.online.is_some()
+            && matches!(
+                action,
+                UiAction::Previous
+                    | UiAction::Next
+                    | UiAction::Select(_)
+                    | UiAction::TogglePlayback
+                    | UiAction::ToggleMute
+                    | UiAction::ToggleBookmark
+                    | UiAction::Seek(_)
+                    | UiAction::Volume(_)
+            )
+        {
+            return Ok(());
+        }
         if !matches!(action, UiAction::Seek(_) | UiAction::Volume(_)) {
             self.cancel_slider_drag();
         }
@@ -1241,9 +1273,7 @@ impl Application {
                     && self.started.elapsed()
                         > Duration::from_secs(if self.options.online { 75 } else { 30 })
                 {
-                    return Err(fail(
-                        "Test uruchomienia przekroczył limit czasu bez oczekiwanego wyniku.",
-                    ));
+                    return Err(fail(self.smoke_timeout_message()));
                 }
                 self.tick_online()?;
                 if self.view.online.is_none()

@@ -63,6 +63,7 @@ struct Shared {
     terminal: Cell<bool>,
     wake_pending: Cell<bool>,
     diagnostic: bool,
+    fixture_navigation_pending: Cell<bool>,
     started: Instant,
     navigation_started: Cell<Option<Instant>>,
     navigation_id: Cell<u64>,
@@ -197,6 +198,7 @@ impl BrowserHost {
             terminal: Cell::new(false),
             wake_pending: Cell::new(false),
             diagnostic,
+            fixture_navigation_pending: Cell::new(false),
             started: Instant::now(),
             navigation_started: Cell::new(None),
             navigation_id: Cell::new(0),
@@ -342,6 +344,7 @@ impl BrowserHost {
         if self.shared.terminal.get() {
             return Err(fail("Panel wymaga ponownego uruchomienia."));
         }
+        self.shared.fixture_navigation_pending.set(false);
         let core = self.shared.core.borrow().clone();
         if let Some(core) = core {
             let wide = utf16(&url);
@@ -460,8 +463,22 @@ impl BrowserHost {
         self.require_diagnostic()?;
         let html = utf16(DIAGNOSTIC_HTML);
         let core = self.core()?;
+        // NavigateToString commits about:blank, but NavigationStarting can
+        // carry a data:text/html URI containing the encoded supplied string.
+        // Permit that one internal navigation only; never relax production or
+        // public-page diagnostic navigation to arbitrary data URLs.
+        self.shared.fixture_navigation_pending.set(true);
+        self.shared.navigation_started.set(Some(Instant::now()));
+        self.shared.snapshot.borrow_mut().loading = true;
         // SAFETY: fixed diagnostic HTML is not reachable from website messages.
-        unsafe { core.NavigateToString(PCWSTR(html.as_ptr())) }
+        let result = unsafe { core.NavigateToString(PCWSTR(html.as_ptr())) };
+        if result.is_err() {
+            self.shared.fixture_navigation_pending.set(false);
+            self.shared.navigation_started.set(None);
+            self.shared.snapshot.borrow_mut().loading = false;
+        }
+        self.shared.wake();
+        result
     }
 
     pub fn run_diagnostic_probe(&self) -> Result<()> {
@@ -582,13 +599,22 @@ fn install_controller(shared: &Rc<Shared>, controller: &ICoreWebView2Controller)
             let Some(args) = args else { return Ok(()) };
             let Some(shared) = live(&weak) else { return args.SetCancel(true) };
             let uri = read_com_string(|out| args.Uri(out))?;
+            let fixture = fixture_navigation_allowed(
+                &uri, shared.diagnostic, shared.fixture_navigation_pending.get(),
+            );
             let safe = crate::online::validate_navigation_url(&uri).is_ok()
-                || (shared.diagnostic && uri == "about:blank");
+                || (shared.diagnostic && uri == "about:blank") || fixture;
             if !safe {
                 args.SetCancel(true)?;
-                shared.event(BrowserEvent::Notice("Zablokowano nawigację poza bezpieczne adresy HTTPS. Użyj oficjalnej strony w przeglądarce, jeśli wymaga innej aplikacji.".to_owned()));
+                let message = if shared.diagnostic {
+                    format!("Diagnostyka: zablokowany schemat nawigacji {:?}.", uri.chars().take(80).collect::<String>())
+                } else {
+                    "Zablokowano nawigację poza bezpieczne adresy HTTPS. Użyj oficjalnej strony w przeglądarce, jeśli wymaga innej aplikacji.".to_owned()
+                };
+                shared.event(BrowserEvent::Notice(message));
                 return Ok(());
             }
+            if fixture { shared.fixture_navigation_pending.set(false); }
             let mut id = 0;
             args.NavigationId(&mut id)?;
             shared.navigation_id.set(id);
@@ -815,8 +841,44 @@ fn update_page_state(shared: &Shared, core: &ICoreWebView2) {
     shared.wake();
 }
 
+fn fixture_navigation_allowed(uri: &str, diagnostic: bool, pending: bool) -> bool {
+    if !diagnostic || !pending || uri.len() > crate::online::MAX_URL_BYTES {
+        return false;
+    }
+    let Some((header, _)) = uri.split_once(',') else {
+        return false;
+    };
+    let mime = header.split(';').next().unwrap_or_default();
+    mime.eq_ignore_ascii_case("data:text/html")
+}
+
 const DIAGNOSTIC_HTML: &str = r#"<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="color-scheme" content="dark"><title>RustTok WebView2 smoke</title><style>body{margin:0;background:#101116;color:#f3f4f7;font:20px system-ui;display:grid;place-content:center;min-height:100vh}article{padding:40px;border:1px solid #30333e;border-radius:20px}h1{color:#39eadb;margin-top:0}button{font:inherit;background:#39eadb;color:#101116;border:0;border-radius:9px;padding:12px 22px}p{color:#b9becc}</style><article data-rusttok="fixture"><h1>RustTok · WebView2</h1><p>Widok online działa. To lokalna strona diagnostyczna.</p><button id="probe" type="button">Sprawdź interakcję</button><p id="result">0</p></article><script>document.querySelector('#probe').addEventListener('click',()=>{const p=document.querySelector('#result');p.textContent=String(Number(p.textContent)+1)})</script></html>"#;
 
 const DIAGNOSTIC_PROBE: &str = r#"(()=>{const b=document.querySelector('#probe'),r=document.querySelector('#result');if(b)b.click();const count=Number(r?.textContent);return{passed:document.title==='RustTok WebView2 smoke'&&!!document.querySelector('[data-rusttok="fixture"]')&&count===1,title:document.title,button_count:count,width:innerWidth,height:innerHeight}})()"#;
 
-const PUBLIC_PAGE_PROBE: &str = r#"(()=>({kind:'public_page',title:document.title,url:location.href,readyState:document.readyState,videoElements:document.querySelectorAll('video').length,bodyExcerpt:(document.body?.innerText||'').slice(0,600)}))()"#;
+const PUBLIC_PAGE_PROBE: &str = r#"(()=>({kind:'public_page',title:document.title,url:location.href,readyState:document.readyState,videoElements:document.querySelectorAll('video').length,videos:Array.from(document.querySelectorAll('video')).slice(0,3).map(v=>({readyState:v.readyState,networkState:v.networkState,paused:v.paused,muted:v.muted,currentTime:v.currentTime,duration:Number.isFinite(v.duration)?v.duration:null,width:v.videoWidth,height:v.videoHeight,error:v.error?.code??null})),bodyExcerpt:(document.body?.innerText||'').slice(0,600)}))()"#;
+
+#[cfg(test)]
+mod tests {
+    use super::fixture_navigation_allowed;
+
+    #[test]
+    fn internal_html_permission_never_applies_to_production_or_public_navigation() {
+        for uri in [
+            "data:text/html,<p>fixture</p>",
+            "data:text/html;charset=utf-8;base64,SGk=",
+        ] {
+            assert!(fixture_navigation_allowed(uri, true, true));
+            assert!(!fixture_navigation_allowed(uri, false, true));
+            assert!(!fixture_navigation_allowed(uri, true, false));
+        }
+        for uri in [
+            "data:text/html-evil,content",
+            "data:application/javascript,alert(1)",
+            "data:text/html",
+            "https://www.tiktok.com/",
+        ] {
+            assert!(!fixture_navigation_allowed(uri, true, true));
+        }
+    }
+}

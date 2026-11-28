@@ -13,6 +13,7 @@ pub(super) struct OnlineSmoke {
     probe: Option<serde_json::Value>,
     runtime_version: String,
     captured: bool,
+    last_observation: Option<String>,
 }
 
 impl Application {
@@ -122,6 +123,9 @@ impl Application {
     }
 
     fn online_failed(&mut self, message: String, missing_runtime: bool) {
+        if self.options.smoke {
+            eprintln!("RustTok online state: {message}");
+        }
         #[cfg(feature = "online")]
         {
             self.browser.take();
@@ -269,6 +273,24 @@ impl Application {
         };
         let events = browser.drain_events();
         let snapshot = browser.snapshot();
+        if self.options.smoke_online || self.options.smoke_online_site {
+            let compact = |value: &str| value.chars().take(160).collect::<String>();
+            let observation = format!(
+                "phase={} cycle={} ready={} loading={} title={:?} source={:?} requested={:?} error={:?}",
+                self.online_smoke.phase,
+                self.online_smoke.cycles,
+                snapshot.ready,
+                snapshot.loading,
+                snapshot.title,
+                compact(&snapshot.url),
+                compact(&snapshot.requested_url),
+                snapshot.error
+            );
+            if self.online_smoke.last_observation.as_ref() != Some(&observation) {
+                eprintln!("RustTok online diagnostic: {observation}");
+                self.online_smoke.last_observation = Some(observation);
+            }
+        }
         if let Some(message) = snapshot.error.clone() {
             if self.options.smoke && !self.options.smoke_online_fallback {
                 return Err(fail(message));
@@ -330,7 +352,12 @@ impl Application {
                         .and_then(|i| actions.get(i).copied())
                         .or(Some(UiAction::ShowLocal));
                 }
-                BrowserEvent::Notice(message) => self.view.status = message,
+                BrowserEvent::Notice(message) => {
+                    if self.options.smoke {
+                        eprintln!("RustTok online diagnostic notice: {message}");
+                    }
+                    self.view.status = message;
+                }
                 BrowserEvent::DiagnosticComplete(result) => self.diagnostic_complete(result)?,
                 BrowserEvent::CaptureComplete(result) => {
                     result.map_err(fail)?;
@@ -345,6 +372,21 @@ impl Application {
     }
 
     pub(super) fn tick_online(&mut self) -> Result<()> {
+        if self.smoke_finished_at.is_some() {
+            self.dirty = true;
+            return Ok(());
+        }
+        if self.options.smoke
+            && self.options.online
+            && !self.options.smoke_online_fallback
+            && let Some(view) = &self.view.online
+            && matches!(
+                view.status,
+                OnlineStatus::Failed | OnlineStatus::RuntimeMissing
+            )
+        {
+            return Err(fail(&view.message));
+        }
         #[cfg(feature = "online")]
         if let Some(browser) = &self.browser {
             browser.check_timeout();
@@ -354,6 +396,22 @@ impl Application {
             self.dirty = true;
         }
         Ok(())
+    }
+
+    pub(super) fn smoke_timeout_message(&self) -> String {
+        let mut message =
+            "Test uruchomienia przekroczył limit czasu bez oczekiwanego wyniku.".to_owned();
+        if let Some(view) = &self.view.online {
+            message.push_str(&format!(
+                " Stan panelu: {:?}; {}.",
+                view.status, view.message
+            ));
+        }
+        #[cfg(feature = "online")]
+        if let Some(observation) = &self.online_smoke.last_observation {
+            message.push_str(observation);
+        }
+        message
     }
 
     #[cfg(feature = "online")]
@@ -446,6 +504,10 @@ impl Application {
         if !self.options.smoke || !self.options.online {
             return Ok(());
         }
+        if let Some(finished) = self.smoke_finished_at {
+            self.closing = finished.elapsed() >= Duration::from_millis(self.options.smoke_hold_ms);
+            return Ok(());
+        }
         #[cfg(feature = "online")]
         let complete = self.options.smoke_online_fallback || self.online_smoke.phase >= 4;
         #[cfg(not(feature = "online"))]
@@ -518,7 +580,8 @@ impl Application {
             )
             .map_err(|e| fail(e.to_string()))?;
         }
-        self.closing = true;
+        self.smoke_finished_at = Some(Instant::now());
+        self.closing = self.options.smoke_hold_ms == 0;
         Ok(())
     }
 }
