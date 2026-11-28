@@ -19,6 +19,14 @@ See the exact commit's [Actions run](https://github.com/barury11/RustTok/actions
 
 The public video linked by TikTok's own embed documentation returned a readable page and the actual Rust parser extracted its video metadata. Requests for the returned CDN file were denied with HTTP 403, including a retry with matched user-agent headers. This verifies page parsing only. See `integration.md` for the URL and method, without retaining expiring signed CDN URLs or response bodies.
 
+A bounded follow-up tried three additional media URLs already published in that page's H.264 bitrate list, with the matching user agent and public-page Referer. Two returned HTTP 403 HTML; the third redirected to TikTok's `/404` page. The page had no download address. No usable video fallback was verified.
+
+## Regressions discovered by native verification
+
+The first Windows run passed 33 native unit tests and both application launch/playback checks, then correctly failed the explicit cached-media regression: a path containing spaces and Polish characters could not be opened through its percent-encoded file URL. The player now converts only local file URLs to native Windows UTF-16 paths at the Media Foundation boundary; signed HTTPS sources remain unchanged. The cache regression remains a required step.
+
+Actual frame captures also exposed Media Foundation clearing UI pixels outside the video destination. Composition now transfers video first and repaints the surrounding interface in one Direct2D batch. The smoke script checks a stable background pixel in both the empty and playing frames, and requires at least eight successful video transfers. Runtime reports and captures in each run remain the authoritative result for these fixes.
+
 ## Desktop acceptance checklist
 
 - Play/pause, seek, volume, looping, and navigation with local 16:9 and 9:16 files.

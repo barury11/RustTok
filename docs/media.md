@@ -25,6 +25,8 @@ When a frame is available, composite the interface and transfer the frame into t
 
 `load()` starts asynchronous loading. The application owns playback intent and calls `play()` when appropriate. A `CANPLAY` callback must not override a user-requested pause. Use `error_description()` for user-facing errors; it intentionally omits source URLs and credentials.
 
+Local sources retain file URLs in the application model. At the Media Foundation boundary, the player converts these URLs to native UTF-16 file paths before calling `SetSource`. This avoids a Windows resolver failure observed with percent-encoded spaces and Polish characters in cached paths. HTTPS URLs, including signed query strings, are passed unchanged. Decoded NUL characters are rejected.
+
 ## Validation boundaries
 
 Building for Windows verifies the generated COM signatures and Windows dependency features. It does not establish that a particular GPU, codec or remote URL works. Run desktop playback checks for local H.264/AAC MP4, remote HTTPS media, pause/seek/end-of-media, resize, minimize/restore and repeated source switches. Measure CPU, GPU, working set and frame presentation with actual playback.
@@ -41,3 +43,4 @@ Windows N installations need the Media Feature Pack. The Media Engine reference 
 - [TransferVideoFrame behavior](https://learn.microsoft.com/en-us/windows/win32/api/mfmediaengine/nf-mfmediaengine-imfmediaengine-transfervideoframe)
 - [Media Engine event contract](https://learn.microsoft.com/en-us/windows/win32/api/mfmediaengine/ne-mfmediaengine-mf_media_engine_event)
 - [Load and SetSource behavior](https://learn.microsoft.com/en-us/windows/win32/api/mfmediaengine/nf-mfmediaengine-imfmediaengine-load)
+- [Source resolver accepts native local file names](https://learn.microsoft.com/en-us/windows/win32/api/mfidl/nf-mfidl-imfsourceresolver-createobjectfromurl)

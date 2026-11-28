@@ -2,6 +2,10 @@
 
 Natywny klient wideo dla Windows, napisany w Ruście, z własnym interfejsem Direct2D i importerem publicznych linków TikToka.
 
+![Rzeczywisty interfejs RustTok uruchomiony na Windows](docs/screenshots/ui.png)
+
+Zrzut pochodzi z uruchomionej aplikacji i jej renderera Direct3D/Direct2D.
+
 **Stan wersji 0.1:** aplikacja obsługuje lokalne filmy, playlisty JSON, bezpośrednie źródła HTTPS oraz odczyt publicznych stron TikToka. Nie obsługuje logowania do konta, spersonalizowanego „Dla Ciebie”, obserwowania, komentarzy ani publikowania. Oficjalne Display API nie udostępnia tych funkcji ani bezpośrednich plików wideo. Dostępność publicznego filmu zależy także od odpowiedzi TikTok CDN — poprawny import metadanych nie gwarantuje odtwarzania.
 
 ## Uruchomienie

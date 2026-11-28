@@ -35,7 +35,9 @@ use windows::{
                 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
                 SetProcessDpiAwarenessContext,
             },
-            Input::KeyboardAndMouse::{GetKeyState, SetFocus, VK_CONTROL, VK_SHIFT},
+            Input::KeyboardAndMouse::{
+                GetCapture, GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_SHIFT,
+            },
             Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP},
             WindowsAndMessaging::*,
         },
@@ -75,6 +77,9 @@ enum Event {
     },
     Move(f32, f32),
     Click(f32, f32),
+    Release(f32),
+    CaptureChanged,
+    CancelPointer,
     Wheel(i16, f32),
     Drop(Vec<String>),
     Media(u32),
@@ -188,6 +193,18 @@ unsafe extern "system" fn window_proc(
                 WM_LBUTTONDOWN => {
                     let _ = SetFocus(Some(hwnd));
                     events.push(Event::Click(x, y));
+                    return LRESULT(0);
+                }
+                WM_LBUTTONUP => {
+                    events.push(Event::Release(x));
+                    return LRESULT(0);
+                }
+                WM_CAPTURECHANGED => {
+                    events.push(Event::CaptureChanged);
+                    return LRESULT(0);
+                }
+                WM_CANCELMODE => {
+                    events.push(Event::CancelPointer);
                     return LRESULT(0);
                 }
                 WM_MOUSEWHEEL => {
@@ -372,6 +389,35 @@ impl Options {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SliderTarget {
+    Seek,
+    Volume,
+}
+
+impl SliderTarget {
+    fn action(self, fraction: f32) -> UiAction {
+        match self {
+            Self::Seek => UiAction::Seek(fraction),
+            Self::Volume => UiAction::Volume(fraction),
+        }
+    }
+
+    fn fraction_at(self, x_dip: f32, layout: &Layout) -> f32 {
+        let track = match self {
+            Self::Seek => layout.progress,
+            Self::Volume => layout.volume,
+        };
+        ((x_dip - track.left) / track.width().max(1.0)).clamp(0.0, 1.0)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct SliderDrag {
+    target: SliderTarget,
+    fraction: f32,
+}
+
 struct Application {
     // Fields drop in declaration order: callback owners before device/window.
     worker: IoWorker,
@@ -402,7 +448,9 @@ struct Application {
     started: Instant,
     first_present_ms: Option<f64>,
     frames: u64,
+    video_frames: u64,
     wheel_remainder: i32,
+    slider_drag: Option<SliderDrag>,
     last_accessibility_update: Instant,
     last_accessibility_focus: Option<UiAction>,
 }
@@ -458,7 +506,9 @@ impl Application {
             started,
             first_present_ms: None,
             frames: 0,
+            video_frames: 0,
             wheel_remainder: 0,
+            slider_drag: None,
             last_accessibility_update: started,
             last_accessibility_focus: None,
         };
@@ -494,6 +544,7 @@ impl Application {
     }
 
     fn resize(&mut self) -> Result<()> {
+        self.cancel_slider_drag();
         let mut rect = RECT::default();
         // SAFETY: Called on the owning thread with a live window.
         unsafe {
@@ -543,6 +594,7 @@ impl Application {
         if inputs.is_empty() {
             return;
         }
+        self.cancel_slider_drag();
         self.view.status = "Importowanie…".into();
         self.view.is_loading = !self.active_source;
         self.import_generation = Some(self.worker.import(inputs));
@@ -551,6 +603,7 @@ impl Application {
     }
 
     fn select(&mut self, index: usize) -> Result<()> {
+        self.cancel_slider_drag();
         let Some(video) = self.state.session.videos.get(index) else {
             return Ok(());
         };
@@ -659,7 +712,84 @@ impl Application {
         self.view_dirty = false;
     }
 
+    fn begin_slider_drag(&mut self, action: UiAction) -> Result<()> {
+        let (target, fraction) = match action {
+            UiAction::Seek(value) => (SliderTarget::Seek, value),
+            UiAction::Volume(value) => (SliderTarget::Volume, value),
+            _ => return Ok(()),
+        };
+        self.cancel_slider_drag();
+        // SAFETY: Only the UI thread captures its own live HWND. No pointer or
+        // borrowed application state is passed through the window procedure.
+        let captured = unsafe {
+            let _ = SetCapture(self.hwnd);
+            GetCapture() == self.hwnd
+        };
+        if !captured {
+            // Keep a normal click functional even if Windows denied capture.
+            return self.action(action);
+        }
+        self.slider_drag = Some(SliderDrag { target, fraction });
+        self.view.focused = Some(action);
+        self.view.hovered = Some(action);
+        self.dirty = true;
+        // Seeking is committed once on release; volume is cheap to update live.
+        if matches!(target, SliderTarget::Volume) {
+            self.action(action)?;
+        }
+        Ok(())
+    }
+
+    fn move_slider_drag(&mut self, x: f32) -> Result<()> {
+        let Some(mut drag) = self.slider_drag else {
+            return Ok(());
+        };
+        drag.fraction = drag.target.fraction_at(x / self.scale, &self.layout());
+        self.slider_drag = Some(drag);
+        let action = drag.target.action(drag.fraction);
+        self.view.focused = Some(action);
+        self.view.hovered = Some(action);
+        self.dirty = true;
+        if matches!(drag.target, SliderTarget::Volume) {
+            self.action(action)?;
+        }
+        Ok(())
+    }
+
+    fn finish_slider_drag(&mut self, x: f32) -> Result<()> {
+        let Some(drag) = self.slider_drag else {
+            return Ok(());
+        };
+        let action = drag
+            .target
+            .action(drag.target.fraction_at(x / self.scale, &self.layout()));
+        // Release before calling MF, so an operation error cannot leave capture
+        // active. Mouse-up coordinates also preserve the final value if Win32
+        // coalesced the last move or the pointer left the client rectangle.
+        self.cancel_slider_drag();
+        self.view.focused = Some(action);
+        self.action(action)
+    }
+
+    fn cancel_slider_drag(&mut self) {
+        if self.slider_drag.take().is_none() {
+            return;
+        }
+        // SAFETY: Only release capture owned by this drag; another window may
+        // already have taken it by the time WM_CAPTURECHANGED is processed.
+        unsafe {
+            if GetCapture() == self.hwnd {
+                let _ = ReleaseCapture();
+            }
+        }
+        self.view.hovered = None;
+        self.dirty = true;
+    }
+
     fn action(&mut self, action: UiAction) -> Result<()> {
+        if !matches!(action, UiAction::Seek(_) | UiAction::Volume(_)) {
+            self.cancel_slider_drag();
+        }
         match action {
             UiAction::OpenFile | UiAction::ImportUrl => {
                 let playing = !self.player.is_paused();
@@ -758,6 +888,7 @@ impl Application {
     }
 
     fn key(&mut self, key: u32, ctrl: bool, shift: bool, repeated: bool) -> Result<()> {
+        self.cancel_slider_drag();
         if ctrl {
             if repeated {
                 return Ok(());
@@ -841,6 +972,9 @@ impl Application {
                 repeated,
             } => self.key(key, ctrl, shift, repeated)?,
             Event::Move(x, y) => {
+                if self.slider_drag.is_some() {
+                    return self.move_slider_drag(x);
+                }
                 let hover = self.layout().hit_test_state(
                     x / self.scale,
                     y / self.scale,
@@ -860,10 +994,24 @@ impl Application {
                     self.view.is_loading,
                 ) {
                     self.view.focused = Some(action);
-                    self.action(action)?;
+                    if matches!(action, UiAction::Seek(_) | UiAction::Volume(_)) {
+                        self.begin_slider_drag(action)?;
+                    } else {
+                        self.action(action)?;
+                    }
                 }
             }
+            Event::Release(x) => self.finish_slider_drag(x)?,
+            Event::CaptureChanged => {
+                // SAFETY: Read-only query. Ignore an old release notification
+                // if a newer drag has already recaptured this window.
+                if unsafe { GetCapture() } != self.hwnd {
+                    self.cancel_slider_drag();
+                }
+            }
+            Event::CancelPointer => self.cancel_slider_drag(),
             Event::Wheel(delta, x) => {
+                self.cancel_slider_drag();
                 self.wheel_remainder += delta as i32;
                 if self.wheel_remainder.abs() >= 120 {
                     let forward = self.wheel_remainder < 0;
@@ -910,6 +1058,7 @@ impl Application {
                     let Some(error) = self.player.error_description() else {
                         return Ok(());
                     };
+                    self.cancel_slider_drag();
                     self.wants_play = false;
                     self.view.is_loading = false;
                     let _ = self.player.pause();
@@ -987,16 +1136,25 @@ impl Application {
             Event::Activate(active) => {
                 if active {
                     self.dirty = true;
+                } else {
+                    self.cancel_slider_drag();
                 }
             }
-            Event::Action(action) => self.action(action)?,
+            Event::Action(action) => {
+                self.cancel_slider_drag();
+                self.action(action)?;
+            }
             Event::Focus(action) => {
+                self.cancel_slider_drag();
                 self.view.focused = Some(action);
                 self.dirty = true;
                 // SAFETY: Focus belongs to the application window on this thread.
                 let _ = unsafe { SetFocus(Some(self.hwnd)) };
             }
-            Event::Close => self.closing = true,
+            Event::Close => {
+                self.cancel_slider_drag();
+                self.closing = true;
+            }
         }
         Ok(())
     }
@@ -1013,6 +1171,13 @@ impl Application {
             self.active_source && self.player.is_ready() && self.player.has_video();
         self.view.current_time = self.player.current_time();
         self.view.duration = self.player.duration();
+        if let Some(SliderDrag {
+            target: SliderTarget::Seek,
+            fraction,
+        }) = self.slider_drag
+        {
+            self.view.current_time = self.view.duration * f64::from(fraction);
+        }
         self.view.paused = self.player.is_paused();
         if metadata_changed
             || self.last_accessibility_focus != self.view.focused
@@ -1023,7 +1188,10 @@ impl Application {
             self.last_accessibility_focus = self.view.focused;
         }
         let finished = self.options.smoke
-            && (self.options.smoke_ui || (self.frames >= 8 && self.view.current_time > 0.25));
+            && (self.options.smoke_ui
+                || (self.view.has_video
+                    && self.video_frames >= 8
+                    && self.view.current_time > 0.25));
         if finished && let Some(path) = self.options.screenshot.take() {
             self.renderer.request_capture(path);
         }
@@ -1038,6 +1206,9 @@ impl Application {
             player.transfer_frame(target, dest)
         })?;
         self.frames += 1;
+        if self.view.has_video {
+            self.video_frames += 1;
+        }
         self.first_present_ms
             .get_or_insert(self.started.elapsed().as_secs_f64() * 1000.0);
         self.dirty = false;
@@ -1050,6 +1221,7 @@ impl Application {
                     "passed": true,
                     "kind": if self.options.smoke_ui { "ui" } else { "playback" },
                     "rendered_frames": self.frames,
+                    "video_frames_transferred": self.video_frames,
                     "playback_seconds": self.view.current_time,
                     "startup_to_first_present_ms": self.first_present_ms,
                     "graphics_backend": if self.renderer.is_software() { "D3D11 WARP" } else { "D3D11 hardware device" },
@@ -1129,6 +1301,7 @@ pub fn run() -> Result<()> {
         while !app.closing {
             while let Some(event) = events.pop() {
                 if let Err(error) = app.handle(event) {
+                    app.cancel_slider_drag();
                     if app.options.smoke {
                         return Err(error);
                     }
@@ -1158,6 +1331,7 @@ pub fn run() -> Result<()> {
         }
         Ok(())
     })();
+    app.cancel_slider_drag();
     // SAFETY: Stop native timers before callback owners/window teardown.
     unsafe {
         let _ = KillTimer(Some(window.0), PLAYBACK_TIMER);

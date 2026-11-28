@@ -8,7 +8,8 @@ $destination = Join-Path $root "dist/RustTok-windows-$Architecture"
 New-Item -ItemType Directory -Force -Path $destination | Out-Null
 Copy-Item (Join-Path $root "target/$Target/release/rusttok.exe") (Join-Path $destination 'RustTok.exe')
 Copy-Item (Join-Path $root 'README.md') (Join-Path $destination 'README.md')
-Copy-Item (Join-Path $root 'docs/integration.md') (Join-Path $destination 'TIKTOK-INTEGRATION.md')
+Copy-Item (Join-Path $root 'docs') (Join-Path $destination 'docs') -Recurse -Force
+Copy-Item (Join-Path $root 'fixtures') (Join-Path $destination 'fixtures') -Recurse -Force
 $hash = (Get-FileHash (Join-Path $destination 'RustTok.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  RustTok.exe" | Set-Content -Encoding ascii (Join-Path $destination 'SHA256SUMS.txt')
 $length = (Get-Item (Join-Path $destination 'RustTok.exe')).Length

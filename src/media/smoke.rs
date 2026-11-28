@@ -162,7 +162,7 @@ fn native_media_smoke() -> Result<()> {
         "Native cached playback needs the container-derived extension"
     );
     assert_eq!(cache.lookup(cache_url), Some(cached_path.clone()));
-    let cached_source = MediaSource::Local(cached_path).as_player_source();
+    let cached_source = MediaSource::Local(cached_path.clone()).as_player_source();
     assert!(cached_source.starts_with("file:"));
     assert!(cached_source.contains("%20"));
     assert!(cached_source.contains("%C5%BC"));
@@ -231,6 +231,10 @@ fn native_media_smoke() -> Result<()> {
     // Release the original pipeline before opening the cached copy. A fresh
     // engine cannot satisfy readiness/frame assertions with the previous source.
     drop(player);
+    assert!(
+        cached_path.is_file(),
+        "The published cache entry must still exist before playback"
+    );
     let cached_player = MediaPlayer::new(&device, HWND::default())?;
     cached_player.set_muted(true)?;
     cached_player.load(&cached_source)?;

@@ -8,6 +8,7 @@
 use std::{
     cell::Cell,
     marker::PhantomData,
+    os::windows::ffi::OsStrExt,
     rc::Rc,
     sync::{
         Arc,
@@ -188,12 +189,13 @@ impl MediaPlayer {
                 "The media source is empty or contains NUL.",
             ));
         }
+        let source = media_source_bstr(source)?;
         self.frame_error.set(None);
         // SAFETY: BSTR owns the UTF-16 input for the duration of SetSource;
         // SetSource copies it and starts MF's asynchronous load algorithm.
         unsafe {
             self.engine.Pause()?;
-            self.engine.SetSource(&BSTR::from(source))
+            self.engine.SetSource(&source)
         }
     }
 
@@ -420,6 +422,64 @@ fn finite_nonnegative(value: f64) -> f64 {
         value.max(0.0)
     } else {
         0.0
+    }
+}
+
+/// Media Foundation accepts native file names, but its file URL resolver does
+/// not reliably decode percent-escaped Unicode paths. Decode only file URLs at
+/// the API boundary; remote URLs (including their signatures) remain unchanged.
+fn media_source_bstr(source: &str) -> Result<BSTR> {
+    if source
+        .get(..5)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file:"))
+    {
+        let invalid = || Error::new(E_INVALIDARG, "The local media URL is invalid.");
+        let url = url::Url::parse(source).map_err(|_| invalid())?;
+        let path = url.to_file_path().map_err(|()| invalid())?;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        if wide.contains(&0) {
+            return Err(invalid());
+        }
+        Ok(BSTR::from_wide(&wide))
+    } else {
+        Ok(BSTR::from(source))
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    #[test]
+    fn local_file_url_becomes_unicode_native_path() -> Result<()> {
+        let encoded = "file:///C:/RustTok%20cache%20%C5%BC%C3%B3%C5%82%C4%87/100%25%20%23video.mp4";
+        assert_eq!(
+            media_source_bstr(encoded)?.to_string(),
+            r"C:\RustTok cache żółć\100% #video.mp4"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn signed_https_and_native_paths_remain_unchanged() -> Result<()> {
+        for source in [
+            "https://cdn.example.com/video.mp4?signature=%2F%2B%25&path=%C5%BC",
+            r"C:\Video 100% #\żółć.mp4",
+            r"\\?\C:\Video 100% #\żółć.mp4",
+        ] {
+            assert_eq!(media_source_bstr(source)?.to_string(), source);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn file_url_restores_unc_path_and_rejects_encoded_nul() -> Result<()> {
+        assert_eq!(
+            media_source_bstr("file://server/share/Video%20clip.mp4")?.to_string(),
+            r"\\server\share\Video clip.mp4"
+        );
+        assert!(media_source_bstr("file:///C:/video%00.mp4").is_err());
+        Ok(())
     }
 }
 

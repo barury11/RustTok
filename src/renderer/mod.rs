@@ -1,8 +1,9 @@
 //! Direct3D 11 swap chain with custom Direct2D / DirectWrite UI.
 //!
-//! A frame has three ordered phases: background D2D batch, Media Foundation
-//! transfer into the shared back buffer, and foreground D2D batch. No decoded
-//! pixels pass through CPU memory during ordinary playback.
+//! Media Foundation transfers first because it may clear outside its video
+//! destination. One subsequent Direct2D batch restores the surrounding UI and
+//! draws overlays without clearing the video. No decoded pixels pass through
+//! CPU memory during ordinary playback.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -370,17 +371,8 @@ impl Renderer {
             return Ok(());
         }
         let layout = self.layout();
-        // End each D2D batch even if text-layout construction fails.
-        // SAFETY: The render thread owns the context; no other batch is open.
-        unsafe {
-            self.d2d.BeginDraw();
-            self.d2d.Clear(Some(&color(BACKGROUND, 1.0)));
-        }
-        let background_result = self.draw_background(&layout, view);
-        // SAFETY: Matches the BeginDraw above, also on error paths.
-        let background_end = unsafe { self.d2d.EndDraw(None, None) };
-        background_result?;
-        background_end?;
+        // TransferVideoFrame can paint its border over the entire destination
+        // surface. Drawing any surrounding UI before this call would erase it.
         if view.has_video
             && let Some(buffer) = &self.back_buffer
         {
@@ -389,16 +381,20 @@ impl Renderer {
         // SAFETY: MF transfer has completed before D2D reuses the same surface.
         unsafe {
             self.d2d.BeginDraw();
+            if !view.has_video {
+                self.d2d.Clear(Some(&color(BACKGROUND, 1.0)));
+            }
         }
+        self.draw_background(&layout, view);
         let foreground_result = self.draw_foreground(&layout, view);
-        // SAFETY: Matches the foreground BeginDraw, also on error paths.
+        // SAFETY: Matches BeginDraw above, also on text-layout error paths.
         let foreground_end = unsafe { self.d2d.EndDraw(None, None) };
         foreground_result?;
         foreground_end?;
         if let Some(path) = self.pending_capture.take() {
             self.capture_back_buffer(&path)?;
         }
-        // SAFETY: Both drawing batches are closed and the live back buffer is ready.
+        // SAFETY: The drawing batch is closed and the live back buffer is ready.
         let status = unsafe { self.swap_chain.Present(1, DXGI_PRESENT(0)) };
         self.occluded = status == DXGI_STATUS_OCCLUDED;
         status.ok()
@@ -442,7 +438,7 @@ impl Renderer {
         let staging = staging.ok_or_else(|| Error::from_hresult(E_FAIL))?;
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         // SAFETY: CopyResource receives distinct compatible textures. Map waits
-        // for the copy to finish; neither D2D batch is open during readback.
+        // for the copy to finish; no D2D batch is open during readback.
         unsafe {
             self.immediate.CopyResource(&staging, back_buffer);
             self.immediate
@@ -491,7 +487,36 @@ impl Renderer {
             .map_err(|error| Error::new(E_FAIL, format!("Could not save capture: {error}")))
     }
 
-    fn draw_background(&mut self, l: &Layout, view: &UiSnapshot) -> Result<()> {
+    fn draw_background(&self, l: &Layout, view: &UiSnapshot) {
+        if view.has_video {
+            // Exclude precisely the physical rectangle passed to MF, including
+            // at fractional monitor scales. Aliased edges do not blend a dark
+            // background over the outermost decoded pixels.
+            let video = self.video_rect();
+            let scale = self.dpi / 96.0;
+            let rect = Rect::new(
+                video.left as f32 / scale,
+                video.top as f32 / scale,
+                video.right as f32 / scale,
+                video.bottom as f32 / scale,
+            );
+            // SAFETY: The render thread owns the open Direct2D drawing batch.
+            unsafe {
+                self.d2d.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+            }
+            for outside in [
+                Rect::new(0.0, 0.0, l.width, rect.top),
+                Rect::new(0.0, rect.bottom, l.width, l.height),
+                Rect::new(0.0, rect.top, rect.left, rect.bottom),
+                Rect::new(rect.right, rect.top, l.width, rect.bottom),
+            ] {
+                self.fill(outside, BACKGROUND, 1.0);
+            }
+            // SAFETY: Restore the mode used by the custom vector controls.
+            unsafe {
+                self.d2d.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            }
+        }
         self.fill(l.sidebar, SIDEBAR, 1.0);
         self.line(
             l.sidebar.right,
@@ -506,17 +531,6 @@ impl Renderer {
             0x0d0e11,
             1.0,
         );
-        if view.has_video {
-            let shadow = Rect::new(
-                l.video.left - 8.0,
-                l.video.top - 8.0,
-                l.video.right + 8.0,
-                l.video.bottom + 8.0,
-            );
-            self.round(shadow, 14.0, 0x08090b, 1.0);
-            self.fill(l.video, 0x000000, 1.0);
-        }
-        Ok(())
     }
 
     fn draw_foreground(&mut self, l: &Layout, view: &UiSnapshot) -> Result<()> {

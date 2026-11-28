@@ -42,7 +42,7 @@ pub fn open_files(owner: HWND) -> Result<Vec<PathBuf>> {
         dialog.SetFileTypes(&[
             COMDLG_FILTERSPEC {
                 pszName: w!("Filmy i playlisty"),
-                pszSpec: w!("*.mp4;*.m4v;*.mov;*.wmv;*.webm;*.json"),
+                pszSpec: w!("*.mp4;*.m4v;*.mov;*.wmv;*.webm;*.mkv;*.avi;*.json"),
             },
             COMDLG_FILTERSPEC {
                 pszName: w!("Wszystkie pliki"),
