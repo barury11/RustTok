@@ -1,0 +1,10 @@
+/target/
+/dist/
+*.pdb
+*.ilk
+*.log
+.env
+.env.*
+!.env.example
+/rusttok-settings.json
+/test-output/
