@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "videos": [
+    {
+      "id": "rusttok-smoke",
+      "author": "RustTok",
+      "caption": "Test natywnego odtwarzania — H.264 / AAC, 360 × 640",
+      "source": { "type": "local", "value": "smoke.mp4" },
+      "duration": 2.0
+    }
+  ]
+}

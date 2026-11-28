@@ -1,0 +1,17 @@
+param(
+    [ValidateSet('x64', 'arm64')][string]$Architecture = 'x64',
+    [string]$Target = 'x86_64-pc-windows-msvc'
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$destination = Join-Path $root "dist/RustTok-windows-$Architecture"
+New-Item -ItemType Directory -Force -Path $destination | Out-Null
+Copy-Item (Join-Path $root "target/$Target/release/rusttok.exe") (Join-Path $destination 'RustTok.exe')
+Copy-Item (Join-Path $root 'README.md') (Join-Path $destination 'README.md')
+Copy-Item (Join-Path $root 'docs/integration.md') (Join-Path $destination 'TIKTOK-INTEGRATION.md')
+$hash = (Get-FileHash (Join-Path $destination 'RustTok.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
+"$hash  RustTok.exe" | Set-Content -Encoding ascii (Join-Path $destination 'SHA256SUMS.txt')
+$length = (Get-Item (Join-Path $destination 'RustTok.exe')).Length
+@{ architecture = $Architecture; bytes = $length; sha256 = $hash } | ConvertTo-Json |
+    Set-Content -Encoding utf8 (Join-Path $destination 'build-info.json')
+Write-Host "Packaged $Architecture executable: $length bytes"

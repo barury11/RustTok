@@ -1,0 +1,43 @@
+# Native media pipeline
+
+`src/media/mod.rs` uses the Windows Media Foundation Media Engine in frame-server mode. It does not embed a browser. Windows handles demuxing, codec selection, playback timing, buffering and audio output. RustTok supplies the same D3D11 device used by its interface through `IMFDXGIDeviceManager` and requests BGRA output for composition.
+
+`TransferVideoFrame` scales and letterboxes the decoded image into the renderer's D3D11 surface. There is no application-side mapping of decoded frames, RGB pixel upload or CPU readback. This is **not a guarantee that every source is hardware decoded**: support depends on the media codec, installed Windows decoders, hardware and driver. GPU-to-GPU processing can still copy or convert surfaces. Verify the actual decoder with an ETW capture before publishing performance numbers.
+
+## Lifetime and threading
+
+1. Initialize COM on the application's UI thread.
+2. Create `MediaFoundationGuard::startup()` on that thread.
+3. Create the renderer with BGRA and video support. Do not use `D3D11_CREATE_DEVICE_SINGLETHREADED`.
+4. Create a `MediaPlayer` using that device and the application window.
+5. Keep control and rendering calls on the same thread. The player activates D3D11 immediate-context multithread protection because Media Foundation shares the device with the renderer.
+6. Drop the player before destroying its window or releasing the renderer. Drop the Media Foundation guard before uninitializing COM.
+
+The callback contains an atomic window handle, never a pointer or reference to application state. It posts `MEDIA_EVENT_MESSAGE` with the numeric Media Engine event in `WPARAM` and `param2` in `LPARAM`. It does not call the engine or rendering code from the callback. `NOTIFYSTABLESTATE`, if received, is handled synchronously with `SetEvent`, as required by the Media Engine contract.
+
+The callback is disabled before `Shutdown`. Application shutdown must still destroy the player before the window; a callback already in flight can have read the previous handle. The `Rc` phantom markers prevent moving the player and guard to unrelated threads.
+
+## Presentation
+
+While video is playing and the window is visible, call `has_new_frame()` at the display cadence. The implementation calls the COM vtable directly to preserve the distinction between `S_OK` (new frame) and `S_FALSE` (no new frame). The generated `windows` crate convenience method turns both into `Ok`, which would otherwise encourage presenting unchanged video at the monitor refresh rate.
+
+When a frame is available, composite the interface and transfer the frame into the video rectangle. A paused frame can also be transferred after a resize or an interface update. Gate transfers on `is_ready()` and `has_video()`. Stop presentation polling when paused or minimized.
+
+`load()` starts asynchronous loading. The application owns playback intent and calls `play()` when appropriate. A `CANPLAY` callback must not override a user-requested pause. Use `error_description()` for user-facing errors; it intentionally omits source URLs and credentials.
+
+## Validation boundaries
+
+Building for Windows verifies the generated COM signatures and Windows dependency features. It does not establish that a particular GPU, codec or remote URL works. Run desktop playback checks for local H.264/AAC MP4, remote HTTPS media, pause/seek/end-of-media, resize, minimize/restore and repeated source switches. Measure CPU, GPU, working set and frame presentation with actual playback.
+
+Windows N installations need the Media Feature Pack. The Media Engine reference does not list Windows Server support, so a successful Windows Server CI build is not a substitute for desktop playback testing. The opt-in native smoke test in `src/media/smoke.rs` exercises actual pipeline creation, loading and a GPU frame transfer when supplied with a local test video. It also publishes that fixture through the real disk-cache transaction, checks the container-derived `.mp4` suffix, converts the canonical cache path containing spaces and Polish characters into a file URL, then loads and plays the cached copy using a fresh native engine. The cache transport in this test is local and makes no network request.
+
+## Primary references
+
+- [Media Engine creation and modes](https://learn.microsoft.com/en-us/windows/win32/api/mfmediaengine/nf-mfmediaengine-imfmediaengineclassfactory-createinstance)
+- [DXGI device-manager attribute and hardware acceleration](https://learn.microsoft.com/en-us/windows/win32/medfound/mf-media-engine-dxgi-manager)
+- [DXGI device-manager creation requirements](https://learn.microsoft.com/en-us/windows/win32/api/mfapi/nf-mfapi-mfcreatedxgidevicemanager)
+- [D3D11 immediate-context multithread protection](https://learn.microsoft.com/en-us/windows/win32/api/d3d11_4/nn-d3d11_4-id3d11multithread)
+- [OnVideoStreamTick and its return values](https://learn.microsoft.com/en-us/windows/win32/api/mfmediaengine/nf-mfmediaengine-imfmediaengine-onvideostreamtick)
+- [TransferVideoFrame behavior](https://learn.microsoft.com/en-us/windows/win32/api/mfmediaengine/nf-mfmediaengine-imfmediaengine-transfervideoframe)
+- [Media Engine event contract](https://learn.microsoft.com/en-us/windows/win32/api/mfmediaengine/ne-mfmediaengine-mf_media_engine_event)
+- [Load and SetSource behavior](https://learn.microsoft.com/en-us/windows/win32/api/mfmediaengine/nf-mfmediaengine-imfmediaengine-load)

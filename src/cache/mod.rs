@@ -1,0 +1,592 @@
+//! A bounded disk cache for compressed video, with transactional publication.
+//!
+//! Call this only from the single network worker. A cache file becomes visible
+//! only after a complete successful transfer and `sync_all`. Partial downloads
+//! are owned by an RAII guard and disappear on cancellation or failure.
+
+use crate::tiktok::{ImportError, read_bounded, stable_hash, validate_media_url};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, SystemTime},
+};
+
+pub const DEFAULT_CACHE_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_MEDIA_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_CACHE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Serialize, Deserialize)]
+struct EntryMetadata {
+    version: u32,
+    source_url: String,
+    bytes: u64,
+    extension: String,
+}
+
+pub struct DiskCache {
+    root: PathBuf,
+    quota_bytes: u64,
+}
+
+struct PartialFile(PathBuf);
+impl Drop for PartialFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+impl DiskCache {
+    pub fn new(root: PathBuf, quota_bytes: u64) -> Result<Self, ImportError> {
+        if quota_bytes == 0 {
+            return Err(ImportError::InvalidInput(
+                "The cache budget must be greater than zero.".into(),
+            ));
+        }
+        fs::create_dir_all(&root)?;
+        let root = fs::canonicalize(root)?;
+        let mut cache = Self { root, quota_bytes };
+        cache.clean_stale_partials()?;
+        cache.prune_to(quota_bytes, &[])?;
+        Ok(cache)
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    pub fn quota_bytes(&self) -> u64 {
+        self.quota_bytes
+    }
+
+    pub fn lookup(&self, url: &str) -> Option<PathBuf> {
+        let normalized = validate_media_url(url).ok()?;
+        let base = self.entry_base(normalized.as_str());
+        let metadata_path = base.with_extension("json");
+        let metadata: EntryMetadata =
+            serde_json::from_slice(&read_bounded(&metadata_path, 64 * 1024).ok()?).ok()?;
+        if metadata.version != 2
+            || metadata.source_url != normalized.as_str()
+            || metadata.bytes == 0
+            || !supported_extension(&metadata.extension)
+        {
+            return None;
+        }
+        // Metadata cannot supply a path or an arbitrary suffix. This check
+        // precedes the path construction, keeping lookups inside the cache.
+        let path = base.with_extension(&metadata.extension);
+        let file_meta = fs::symlink_metadata(&path).ok()?;
+        if !file_meta.file_type().is_file()
+            || file_meta.len() != metadata.bytes
+            || file_meta.len() > self.quota_bytes
+        {
+            return None;
+        }
+        if file_meta.modified().ok()?.elapsed().unwrap_or_default() > MAX_CACHE_AGE {
+            return None;
+        }
+        // Updating the file timestamp supplies LRU ordering without a global
+        // index rewrite on each hit. A locked file is still a usable hit.
+        if let Ok(file) = OpenOptions::new().write(true).open(&path) {
+            let _ = file.set_modified(SystemTime::now());
+        }
+        Some(path)
+    }
+
+    #[cfg(windows)]
+    pub fn ensure(
+        &mut self,
+        url: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+        protected: &[PathBuf],
+    ) -> Result<PathBuf, ImportError> {
+        crate::network::check_cancelled(cancel)?;
+        if let Some(path) = self.lookup(url) {
+            return Ok(path);
+        }
+        let parsed = validate_media_url(url)?;
+        let client = crate::network::HttpClient::new()?;
+        self.store_with(parsed.as_str(), protected, |file, limit| {
+            client.download(&parsed, file, limit, cancel)
+        })
+    }
+
+    /// Reserve a bounded slot, stream into a private file, then publish it.
+    /// The supplied transport must obey `limit` while writing, as WinHTTP does.
+    pub fn store_with<F>(
+        &mut self,
+        url: &str,
+        protected: &[PathBuf],
+        transfer: F,
+    ) -> Result<PathBuf, ImportError>
+    where
+        F: FnOnce(&mut File, u64) -> Result<u64, ImportError>,
+    {
+        let normalized = validate_media_url(url)?;
+        let base = self.entry_base(normalized.as_str());
+        let metadata_path = base.with_extension("json");
+        // Preserve pinned media even if the same key later changes container
+        // or an unlikely filename hash collision occurs.
+        if protected.iter().any(|path| {
+            path.parent() == Some(self.root.as_path()) && path.file_stem() == base.file_name()
+        }) {
+            return Err(ImportError::Unavailable(
+                "This cache entry is currently in use.".into(),
+            ));
+        }
+        let limit = self.quota_bytes.min(MAX_MEDIA_BYTES);
+        self.prune_to(self.quota_bytes - limit, protected)?;
+        let partial = self.temporary_file("media")?;
+        let mut file = OpenOptions::new().write(true).open(&partial.0)?;
+        let bytes = transfer(&mut file, limit)?;
+        if bytes == 0 || bytes > limit || file.metadata()?.len() != bytes {
+            return Err(ImportError::Unavailable(
+                "The transfer did not produce a complete, nonempty video file.".into(),
+            ));
+        }
+        file.sync_all()?;
+        drop(file);
+        // Media Foundation selects local byte-stream handlers by suffix/MIME;
+        // a custom `.media` suffix loses that information after downloading.
+        let extension = container_extension(&partial.0, &normalized)?;
+        let destination = base.with_extension(extension);
+        let metadata_partial = self.temporary_file("json")?;
+        let metadata = EntryMetadata {
+            version: 2,
+            source_url: normalized.into(),
+            bytes,
+            extension: extension.into(),
+        };
+        {
+            let mut file = OpenOptions::new().write(true).open(&metadata_partial.0)?;
+            serde_json::to_writer(&mut file, &metadata)?;
+            file.flush()?;
+            file.sync_all()?;
+        }
+        // A Windows player may hold a file open. Never forcibly remove or
+        // truncate it; an ordinary sharing violation returns an error instead.
+        remove_if_exists(&destination)?;
+        remove_if_exists(&metadata_path)?;
+        fs::rename(&partial.0, &destination)?;
+        if let Err(error) = fs::rename(&metadata_partial.0, &metadata_path) {
+            let _ = fs::remove_file(&destination);
+            return Err(error.into());
+        }
+        Ok(destination)
+    }
+
+    pub fn clear(&mut self, protected: &[PathBuf]) -> Result<(), ImportError> {
+        for (path, _, _) in self.entries()? {
+            if protected.contains(&path) {
+                continue;
+            }
+            self.remove_entry(&path)?;
+        }
+        Ok(())
+    }
+
+    fn entry_base(&self, url: &str) -> PathBuf {
+        let key = format!("{:016x}", stable_hash(url.as_bytes()));
+        self.root.join(key)
+    }
+
+    fn temporary_file(&self, extension: &str) -> Result<PartialFile, ImportError> {
+        for _ in 0..32 {
+            let number = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let path = self.root.join(format!(
+                "rusttok-{}-{number}.{extension}.part",
+                std::process::id()
+            ));
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => return Ok(PartialFile(path)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(ImportError::Unavailable(
+            "Could not allocate a temporary cache file.".into(),
+        ))
+    }
+
+    fn entries(&self) -> Result<Vec<(PathBuf, u64, SystemTime)>, ImportError> {
+        let mut entries = Vec::new();
+        for item in fs::read_dir(&self.root)? {
+            let item = item?;
+            let path = item.path();
+            if !is_cache_filename(&path) {
+                continue;
+            }
+            let metadata = fs::symlink_metadata(&path)?;
+            if metadata.file_type().is_file() {
+                entries.push((
+                    path,
+                    metadata.len(),
+                    metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+                ));
+            }
+        }
+        Ok(entries)
+    }
+
+    fn prune_to(&mut self, target: u64, protected: &[PathBuf]) -> Result<(), ImportError> {
+        let mut entries = self.entries()?;
+        // A previous crash can leave a partial file. Count its bytes until the
+        // stale-partial cleanup removes it; never silently exceed the quota.
+        let mut total: u64 = self.partial_bytes()?.saturating_add(
+            entries
+                .iter()
+                .fold(0u64, |total, (_, bytes, _)| total.saturating_add(*bytes)),
+        );
+        entries.sort_by_key(|(_, _, modified)| *modified);
+        for (path, bytes, _) in entries {
+            if total <= target {
+                break;
+            }
+            if protected.contains(&path) {
+                continue;
+            }
+            // Locked files remain counted against the budget.
+            if self.remove_entry(&path).is_ok() {
+                total = total.saturating_sub(bytes);
+            }
+        }
+        if total > target {
+            return Err(ImportError::Unavailable(
+                "The cache budget is occupied by videos still in use. Prefetch was skipped.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn partial_bytes(&self) -> Result<u64, ImportError> {
+        let mut bytes = 0u64;
+        for item in fs::read_dir(&self.root)? {
+            let item = item?;
+            let name = item.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with("rusttok-") || !name.ends_with(".media.part") {
+                continue;
+            }
+            let metadata = fs::symlink_metadata(item.path())?;
+            if metadata.file_type().is_file() {
+                bytes = bytes.saturating_add(metadata.len());
+            }
+        }
+        Ok(bytes)
+    }
+
+    fn remove_entry(&self, path: &Path) -> Result<(), ImportError> {
+        fs::remove_file(path)?;
+        let sidecar = path.with_extension("json");
+        // Old container versions can share a key. Evicting an orphan must not
+        // delete the sidecar belonging to a newer (possibly pinned) container.
+        let metadata: Option<EntryMetadata> = read_bounded(&sidecar, 64 * 1024)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        if metadata.as_ref().is_some_and(|metadata| {
+            path.extension()
+                .is_some_and(|extension| extension == metadata.extension.as_str())
+        }) || (metadata.is_none()
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "media"))
+        {
+            remove_if_exists(&sidecar)?;
+        }
+        Ok(())
+    }
+
+    fn clean_stale_partials(&self) -> Result<(), ImportError> {
+        for item in fs::read_dir(&self.root)? {
+            let item = item?;
+            let path = item.path();
+            let name = item.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with("rusttok-") || !name.ends_with(".part") {
+                continue;
+            }
+            let metadata = fs::symlink_metadata(&path)?;
+            if metadata.file_type().is_file()
+                && metadata
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.elapsed().ok())
+                    .is_some_and(|age| age > MAX_CACHE_AGE)
+            {
+                let _ = fs::remove_file(path);
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_cache_filename(path: &Path) -> bool {
+    // `.media` exists only to evict files from the pre-release cache format.
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| supported_extension(extension) || extension == "media")
+        && path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| {
+                stem.len() == 16 && stem.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+}
+
+fn supported_extension(extension: &str) -> bool {
+    matches!(
+        extension,
+        "mp4" | "m4v" | "mov" | "wmv" | "avi" | "mkv" | "webm"
+    )
+}
+
+fn container_extension(path: &Path, source: &url::Url) -> Result<&'static str, ImportError> {
+    // This selects a registered container handler; Media Foundation still owns
+    // all actual demuxing/codec validation. Never implement a codec here.
+    let mut header = [0u8; 4096];
+    let mut file = File::open(path)?;
+    let mut length = 0;
+    while length < header.len() {
+        let read = file.read(&mut header[length..])?;
+        if read == 0 {
+            break;
+        }
+        length += read;
+    }
+    let header = &header[..length];
+    if header.len() >= 12 && &header[4..8] == b"ftyp" {
+        return Ok("mp4");
+    }
+    if header.len() >= 12 && &header[..4] == b"RIFF" && &header[8..12] == b"AVI " {
+        return Ok("avi");
+    }
+    if header.starts_with(&[
+        0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce,
+        0x6c,
+    ]) {
+        return Ok("wmv");
+    }
+    if header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) {
+        // EBML DocType element (ID 0x4282, one-byte finite size). Use the
+        // declared container when present, without parsing media tracks.
+        if header.windows(7).any(|bytes| bytes == b"\x42\x82\x84webm") {
+            return Ok("webm");
+        }
+        if header
+            .windows(11)
+            .any(|bytes| bytes == b"\x42\x82\x88matroska")
+        {
+            return Ok("mkv");
+        }
+    }
+    let suffix = Path::new(source.path())
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    match suffix.as_deref() {
+        Some("mp4") => Ok("mp4"), Some("m4v") => Ok("m4v"), Some("mov") => Ok("mov"),
+        Some("wmv") => Ok("wmv"), Some("avi") => Ok("avi"), Some("mkv") => Ok("mkv"), Some("webm") => Ok("webm"),
+        _ => Err(ImportError::Unavailable("Prefetch was skipped because the media container could not be identified. Direct playback remains available.".into())),
+    }
+}
+
+fn remove_if_exists(path: &Path) -> Result<(), std::io::Error> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestDir(PathBuf);
+    impl TestDir {
+        fn new() -> Self {
+            let id = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("rusttok-cache-test-{}-{id}", std::process::id()));
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_video(
+        cache: &mut DiskCache,
+        url: &str,
+        bytes: usize,
+        protected: &[PathBuf],
+    ) -> Result<PathBuf, ImportError> {
+        cache.store_with(url, protected, |file, limit| {
+            assert!(bytes as u64 <= limit);
+            file.write_all(&vec![42; bytes])?;
+            Ok(bytes as u64)
+        })
+    }
+
+    #[test]
+    fn failed_and_cancelled_transfers_publish_nothing() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), 1024).unwrap();
+        let url = "https://example.com/failed.mp4";
+        assert!(
+            cache
+                .store_with(url, &[], |file, _| {
+                    file.write_all(b"partial")?;
+                    Err(ImportError::Cancelled)
+                })
+                .is_err()
+        );
+        assert!(cache.lookup(url).is_none());
+        assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn completed_files_are_reused_and_truncated_files_rejected() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), 1024).unwrap();
+        let url = "https://example.com/video.mp4";
+        let path = write_video(&mut cache, url, 100, &[]).unwrap();
+        assert_eq!(cache.lookup(url), Some(path.clone()));
+        fs::write(&path, b"truncated").unwrap();
+        assert!(cache.lookup(url).is_none());
+    }
+
+    #[test]
+    fn quota_preserves_pinned_files_and_skips_prefetch() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), 1024).unwrap();
+        let first = write_video(&mut cache, "https://example.com/one.mp4", 600, &[]).unwrap();
+        assert!(
+            write_video(
+                &mut cache,
+                "https://example.com/two.mp4",
+                600,
+                std::slice::from_ref(&first)
+            )
+            .is_err()
+        );
+        assert!(first.exists());
+        let second = write_video(&mut cache, "https://example.com/two.mp4", 600, &[]).unwrap();
+        assert!(!first.exists());
+        assert!(second.exists());
+        assert!(
+            cache
+                .entries()
+                .unwrap()
+                .iter()
+                .map(|(_, size, _)| size)
+                .sum::<u64>()
+                <= 1024
+        );
+    }
+
+    #[test]
+    fn clear_only_removes_owned_unpinned_entries() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), 1024).unwrap();
+        let path = write_video(&mut cache, "https://example.com/one.mp4", 100, &[]).unwrap();
+        fs::write(temp.0.join("user-file.txt"), "leave this alone").unwrap();
+        cache.clear(std::slice::from_ref(&path)).unwrap();
+        assert!(path.exists());
+        cache.clear(&[]).unwrap();
+        assert!(!path.exists());
+        assert!(temp.0.join("user-file.txt").exists());
+    }
+
+    #[test]
+    fn metadata_source_mismatch_never_returns_wrong_video() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), 1024).unwrap();
+        let url = "https://example.com/one.mp4";
+        let path = write_video(&mut cache, url, 100, &[]).unwrap();
+        let metadata = EntryMetadata {
+            version: 2,
+            source_url: "https://example.com/another.mp4".into(),
+            bytes: 100,
+            extension: "mp4".into(),
+        };
+        fs::write(
+            path.with_extension("json"),
+            serde_json::to_vec(&metadata).unwrap(),
+        )
+        .unwrap();
+        assert!(cache.lookup(url).is_none());
+    }
+
+    #[test]
+    fn recent_crash_partial_counts_against_quota() {
+        let temp = TestDir::new();
+        fs::write(temp.0.join("rusttok-999999-1.media.part"), vec![1; 600]).unwrap();
+        let mut cache = DiskCache::new(temp.0.clone(), 1024).unwrap();
+        assert!(write_video(&mut cache, "https://example.com/new.mp4", 600, &[]).is_err());
+    }
+
+    #[test]
+    fn mp4_magic_publishes_registered_suffix_for_extensionless_url() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), 1024).unwrap();
+        let url = "https://example.com/signed-media?signature=synthetic";
+        let bytes = b"\0\0\0\x18ftypisom\0\0\0\0isommp42";
+        let path = cache
+            .store_with(url, &[], |file, _| {
+                file.write_all(bytes)?;
+                Ok(bytes.len() as u64)
+            })
+            .unwrap();
+        assert_eq!(path.extension().unwrap(), "mp4");
+        assert_eq!(cache.lookup(url), Some(path));
+    }
+
+    #[test]
+    fn unknown_extensionless_container_is_not_published() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), 1024).unwrap();
+        assert!(write_video(&mut cache, "https://example.com/opaque", 100, &[]).is_err());
+        assert_eq!(fs::read_dir(&temp.0).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn hostile_metadata_extension_cannot_escape_cache() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), 1024).unwrap();
+        let url = "https://example.com/one.mp4";
+        let path = write_video(&mut cache, url, 100, &[]).unwrap();
+        let metadata = EntryMetadata {
+            version: 2,
+            source_url: url.into(),
+            bytes: 100,
+            extension: "../outside.mp4".into(),
+        };
+        fs::write(
+            path.with_extension("json"),
+            serde_json::to_vec(&metadata).unwrap(),
+        )
+        .unwrap();
+        assert!(cache.lookup(url).is_none());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn common_container_magic_uses_only_known_extensions() {
+        let temp = TestDir::new();
+        let path = temp.0.join("probe");
+        let url = url::Url::parse("https://example.com/opaque").unwrap();
+        for (bytes, expected) in [
+            (&b"\x1a\x45\xdf\xa3\x9f\x42\x82\x84webm"[..], "webm"),
+            (&b"\x1a\x45\xdf\xa3\x9f\x42\x82\x88matroska"[..], "mkv"),
+            (&b"RIFF\0\0\0\0AVI "[..], "avi"),
+        ] {
+            fs::write(&path, bytes).unwrap();
+            assert_eq!(container_extension(&path, &url).unwrap(), expected);
+        }
+    }
+}
