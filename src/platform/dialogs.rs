@@ -144,9 +144,44 @@ unsafe extern "system" fn input_proc(
 /// The native EDIT control supplies IME, selection, clipboard and screen-reader
 /// behavior; the rest of the application remains fully custom drawn.
 pub fn import_url(owner: HWND) -> Result<Option<String>> {
+    let initial = clipboard_text(owner)
+        .filter(|s| s.trim().starts_with("https://"))
+        .unwrap_or_default();
+    text_input(
+        owner,
+        "Importuj link — RustTok",
+        "Publiczny link TikToka albo bezpośredni adres wideo HTTPS:",
+        "Importuj",
+        initial.trim(),
+        8192,
+    )
+}
+
+pub fn search_online(owner: HWND) -> Result<Option<String>> {
+    text_input(
+        owner,
+        "Szukaj na TikToku — RustTok",
+        "Filmy, twórcy lub tematy (oficjalne wyszukiwanie TikToka):",
+        "Szukaj",
+        "",
+        crate::online::MAX_SEARCH_CHARS * 2,
+    )
+}
+
+fn text_input(
+    owner: HWND,
+    title: &str,
+    prompt: &str,
+    accept_text: &str,
+    initial: &str,
+    max_units: usize,
+) -> Result<Option<String>> {
     // SAFETY: All windows and strings belong to the STA UI thread. Dialog state
     // stays boxed until DestroyWindow; controls are owned by the dialog window.
     unsafe {
+        let title = super::wide(std::ffi::OsStr::new(title));
+        let prompt = super::wide(std::ffi::OsStr::new(prompt));
+        let accept_text = super::wide(std::ffi::OsStr::new(accept_text));
         let instance = GetModuleHandleW(None)?;
         let class = w!("RustTok.UrlDialog");
         let _ = RegisterClassW(&WNDCLASSW {
@@ -170,7 +205,7 @@ pub fn import_url(owner: HWND) -> Result<Option<String>> {
         let window = CreateWindowExW(
             WS_EX_DLGMODALFRAME,
             class,
-            w!("Importuj link — RustTok"),
+            PCWSTR(title.as_ptr()),
             WS_CAPTION | WS_SYSMENU | WS_POPUP,
             owner_rect.left + ((owner_rect.right - owner_rect.left - px(560)) / 2).max(0),
             owner_rect.top + ((owner_rect.bottom - owner_rect.top - px(205)) / 2).max(0),
@@ -185,7 +220,7 @@ pub fn import_url(owner: HWND) -> Result<Option<String>> {
             let label = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("STATIC"),
-                w!("Publiczny link TikToka albo bezpośredni adres wideo HTTPS:"),
+                PCWSTR(prompt.as_ptr()),
                 WS_CHILD | WS_VISIBLE,
                 px(20),
                 px(20),
@@ -196,10 +231,7 @@ pub fn import_url(owner: HWND) -> Result<Option<String>> {
                 Some(instance.into()),
                 None,
             )?;
-            let initial = clipboard_text(owner)
-                .filter(|s| s.trim().starts_with("https://"))
-                .unwrap_or_default();
-            let initial = super::wide(std::ffi::OsStr::new(initial.trim()));
+            let initial = super::wide(std::ffi::OsStr::new(initial));
             let edit = CreateWindowExW(
                 WS_EX_CLIENTEDGE,
                 w!("EDIT"),
@@ -214,11 +246,11 @@ pub fn import_url(owner: HWND) -> Result<Option<String>> {
                 Some(instance.into()),
                 None,
             )?;
-            SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(8192)), None);
+            SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(max_units)), None);
             let accept = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("BUTTON"),
-                w!("Importuj"),
+                PCWSTR(accept_text.as_ptr()),
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
                 px(318),
                 px(103),
@@ -274,7 +306,7 @@ pub fn import_url(owner: HWND) -> Result<Option<String>> {
             if !state.accepted.get() {
                 return Ok(None);
             }
-            let length = GetWindowTextLengthW(edit).clamp(0, 8192) as usize;
+            let length = GetWindowTextLengthW(edit).clamp(0, max_units as i32) as usize;
             let mut text = vec![0u16; length + 1];
             let read = GetWindowTextW(edit, &mut text) as usize;
             let text = String::from_utf16_lossy(&text[..read]).trim().to_owned();

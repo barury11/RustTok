@@ -39,7 +39,10 @@ use windows::{
     },
 };
 
-use crate::ui::{Layout, Rect, UiAction, UiSnapshot};
+use crate::{
+    online::OnlinePage,
+    ui::{Layout, Rect, UiAction, UiSnapshot},
+};
 
 pub const ACCESSIBILITY_ACTION_MESSAGE: u32 = WM_APP + 4;
 pub const ACCESSIBILITY_FOCUS_MESSAGE: u32 = WM_APP + 5;
@@ -65,6 +68,22 @@ pub fn action_from_id(id: usize) -> Option<UiAction> {
         10 => Some(UiAction::ShowHelp),
         SEEK_ID => Some(UiAction::Seek(0.0)),
         VOLUME_ID => Some(UiAction::Volume(0.0)),
+        100 => Some(UiAction::OpenOnline(OnlinePage::ForYou)),
+        101 => Some(UiAction::OpenOnline(OnlinePage::Following)),
+        102 => Some(UiAction::OpenOnline(OnlinePage::Explore)),
+        103 => Some(UiAction::OpenOnline(OnlinePage::Live)),
+        104 => Some(UiAction::OpenOnline(OnlinePage::Messages)),
+        105 => Some(UiAction::OpenOnline(OnlinePage::Studio)),
+        106 => Some(UiAction::OpenOnline(OnlinePage::Login)),
+        107 => Some(UiAction::OnlineSearch),
+        108 => Some(UiAction::OnlineBack),
+        109 => Some(UiAction::OnlineForward),
+        110 => Some(UiAction::OnlineReload),
+        111 => Some(UiAction::OnlineExternal),
+        112 => Some(UiAction::OnlineRetry),
+        113 => Some(UiAction::OnlineInstallRuntime),
+        114 => Some(UiAction::ShowLocal),
+        115 => Some(UiAction::OnlineFocus),
         ROW_BASE..SEEK_BASE => Some(UiAction::Select(id - ROW_BASE)),
         SEEK_BASE..=1_001_000 => Some(UiAction::Seek((id - SEEK_BASE) as f32 / 1000.0)),
         VOLUME_BASE..=2_001_000 => Some(UiAction::Volume((id - VOLUME_BASE) as f32 / 1000.0)),
@@ -87,6 +106,40 @@ fn id_from_action(action: UiAction) -> usize {
         UiAction::Seek(_) => SEEK_ID,
         UiAction::Volume(_) => VOLUME_ID,
         UiAction::Select(index) => ROW_BASE + index,
+        UiAction::OpenOnline(page) => match page {
+            OnlinePage::ForYou => 100,
+            OnlinePage::Following => 101,
+            OnlinePage::Explore => 102,
+            OnlinePage::Live => 103,
+            OnlinePage::Messages => 104,
+            OnlinePage::Studio => 105,
+            OnlinePage::Login => 106,
+        },
+        UiAction::OnlineSearch => 107,
+        UiAction::OnlineBack => 108,
+        UiAction::OnlineForward => 109,
+        UiAction::OnlineReload => 110,
+        UiAction::OnlineExternal => 111,
+        UiAction::OnlineRetry => 112,
+        UiAction::OnlineInstallRuntime => 113,
+        UiAction::ShowLocal => 114,
+        UiAction::OnlineFocus => 115,
+    }
+}
+
+fn online_action_name(action: UiAction) -> &'static str {
+    match action {
+        UiAction::OpenOnline(page) => page.label(),
+        UiAction::OnlineSearch => "Szukaj w TikToku",
+        UiAction::OnlineBack => "Wstecz",
+        UiAction::OnlineForward => "Dalej",
+        UiAction::OnlineReload => "Odśwież stronę",
+        UiAction::OnlineExternal => "Otwórz aktualną stronę w przeglądarce",
+        UiAction::OnlineRetry => "Spróbuj ponownie uruchomić TikToka",
+        UiAction::OnlineInstallRuntime => "Pobierz WebView2 z witryny Microsoftu",
+        UiAction::ShowLocal => "Wróć do odtwarzacza lokalnego",
+        UiAction::OnlineFocus => "Przejdź do strony TikTok",
+        _ => "",
     }
 }
 
@@ -628,73 +681,91 @@ impl AccessibleWindow {
                 value,
             })
         };
-        add(1, "Wszystkie filmy", layout.all, "", None);
-        add(2, "Zapisane filmy", layout.bookmarks, "", None);
-        for (index, (entry, bounds)) in view.entries.iter().zip(&layout.rows).enumerate() {
-            add(
-                ROW_BASE + index,
-                &format!("{} — {}", entry.author, entry.title),
-                *bounds,
-                "",
-                None,
-            );
-        }
-        add(3, "Otwórz plik", layout.open_file, "Ctrl+O", None);
-        add(4, "Importuj link", layout.import_url, "Ctrl+L", None);
-        if view.has_video {
-            add(5, "Poprzedni film", layout.previous, "Up", None);
-            add(6, "Następny film", layout.next, "Down", None);
-            add(
-                7,
-                if view.bookmarked {
-                    "Usuń z zapisanych"
+        if view.online.is_some() {
+            for action in layout.focusable_actions_view(view) {
+                if action == UiAction::ShowHelp {
+                    continue;
+                }
+                if let Some(bounds) = layout.action_bounds_view(view, action) {
+                    add(
+                        id_from_action(action),
+                        online_action_name(action),
+                        bounds,
+                        "",
+                        None,
+                    );
+                }
+            }
+        } else {
+            add(1, "Wszystkie filmy", layout.all, "", None);
+            add(2, "Zapisane filmy", layout.bookmarks, "", None);
+            add(100, "TikTok online", layout.online_entry, "", None);
+            for (index, (entry, bounds)) in view.entries.iter().zip(&layout.rows).enumerate() {
+                add(
+                    ROW_BASE + index,
+                    &format!("{} — {}", entry.author, entry.title),
+                    *bounds,
+                    "",
+                    None,
+                );
+            }
+            add(3, "Otwórz plik", layout.open_file, "Ctrl+O", None);
+            add(4, "Importuj link", layout.import_url, "Ctrl+L", None);
+            if view.has_video {
+                add(5, "Poprzedni film", layout.previous, "Up", None);
+                add(6, "Następny film", layout.next, "Down", None);
+                add(
+                    7,
+                    if view.bookmarked {
+                        "Usuń z zapisanych"
+                    } else {
+                        "Zapisz film"
+                    },
+                    layout.bookmark,
+                    "B",
+                    None,
+                );
+                add(
+                    8,
+                    if view.paused { "Odtwarzaj" } else { "Pauza" },
+                    layout.playback,
+                    "Space",
+                    None,
+                );
+                add(
+                    9,
+                    if view.muted {
+                        "Włącz dźwięk"
+                    } else {
+                        "Wycisz"
+                    },
+                    layout.mute,
+                    "M",
+                    None,
+                );
+                let progress = if view.duration.is_finite()
+                    && view.duration > 0.0
+                    && view.current_time.is_finite()
+                {
+                    (view.current_time / view.duration * 100.0).clamp(0.0, 100.0)
                 } else {
-                    "Zapisz film"
-                },
-                layout.bookmark,
-                "B",
-                None,
-            );
-            add(
-                8,
-                if view.paused { "Odtwarzaj" } else { "Pauza" },
-                layout.playback,
-                "Space",
-                None,
-            );
-            add(
-                9,
-                if view.muted {
-                    "Włącz dźwięk"
-                } else {
-                    "Wycisz"
-                },
-                layout.mute,
-                "M",
-                None,
-            );
-            let progress = if view.duration.is_finite()
-                && view.duration > 0.0
-                && view.current_time.is_finite()
-            {
-                (view.current_time / view.duration * 100.0).clamp(0.0, 100.0)
-            } else {
-                0.0
-            };
-            add(
-                SEEK_ID,
-                "Pozycja odtwarzania w procentach",
-                layout.progress,
-                "Left;Right",
-                Some(progress),
-            );
-            add(
-                VOLUME_ID,
-                "Głośność w procentach",
-                layout.volume,
-                "+;-",
-                Some(f64::from(view.volume.clamp(0.0, 1.0)) * 100.0),
-            );
+                    0.0
+                };
+                add(
+                    SEEK_ID,
+                    "Pozycja odtwarzania w procentach",
+                    layout.progress,
+                    "Left;Right",
+                    Some(progress),
+                );
+                add(
+                    VOLUME_ID,
+                    "Głośność w procentach",
+                    layout.volume,
+                    "+;-",
+                    Some(f64::from(view.volume.clamp(0.0, 1.0)) * 100.0),
+                );
+            }
         }
         add(10, "Pomoc i skróty klawiaturowe", layout.help, "F1", None);
 
@@ -713,7 +784,16 @@ impl AccessibleWindow {
             .filter(|id| children.iter().any(|element| element.id == *id));
         let focus_changed = tree.focus != focus;
         tree.bounds = Rect::new(0.0, 0.0, layout.width, layout.height);
-        tree.description = format!("{}. {}", view.title, view.status);
+        tree.description = if let Some(online) = &view.online {
+            format!(
+                "{}. {}. Adres strony: {}",
+                online.page.label(),
+                view.status,
+                online.url
+            )
+        } else {
+            format!("{}. {}", view.title, view.status)
+        };
         tree.focus = focus;
         tree.children = children;
         drop(tree); // UIA event callbacks may immediately query the snapshot.
@@ -789,6 +869,25 @@ mod tests {
         );
         assert_eq!(action_from_id(SEEK_BASE + 1001), None);
         assert_eq!(action_from_id(usize::MAX), None);
+        for action in OnlinePage::ALL
+            .into_iter()
+            .map(UiAction::OpenOnline)
+            .chain([
+                UiAction::OnlineSearch,
+                UiAction::OnlineBack,
+                UiAction::OnlineForward,
+                UiAction::OnlineReload,
+                UiAction::OnlineExternal,
+                UiAction::OnlineRetry,
+                UiAction::OnlineInstallRuntime,
+                UiAction::ShowLocal,
+                UiAction::OnlineFocus,
+            ])
+        {
+            let id = id_from_action(action);
+            assert!(id < ROW_BASE);
+            assert_eq!(action_from_id(id), Some(action));
+        }
     }
 
     #[test]

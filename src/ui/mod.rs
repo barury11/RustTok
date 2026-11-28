@@ -2,6 +2,8 @@
 //!
 //! The drawing backend lives in `renderer`; this module is platform independent.
 
+use crate::online::{OnlinePage, OnlineStatus, OnlineView};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UiAction {
     OpenFile,
@@ -17,6 +19,16 @@ pub enum UiAction {
     ShowAll,
     ShowBookmarks,
     ShowHelp,
+    OpenOnline(OnlinePage),
+    OnlineSearch,
+    OnlineBack,
+    OnlineForward,
+    OnlineReload,
+    OnlineExternal,
+    OnlineRetry,
+    OnlineInstallRuntime,
+    ShowLocal,
+    OnlineFocus,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -28,6 +40,9 @@ pub struct UiEntry {
 
 #[derive(Clone, Debug)]
 pub struct UiSnapshot {
+    /// None keeps the lightweight local player active. The online page is owned
+    /// by WebView2; this snapshot describes only the surrounding native chrome.
+    pub online: Option<OnlineView>,
     pub title: String,
     pub author: String,
     pub caption: String,
@@ -54,6 +69,7 @@ pub struct UiSnapshot {
 impl Default for UiSnapshot {
     fn default() -> Self {
         Self {
+            online: None,
             title: String::new(),
             author: String::new(),
             caption: String::new(),
@@ -131,6 +147,18 @@ pub struct Layout {
     pub empty_open: Rect,
     pub empty_import: Rect,
     pub rows: Vec<Rect>,
+    pub online_entry: Rect,
+    pub online_content: Rect,
+    pub online_address: Rect,
+    pub online_nav: Vec<(Rect, UiAction)>,
+    pub online_back: Rect,
+    pub online_forward: Rect,
+    pub online_reload: Rect,
+    pub online_external: Rect,
+    pub online_retry: Rect,
+    pub online_error_external: Rect,
+    pub online_install_runtime: Rect,
+    pub online_local: Rect,
 }
 
 impl Layout {
@@ -182,6 +210,7 @@ impl Layout {
         let nav_right = sidebar_width - 16.0;
         let all = Rect::new(16.0, 104.0, nav_right, 148.0);
         let bookmarks = Rect::new(16.0, 154.0, nav_right, 198.0);
+        let online_entry = Rect::new(16.0, 204.0, nav_right, 248.0);
         let open_file = Rect::new(16.0, height - 164.0, nav_right, height - 122.0);
         let import_url = Rect::new(16.0, height - 114.0, nav_right, height - 72.0);
         let help = Rect::new(
@@ -195,12 +224,64 @@ impl Layout {
         let empty_import = Rect::new(center + 6.0, middle + 70.0, center + 154.0, middle + 112.0);
         let mut rows = Vec::new();
         if !compact {
-            let mut y = 256.0;
+            let mut y = 306.0;
             while y + 54.0 < open_file.top - 16.0 {
                 rows.push(Rect::new(16.0, y, nav_right, y + 54.0));
                 y += 60.0;
             }
         }
+        let online_left = sidebar_width + 16.0;
+        let online_right = width - 16.0;
+        let online_content = Rect::new(online_left, 136.0, online_right, height - 52.0);
+        let online_address = Rect::new(online_left + 132.0, 84.0, online_right, 120.0);
+        let online_back = Rect::new(online_left, 84.0, online_left + 36.0, 120.0);
+        let online_forward = Rect::new(online_left + 44.0, 84.0, online_left + 80.0, 120.0);
+        let online_reload = Rect::new(online_left + 88.0, 84.0, online_left + 124.0, 120.0);
+        let online_external = Rect::new(online_right - 172.0, 24.0, online_right, 62.0);
+        let online_local = Rect::new(16.0, height - 116.0, nav_right, height - 74.0);
+        let nav_step = ((height - 232.0) / 8.0).clamp(23.0, 46.0);
+        let online_nav = [
+            UiAction::OpenOnline(OnlinePage::ForYou),
+            UiAction::OpenOnline(OnlinePage::Following),
+            UiAction::OpenOnline(OnlinePage::Explore),
+            UiAction::OnlineSearch,
+            UiAction::OpenOnline(OnlinePage::Live),
+            UiAction::OpenOnline(OnlinePage::Messages),
+            UiAction::OpenOnline(OnlinePage::Studio),
+            UiAction::OpenOnline(OnlinePage::Login),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, action)| {
+            let top = 100.0 + index as f32 * nav_step;
+            (
+                Rect::new(16.0, top, nav_right, top + nav_step - 4.0),
+                action,
+            )
+        })
+        .collect();
+        let error_center = (online_content.left + online_content.right) * 0.5;
+        // Keep failure controls above the status bar even at the minimum size.
+        let error_buttons_top =
+            online_content.top + ((online_content.height() - 312.0) * 0.5).max(0.0) + 198.0;
+        let online_retry = Rect::new(
+            error_center - 167.0,
+            error_buttons_top,
+            error_center - 15.0,
+            error_buttons_top + 40.0,
+        );
+        let online_error_external = Rect::new(
+            error_center + 1.0,
+            error_buttons_top,
+            error_center + 177.0,
+            error_buttons_top + 40.0,
+        );
+        let online_install_runtime = Rect::new(
+            error_center - 142.0,
+            error_buttons_top + 52.0,
+            error_center + 142.0,
+            error_buttons_top + 88.0,
+        );
         Self {
             width,
             height,
@@ -222,6 +303,18 @@ impl Layout {
             empty_open,
             empty_import,
             rows,
+            online_entry,
+            online_content,
+            online_address,
+            online_nav,
+            online_back,
+            online_forward,
+            online_reload,
+            online_external,
+            online_retry,
+            online_error_external,
+            online_install_runtime,
+            online_local,
         }
     }
 
@@ -246,6 +339,7 @@ impl Layout {
             (self.import_url, UiAction::ImportUrl),
             (self.all, UiAction::ShowAll),
             (self.bookmarks, UiAction::ShowBookmarks),
+            (self.online_entry, UiAction::OpenOnline(OnlinePage::ForYou)),
             (self.help, UiAction::ShowHelp),
         ];
         for (rect, action) in common {
@@ -291,7 +385,11 @@ impl Layout {
     }
 
     pub fn focusable_actions(&self, item_count: usize, has_video: bool) -> Vec<UiAction> {
-        let mut actions = vec![UiAction::ShowAll, UiAction::ShowBookmarks];
+        let mut actions = vec![
+            UiAction::ShowAll,
+            UiAction::ShowBookmarks,
+            UiAction::OpenOnline(OnlinePage::ForYou),
+        ];
         actions.extend((0..item_count.min(self.rows.len())).map(UiAction::Select));
         actions.extend([UiAction::OpenFile, UiAction::ImportUrl]);
         if has_video {
@@ -305,6 +403,130 @@ impl Layout {
         }
         actions.push(UiAction::ShowHelp);
         actions
+    }
+
+    /// Hit testing must follow the visible mode. In particular, local playback
+    /// controls never remain active under the online browser or its error pane.
+    pub fn hit_test_view(&self, view: &UiSnapshot, x: f32, y: f32) -> Option<UiAction> {
+        let Some(online) = &view.online else {
+            return self.hit_test_state(x, y, view.has_video, view.is_loading);
+        };
+        for (rect, action) in &self.online_nav {
+            if rect.contains(x, y) {
+                return Some(*action);
+            }
+        }
+        for (rect, action) in [
+            (self.online_local, UiAction::ShowLocal),
+            (self.online_external, UiAction::OnlineExternal),
+            (self.help, UiAction::ShowHelp),
+        ] {
+            if rect.contains(x, y) {
+                return Some(action);
+            }
+        }
+        match online.status {
+            OnlineStatus::Ready => {
+                for (rect, action, enabled) in [
+                    (self.online_back, UiAction::OnlineBack, online.can_go_back),
+                    (
+                        self.online_forward,
+                        UiAction::OnlineForward,
+                        online.can_go_forward,
+                    ),
+                    (self.online_reload, UiAction::OnlineReload, true),
+                    (self.online_content, UiAction::OnlineFocus, true),
+                ] {
+                    if enabled && rect.contains(x, y) {
+                        return Some(action);
+                    }
+                }
+            }
+            OnlineStatus::Failed | OnlineStatus::RuntimeMissing => {
+                if self.online_retry.contains(x, y) {
+                    return Some(UiAction::OnlineRetry);
+                }
+                if self.online_error_external.contains(x, y) {
+                    return Some(UiAction::OnlineExternal);
+                }
+                if online.status == OnlineStatus::RuntimeMissing
+                    && self.online_install_runtime.contains(x, y)
+                {
+                    return Some(UiAction::OnlineInstallRuntime);
+                }
+            }
+            OnlineStatus::Starting => {}
+        }
+        None
+    }
+
+    pub fn focusable_actions_view(&self, view: &UiSnapshot) -> Vec<UiAction> {
+        let Some(online) = &view.online else {
+            return self.focusable_actions(view.entries.len(), view.has_video);
+        };
+        let mut actions: Vec<_> = self.online_nav.iter().map(|(_, action)| *action).collect();
+        actions.push(UiAction::ShowLocal);
+        if online.status == OnlineStatus::Ready {
+            if online.can_go_back {
+                actions.push(UiAction::OnlineBack);
+            }
+            if online.can_go_forward {
+                actions.push(UiAction::OnlineForward);
+            }
+            actions.push(UiAction::OnlineReload);
+            actions.push(UiAction::OnlineFocus);
+        }
+        actions.push(UiAction::OnlineExternal);
+        if matches!(
+            online.status,
+            OnlineStatus::Failed | OnlineStatus::RuntimeMissing
+        ) {
+            actions.push(UiAction::OnlineRetry);
+        }
+        if online.status == OnlineStatus::RuntimeMissing {
+            actions.push(UiAction::OnlineInstallRuntime);
+        }
+        actions.push(UiAction::ShowHelp);
+        actions
+    }
+
+    /// Bounds for native controls only. Web document accessibility belongs to
+    /// the WebView2 window and is not synthesized from website content.
+    pub fn action_bounds_view(&self, view: &UiSnapshot, action: UiAction) -> Option<Rect> {
+        if view.online.is_some() {
+            if let Some((rect, _)) = self.online_nav.iter().find(|(_, item)| *item == action) {
+                return Some(*rect);
+            }
+            return match action {
+                UiAction::ShowLocal => Some(self.online_local),
+                UiAction::OnlineBack => Some(self.online_back),
+                UiAction::OnlineForward => Some(self.online_forward),
+                UiAction::OnlineReload => Some(self.online_reload),
+                UiAction::OnlineExternal => Some(self.online_external),
+                UiAction::OnlineRetry => Some(self.online_retry),
+                UiAction::OnlineInstallRuntime => Some(self.online_install_runtime),
+                UiAction::OnlineFocus => Some(self.online_content),
+                UiAction::ShowHelp => Some(self.help),
+                _ => None,
+            };
+        }
+        match action {
+            UiAction::OpenFile => Some(self.open_file),
+            UiAction::ImportUrl => Some(self.import_url),
+            UiAction::Previous => Some(self.previous),
+            UiAction::Next => Some(self.next),
+            UiAction::TogglePlayback => Some(self.playback),
+            UiAction::ToggleMute => Some(self.mute),
+            UiAction::ToggleBookmark => Some(self.bookmark),
+            UiAction::Seek(_) => Some(self.progress),
+            UiAction::Volume(_) => Some(self.volume),
+            UiAction::Select(index) => self.rows.get(index).copied(),
+            UiAction::ShowAll => Some(self.all),
+            UiAction::ShowBookmarks => Some(self.bookmarks),
+            UiAction::ShowHelp => Some(self.help),
+            UiAction::OpenOnline(OnlinePage::ForYou) => Some(self.online_entry),
+            _ => None,
+        }
     }
 }
 
@@ -373,5 +595,123 @@ mod tests {
         assert_eq!(format_time(-6.0), "0:00");
         assert_eq!(format_time(83.9), "1:23");
         assert_eq!(format_time(3700.0), "1:01:40");
+    }
+
+    fn online_view(status: OnlineStatus) -> UiSnapshot {
+        let mut online = OnlineView::starting(OnlinePage::ForYou, OnlinePage::ForYou.url().into());
+        online.status = status;
+        UiSnapshot {
+            online: Some(online),
+            // A retained local video must not activate invisible native controls.
+            has_video: true,
+            entries: vec![UiEntry::default()],
+            ..UiSnapshot::default()
+        }
+    }
+
+    fn center(rect: Rect) -> (f32, f32) {
+        (
+            (rect.left + rect.right) * 0.5,
+            (rect.top + rect.bottom) * 0.5,
+        )
+    }
+
+    #[test]
+    fn online_content_leaves_native_navigation_and_fallback_visible() {
+        for (width, height) in [
+            (760.0, 520.0),
+            (900.0, 600.0),
+            (1100.0, 760.0),
+            (1600.0, 1000.0),
+        ] {
+            let layout = Layout::new(width, height);
+            let view = online_view(OnlineStatus::RuntimeMissing);
+            for action in layout.focusable_actions_view(&view) {
+                let rect = layout
+                    .action_bounds_view(&view, action)
+                    .expect("visible action bounds");
+                assert!(rect.left >= 0.0 && rect.top >= 0.0, "{action:?}");
+                assert!(
+                    rect.right <= width && rect.bottom <= height - 36.0,
+                    "{action:?}"
+                );
+                let (x, y) = center(rect);
+                assert_eq!(layout.hit_test_view(&view, x, y), Some(action));
+            }
+            let nav_last = layout.online_nav.last().unwrap().0;
+            assert!(nav_last.bottom < layout.online_local.top);
+            assert!(layout.online_local.bottom < layout.help.top);
+            assert!(layout.online_address.bottom < layout.online_content.top);
+            assert!(layout.online_content.left > layout.sidebar.right);
+            assert!(layout.online_install_runtime.bottom < layout.online_content.bottom);
+        }
+    }
+
+    #[test]
+    fn online_mode_disables_hidden_player_actions_and_unavailable_history() {
+        let layout = Layout::new(1100.0, 760.0);
+        let mut view = online_view(OnlineStatus::Ready);
+        let (x, y) = center(layout.online_back);
+        assert_eq!(layout.hit_test_view(&view, x, y), None);
+        assert!(
+            !layout
+                .focusable_actions_view(&view)
+                .contains(&UiAction::OnlineBack)
+        );
+        let (x, y) = center(layout.video);
+        assert_eq!(
+            layout.hit_test_view(&view, x, y),
+            Some(UiAction::OnlineFocus)
+        );
+        assert!(
+            !layout
+                .focusable_actions_view(&view)
+                .contains(&UiAction::TogglePlayback)
+        );
+        assert!(
+            !layout
+                .focusable_actions_view(&view)
+                .contains(&UiAction::Select(0))
+        );
+        view.online.as_mut().unwrap().can_go_back = true;
+        let (x, y) = center(layout.online_back);
+        assert_eq!(
+            layout.hit_test_view(&view, x, y),
+            Some(UiAction::OnlineBack)
+        );
+        assert!(
+            layout
+                .focusable_actions_view(&view)
+                .contains(&UiAction::OnlineBack)
+        );
+    }
+
+    #[test]
+    fn retry_and_runtime_controls_follow_the_visible_failure_state() {
+        let layout = Layout::new(1100.0, 760.0);
+        let (retry_x, retry_y) = center(layout.online_retry);
+        let (install_x, install_y) = center(layout.online_install_runtime);
+        for status in [
+            OnlineStatus::Starting,
+            OnlineStatus::Failed,
+            OnlineStatus::RuntimeMissing,
+        ] {
+            let view = online_view(status);
+            let failed = status != OnlineStatus::Starting;
+            assert_eq!(
+                layout.hit_test_view(&view, retry_x, retry_y),
+                failed.then_some(UiAction::OnlineRetry)
+            );
+            assert_eq!(
+                layout.hit_test_view(&view, install_x, install_y),
+                (status == OnlineStatus::RuntimeMissing).then_some(UiAction::OnlineInstallRuntime)
+            );
+        }
+        let local = UiSnapshot::default();
+        let (x, y) = center(layout.online_entry);
+        assert_eq!(
+            layout.hit_test_view(&local, x, y),
+            Some(UiAction::OpenOnline(OnlinePage::ForYou))
+        );
     }
 }

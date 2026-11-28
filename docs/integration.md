@@ -1,10 +1,85 @@
 # Sources and TikTok integration
 
-RustTok plays files and HTTPS video sources through Windows Media Foundation.
-Its TikTok link importer is an optional, best-effort public-page reader. It does
-not provide a personalized For You feed or an authenticated TikTok session.
+RustTok 0.2 has two integration paths. The native player uses Windows Media
+Foundation for files and available HTTPS media. The optional online feature
+opens TikTok's official website in an on-demand WebView2 surface, with a
+system-browser fallback. They do not share authentication or media transport.
 
-## Supported inputs
+The public-link importer remains a best-effort page reader. It does not itself
+provide a personalized For You feed, a TikTok login session or account actions.
+Those functions belong to the official website. See the
+[scenario decision](scenarios.md) and [feature/acceptance matrix](features.md)
+for the precise distinction between native implementation, web delegation and
+tests still requiring a real account.
+
+## Official website and account functions
+
+The default Cargo build enables `online`. WebView2 is initialized only when the
+user opens the TikTok surface, including an explicit `--online` launch. The
+ordinary local-player launch does not create a browser environment. A build
+with `--no-default-features` omits the WebView2 dependency and embedded host.
+
+Native navigation provides official entry points for For You, Following,
+Explore, LIVE, Messages, Studio/upload and login; search text is encoded as one
+query parameter. Profiles, likes, comments, replies, favorites, reposts,
+notifications and account settings use TikTok's own controls. The verified
+entry URLs and their HTTP-only probe results are recorded in
+[features.md](features.md#public-route-verification). No action endpoint is
+derived from these page URLs, and no account-independent profile/favorites/
+notifications path is invented.
+
+The site presents its normal sign-in UI. RustTok does not ask for a TikTok
+password in a native dialog, convert the web session into a Display API token,
+or export browser cookies to WinHTTP/Media Foundation. WebView2 manages its own
+persistent profile in `%LOCALAPPDATA%\RustTok\WebView2`, using Windows' local
+app-data known folder. Browser data and permissions are separate from the
+app's DPAPI-protected native settings;
+see Microsoft's [user-data-folder documentation][ms-udf].
+
+The external-browser fallback preserves the current HTTPS address when its
+host is `tiktok.com` or a subdomain. If the panel is on another origin, such as
+an external login provider, it starts the selected TikTok section in the
+browser instead of replaying that provider URL. Browser login state is
+independent: logging in there does not log the embedded surface in. If an
+identity provider, site feature or account flow does not work in the embedded
+view, the user can restart that workflow in the browser. Account, age, region
+and desktop availability still apply. An opened page or a successful web-host
+smoke is not a successful account-action test.
+
+Web mode needs the [Microsoft WebView2 Evergreen Runtime][ms-runtime]. A missing
+Runtime must leave the native player usable and show a recovery path. RustTok
+does not bundle a fixed Chromium distribution or silently install a Runtime.
+Evergreen is shared and updated by Microsoft, but still contributes runtime
+processes, memory and disk use; see [performance.md](performance.md).
+
+The native host permits ordinary HTTPS navigation, including identity-provider
+redirects, and displays the current address. It rejects credentials in URLs,
+control characters and executable/non-web schemes at its navigation and
+external-launch boundaries. This web-navigation policy is different from the
+native importer's stricter source-host/media checks below. The website's
+subresources run under WebView2's normal web security model; RustTok does not
+inject a bridge that turns page scripts into native account commands.
+
+The host keeps one view: user-initiated requests for a new HTTPS window are
+navigated in the current view; unsolicited new windows are blocked. Login
+flows that depend on separate popup/opener behavior therefore need explicit
+acceptance and may require the normal-browser fallback. Runtime permission
+prompts, file selection and website dialogs keep their normal behavior; the
+host does not automatically grant camera or microphone access.
+
+Native shortcuts apply while native controls have focus. `F6` leaves the web
+surface for the RustTok navigation; ordinary text entry and page shortcuts are
+not intercepted. Returning to the local player closes the controller and keeps
+the profile on disk. Minimizing only hides the web surface: it does not force
+web-media pause or call the browser suspension API. Account logout remains an
+explicit action in the official site.
+
+The app's local bookmarks and playlists remain local. They are not TikTok
+likes, favorites, collections or account watch history. Creating and editing
+mobile effects, mobile-specific Duet/Stitch flows, or broadcasting LIVE is not
+implemented by hosting the desktop website.
+
+## Supported native-player inputs
 
 - Local MP4, M4V, MOV, WMV, AVI, MKV and WebM files. Actual codec support depends
   on the Media Foundation codecs installed on the user's Windows machine.
@@ -73,8 +148,9 @@ adapter has not been exercised with a real user's token. Its response parsing
 and header-injection rejection are covered by deterministic tests.
 
 The [official embed documentation](https://developers.tiktok.com/docs/en/embed-videos)
-describes TikTok's browser-based player. RustTok deliberately has no embedded
-browser runtime, so embed links are not treated as direct media URLs.
+describes TikTok's browser-based player. In 0.2, the optional web surface can
+display web content, but an embed link is still not a direct native media URL.
+The importer does not reinterpret an HTML embed player as a video file.
 
 ## Read-only live probe, 2026-11-28 UTC
 
@@ -95,13 +171,18 @@ TikTok's official embed documentation.
 4. The placeholder `@user_id` URL from the Display API documentation returned
    TikTok status code 10204 (item does not exist), consistent with the parser's
    unavailable-video path.
+5. A bounded follow-up tried three additional media URLs already published in
+   the page's H.264 bitrate list, using the matching user agent and public-page
+   Referer. Two returned HTTP 403 HTML. The third redirected to TikTok's `/404`
+   page. The page had no download address. No usable media fallback was
+   verified.
 
 No authenticated request, browser session, CAPTCHA bypass, signing service or
 third-party download API was used. Captured pages, media responses and expiring
 signed URLs were not added to this repository. The deterministic parser tests
 use synthetic JSON with the documented public-page field structure.
 
-## Network and cache boundaries
+## Native network and cache boundaries
 
 WinHTTP handles TLS and the system proxy. Certificate validation is kept on.
 Automatic cookies and authentication are disabled. Redirects are followed
@@ -109,6 +190,12 @@ manually and validated before each request, so HTTP downgrades and user-info
 URLs are rejected. Explicit local/loopback/private IP addresses and local-domain
 names are rejected for remote sources. DNS is resolved by Windows; this client
 is not a server-side URL-fetching service or a DNS-rebinding firewall.
+
+These WinHTTP boundaries apply to native imports and prefetch. They are not a
+claim that the official website is cookie-free: web mode deliberately uses a
+normal WebView2 session for login and website functionality. The native media
+cache limit below also does not constrain WebView2's separate browser cache or
+all of TikTok's network traffic.
 
 Requests run on the app's worker, use a 64 KiB streaming buffer, bounded timeouts
 and a two-minute transfer deadline. Cancellation is observed between native
@@ -143,3 +230,6 @@ Primary Windows API references:
 - [WinHTTP option flags](https://learn.microsoft.com/en-us/windows/win32/winhttp/option-flags)
 - [WinHTTP security considerations](https://learn.microsoft.com/en-us/windows/win32/winhttp/winhttp-security-considerations)
 - [WinHttpSetTimeouts](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpsettimeouts)
+
+[ms-udf]: https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder
+[ms-runtime]: https://developer.microsoft.com/microsoft-edge/webview2/
