@@ -1,0 +1,204 @@
+{
+  "source_commit": "6fa986fb4bc5624c20d05552c3dd17d4e63d8d8e",
+  "run_id": 46201630899,
+  "run_url": "https://github.com/barury11/RustTok/actions/runs/46201630899",
+  "recorded_date": "2026-11-29 Europe/Warsaw",
+  "windows_runtime": "Windows Server 2022 x64 (GitHub Actions)",
+  "portable_tests_passed": 37,
+  "windows_unit_tests_passed": 48,
+  "explicit_media_smoke_passed": true,
+  "arm64_executed": false,
+  "combined_desktop_capture_available": false,
+  "packages": {
+    "RustTok-native-windows-arm64": {
+      "online": false,
+      "sha256": "077fe1c6978236368f1f14365e64115a560f101971d8e0650823656608019c88",
+      "bytes": 878592,
+      "architecture": "arm64",
+      "version": "0.2.0"
+    },
+    "RustTok-native-windows-x64": {
+      "online": false,
+      "architecture": "x64",
+      "version": "0.2.0",
+      "bytes": 951808,
+      "sha256": "b744453f66ff86b3d0e2ace0e2adc84e3a1f0bd90eafbbe48a02adc01d0340f8"
+    },
+    "RustTok-windows-arm64": {
+      "bytes": 986624,
+      "version": "0.2.0",
+      "online": true,
+      "sha256": "e92899b79133615a7659265c89ff39498a9dad03134b053dbd7748052320cea7",
+      "architecture": "arm64"
+    },
+    "RustTok-windows-x64": {
+      "sha256": "2a9e57737a2f36f383e2e3828325b53b1ba4f2aa4e723bae300f5321a50cc4b8",
+      "architecture": "x64",
+      "online": true,
+      "bytes": 1067520,
+      "version": "0.2.0"
+    }
+  },
+  "native_ui": {
+    "architecture": "x86_64",
+    "graphics_backend": "D3D11 hardware device",
+    "hardware_decode_verified": false,
+    "kind": "ui",
+    "passed": true,
+    "playback_seconds": 0.0,
+    "rendered_frames": 1,
+    "startup_to_first_present_ms": 399.3633,
+    "video_frames_transferred": 0
+  },
+  "native_playback": {
+    "architecture": "x86_64",
+    "graphics_backend": "D3D11 hardware device",
+    "hardware_decode_verified": false,
+    "kind": "playback",
+    "passed": true,
+    "playback_seconds": 0.2619529,
+    "rendered_frames": 30,
+    "startup_to_first_present_ms": 45.2264,
+    "video_frames_transferred": 21
+  },
+  "online_fixture": {
+    "account_features_verified": false,
+    "architecture": "x86_64",
+    "browser_capture_completed": true,
+    "close_recreate_cycles": 1,
+    "isolated_profile": true,
+    "kind": "online_fixture",
+    "native_frames": 52,
+    "page_probe": {
+      "button_count": 1,
+      "height": 561,
+      "passed": true,
+      "title": "RustTok WebView2 smoke",
+      "width": 768
+    },
+    "passed": true,
+    "runtime_version": "131.0.2903.86",
+    "startup_to_first_present_ms": 535.1524,
+    "system_browser_dispatched": false,
+    "system_browser_page_verified": false
+  },
+  "online_accessibility": {
+    "schema_version": 1,
+    "passed": true,
+    "process_id": 1884,
+    "read_only": true,
+    "account_features_verified": false,
+    "attempts": 1,
+    "elapsed_ms": 1223.359,
+    "root": {
+      "name": "RustTok",
+      "automation_id": "rusttok-0",
+      "framework": "RustTok",
+      "control_type": "ControlType.Pane",
+      "process_id": 1884,
+      "native_window_handle": 655840,
+      "enabled": true,
+      "offscreen": false,
+      "bounds": {
+        "x": 8,
+        "y": 31,
+        "width": 1028,
+        "height": 749
+      }
+    },
+    "native_control": {
+      "name": "Wróć do odtwarzacza lokalnego",
+      "automation_id": "rusttok-114",
+      "framework": "RustTok",
+      "control_type": "ControlType.Button",
+      "process_id": 1884,
+      "native_window_handle": 0,
+      "enabled": true,
+      "offscreen": false,
+      "bounds": {
+        "x": 24,
+        "y": 664,
+        "width": 196,
+        "height": 42
+      }
+    },
+    "browser_control": {
+      "name": "Sprawdź interakcję",
+      "automation_id": "probe",
+      "framework": "Chrome",
+      "control_type": "ControlType.Button",
+      "process_id": 5980,
+      "native_window_handle": 0,
+      "enabled": true,
+      "offscreen": false,
+      "bounds": {
+        "x": 401,
+        "y": 444,
+        "width": 210,
+        "height": 52
+      }
+    },
+    "error": null
+  },
+  "browser_fallback": {
+    "account_features_verified": false,
+    "architecture": "x86_64",
+    "browser_capture_completed": false,
+    "close_recreate_cycles": 0,
+    "isolated_profile": true,
+    "kind": "online_fallback",
+    "native_frames": 2,
+    "page_probe": null,
+    "passed": true,
+    "runtime_version": "",
+    "startup_to_first_present_ms": 45.739599999999996,
+    "system_browser_dispatched": true,
+    "system_browser_page_verified": false
+  },
+  "public_tiktok": {
+    "account_features_verified": false,
+    "architecture": "x86_64",
+    "browser_capture_completed": true,
+    "close_recreate_cycles": 0,
+    "isolated_profile": true,
+    "kind": "online_public_navigation",
+    "native_frames": 86,
+    "page_probe": {
+      "kind": "public_page",
+      "readyState": "complete",
+      "title": "Log in | TikTok",
+      "url": "https://www.tiktok.com/foryou",
+      "videoElements": 2,
+      "videos": [
+        {
+          "currentTime": 8.109542,
+          "duration": 104.51015873015874,
+          "error": null,
+          "height": 960,
+          "muted": true,
+          "networkState": 2,
+          "paused": false,
+          "readyState": 4,
+          "width": 720
+        },
+        {
+          "currentTime": 0.066666,
+          "duration": 10.8873,
+          "error": null,
+          "height": 1280,
+          "muted": true,
+          "networkState": 2,
+          "paused": true,
+          "readyState": 4,
+          "width": 720
+        }
+      ]
+    },
+    "passed": true,
+    "runtime_version": "131.0.2903.86",
+    "startup_to_first_present_ms": 115.22399999999999,
+    "system_browser_dispatched": false,
+    "system_browser_page_verified": false
+  },
+  "account_features_verified": false
+}

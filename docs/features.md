@@ -10,6 +10,13 @@ capabilities. The native player can control local/available media and its own
 bookmarks. TikTok account actions belong to the official website session.
 Opening a feature's page does **not** establish that the account action works.
 
+Recorded implementation check: [Windows CI run 46201630899](https://github.com/barury11/RustTok/actions/runs/46201630899)
+passed the native host, WebView2 lifecycle, embedded accessibility and browser
+dispatch checks. The public `/foryou` probe observed a playing video at 8.109542 s
+with `readyState = 4`, then TikTok's own login overlay. This establishes public
+web playback in that environment; every authenticated acceptance item below
+remains pending. See [the machine-readable evidence](verification-0.2.json).
+
 ## Feature matrix
 
 **Native** means RustTok implements the function. **Web delegation** means the

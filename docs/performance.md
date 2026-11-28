@@ -1,5 +1,21 @@
 # Performance measurement
 
+## Recorded 0.2 executable sizes
+
+The verified binaries from [run 46201630899](https://github.com/barury11/RustTok/actions/runs/46201630899)
+at source `6fa986fb4bc5624c20d05552c3dd17d4e63d8d8e` have these byte sizes:
+
+| Build | Windows x64 | Windows ARM64 |
+|---|---:|---:|
+| Default, online capable | 1,067,520 | 986,624 |
+| Native player only | 951,808 | 878,592 |
+
+These numbers exclude the shared WebView2 Runtime, its processes and profiles.
+They do not measure RAM or prove that online mode is faster than another client.
+Hashes and runtime observations are in [verification-0.2.json](verification-0.2.json).
+
+## Measurement boundaries
+
 RustTok 0.2 has two different resource profiles. Native mode uses Windows
 graphics/media and does not initialize a browser environment. Online mode
 starts the shared WebView2 Runtime on demand and displays the official TikTok

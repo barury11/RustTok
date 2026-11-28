@@ -18,8 +18,16 @@ RustTok nie deklaruje pełnej zgodności z funkcjami aplikacji mobilnej.
 
 ![Natywny interfejs RustTok uruchomiony na Windows](docs/screenshots/ui.png)
 
-Zrzut pokazuje odtwarzacz lokalny z działającej wersji 0.1 i pochodzi z jej
-renderera Direct3D/Direct2D. Nie jest potwierdzeniem zalogowanego trybu online.
+Zrzut pokazuje odtwarzacz lokalny 0.2 z rzeczywistego renderera Direct3D/Direct2D.
+[Przebieg weryfikacji](https://github.com/barury11/RustTok/actions/runs/46201630899)
+potwierdził również WebView2, jego dostępność przez UI Automation oraz odtwarzanie
+publicznego filmu TikToka. Serwis wyświetlił następnie własne okno logowania;
+funkcje zalogowanego konta pozostają do osobnej akceptacji.
+
+![Oficjalny TikTok w panelu WebView2 podczas próby bez konta](docs/screenshots/online-tiktok-public.png)
+
+Drugi obraz to osobny zrzut rzeczywistego obszaru przeglądarki, bez natywnego
+obramowania aplikacji. Nie jest makietą ani zrzutem zalogowanego konta.
 
 ## Uruchomienie
 
@@ -29,6 +37,10 @@ artefakt `RustTok-windows-x64` lub `RustTok-windows-arm64`, rozpakuj go i urucho
 `RustTok.exe`. Paczka zawiera sumę SHA-256, rzeczywisty rozmiar EXE i
 dokumentację. Artefakty CI są przechowywane przez 30 dni; kod w repozytorium
 pozwala ponownie zbudować aplikację. Pliki EXE nie są podpisane Authenticode.
+
+Dostępne są także paczki `RustTok-native-windows-x64` i
+`RustTok-native-windows-arm64`: zawierają mniejszy odtwarzacz bez osadzonego
+WebView2. W tych wariantach TikToka otwierasz w systemowej przeglądarce.
 
 Wymagania: Windows 10/11 x64 lub ARM64, działający Direct3D 11 oraz systemowe
 komponenty Media Foundation. Edycje Windows N wymagają Media Feature Pack.

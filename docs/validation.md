@@ -2,6 +2,64 @@
 
 This document distinguishes compiled code, executed tests, runtime smoke results, and functionality that still depends on an external service.
 
+## RustTok 0.2: recorded result
+
+Source commit: **`6fa986fb4bc5624c20d05552c3dd17d4e63d8d8e`**.
+[Run 46201630899](https://github.com/barury11/RustTok/actions/runs/46201630899)
+completed successfully for portable tests, Windows x64 and the ARM64 build.
+Date: 2026-11-29 Europe/Warsaw (2026-11-28 UTC on the runner).
+The complete numeric record is [verification-0.2.json](verification-0.2.json).
+
+| Check | Observed result |
+|---|---|
+| Portable regression tests | 37 passed; formatting and Clippy passed |
+| Windows x64 unit tests | 48 passed; one native-media integration test was intentionally ignored in this invocation and then explicitly run and passed |
+| x64 and ARM64 compilation | Default online build and `--no-default-features` build passed strict Clippy and release compilation |
+| Native UI and H.264/AAC playback | Actual application launches, frame transfers, clock progress, captures and background composition checks passed |
+| WebView2 lifecycle | Real Runtime 131.0.2903.86; fixed HTML rendered and executed its button interaction; hide/resize/close/return-to-local/recreate cycle passed; browser PNG captured |
+| Embedded accessibility | An external Windows PowerShell UIA reader found visible native navigation (`FrameworkId = RustTok`) and the document's actual button (`FrameworkId = Chrome`) beneath the custom root |
+| Recovery UI | Forced failure state exposed Retry, browser fallback and return-to-player controls |
+| System browser fallback | Windows accepted the real HTTPS ShellExecute action; the test does not assert the external browser's page or account state |
+| Public TikTok | Official `/foryou` loaded, a 720×960 video was playing at 8.109542 s with readyState 4, muted audio and no media error; a second video was preloaded; TikTok showed its own login overlay |
+| Account operations | No authenticated end-to-end check; no comments, likes, messages, uploads or other account mutations performed |
+| ARM64 execution | Not executed on ARM64 hardware; compiled, linted and PE architecture verified |
+
+All four downloaded EXEs were checked against their packaged SHA-256 records,
+byte sizes and PE architecture. The online x64 EXE is **1,067,520 bytes**, ARM64
+**986,624 bytes**. The native-only variants are **951,808** and **878,592 bytes**.
+These are executable sizes, not RAM measurements; WebView2 has separate runtime
+and process costs. The first native UI present was 399.3633 ms in one CI launch,
+and 45.2264 ms in a later playback invocation. These isolated observations are
+not cold-start benchmarks. The online timing field measures the first native
+chrome present, not completion of TikTok loading.
+
+The compositor captures are real, separate native and WebView2 images. An
+optional full desktop capture was unavailable because the complete window
+extended outside the runner's desktop bounds. No composited or generated image
+is presented as a complete desktop screenshot.
+
+### Failure found and corrected during this change
+
+The first online run correctly failed after the fixture did not load.
+`NavigateToString` commits an `about:blank` source, while its navigation-start
+event used an internal `data:text/html` URI. The production HTTPS guard rejected
+that test-only navigation. The fix grants one bounded HTML navigation only in
+the diagnostic host, armed by its fixed-page method; production and public-page
+navigation still reject data URLs. The subsequent trace confirmed that exact
+event sequence and both real fixture cycles passed.
+
+Review also identified stale native-player actions and stale native focus after
+the browser received focus. The application now rejects local playback actions
+while online, and UIA checks current node membership plus the owning GUI thread's
+actual focused HWND. Windows regression tests and the external UIA probe passed.
+
+The public-site probe is independent of account acceptance and network
+availability. CI's `continue-on-error` on that diagnostic means an overall green
+build alone is not evidence of a working TikTok service; inspect its report.
+In the recorded run above, the public probe itself passed and recorded actual
+media progress. Authenticated coverage remains explicitly unverified in
+[features.md](features.md).
+
 ## Local development environment
 
 - Portable application/source/cache/layout regression tests run on Linux.
