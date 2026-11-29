@@ -11,9 +11,10 @@ mod worker;
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
+    io::Write,
     os::windows::ffi::OsStrExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 use windows::{
@@ -361,11 +362,66 @@ struct Options {
     smoke_photo: bool,
     smoke_hold_ms: u64,
 }
+
+fn smoke_kind(argument: &OsStr) -> Option<&'static str> {
+    match argument.to_str()? {
+        "--smoke-test" => Some("playback"),
+        "--smoke-ui" => Some("ui"),
+        "--smoke-native" => Some("native_tiktok"),
+        "--smoke-photo" => Some("native_photo"),
+        _ => None,
+    }
+}
+
+fn smoke_report_target(args: &[OsString]) -> Option<(&'static str, PathBuf)> {
+    let kind = args.iter().find_map(|arg| smoke_kind(arg))?;
+    let report = args.iter().position(|arg| arg == "--report")?;
+    Some((kind, PathBuf::from(args.get(report + 1)?)))
+}
+
+fn save_smoke_report(path: &Path, report: &serde_json::Value) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|error| fail(error.to_string()))?;
+    }
+    let bytes = serde_json::to_vec_pretty(report).map_err(|error| fail(error.to_string()))?;
+    let mut file = std::fs::File::create(path).map_err(|error| fail(error.to_string()))?;
+    file.write_all(&bytes)
+        .map_err(|error| fail(error.to_string()))?;
+    file.sync_all().map_err(|error| fail(error.to_string()))
+}
+
+fn save_startup_smoke_failure(path: &Path, kind: &str, message: &str) -> Result<()> {
+    let existing = std::fs::metadata(path)
+        .ok()
+        .filter(|metadata| metadata.len() <= 128 * 1024)
+        .and_then(|_| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    if existing.as_ref().is_some_and(|report| {
+        report["passed"] == false
+            && report["process_id"] == std::process::id()
+            && report["kind"] == kind
+            && report["error"] == message
+    }) {
+        // run() has already saved the live engine and UI state. main() must
+        // not overwrite that evidence after these objects have been dropped.
+        return Ok(());
+    }
+    save_smoke_report(
+        path,
+        &serde_json::json!({
+            "schema_version": 1, "passed": false, "kind": kind,
+            "diagnostic_source": "startup", "stage": "initialization",
+            "process_id": std::process::id(), "error": message,
+        }),
+    )
+}
+
 impl Options {
     fn parse() -> Result<Self> {
         let mut options = Self::default();
         let mut args = std::env::args_os().skip(1);
         while let Some(argument) = args.next() {
+            options.smoke |= smoke_kind(&argument).is_some();
             match argument.to_string_lossy().as_ref() {
                 "--discover" => options.browse = Some(BrowseRequest::Discover),
                 "--library" => options.library = true,
@@ -382,12 +438,10 @@ impl Options {
                     });
                 }
                 "--smoke-native" => {
-                    options.smoke = true;
                     options.smoke_native = true;
                     options.browse = Some(BrowseRequest::Discover);
                 }
                 "--smoke-photo" => {
-                    options.smoke = true;
                     options.smoke_photo = true;
                     options.browse = Some(BrowseRequest::Video(
                         "https://www.tiktok.com/@chillezy/photo/7240568259186019630".into(),
@@ -401,7 +455,6 @@ impl Options {
                         .ok_or_else(|| fail("--smoke-hold-ms: zakres 0–5000."))?;
                 }
                 "--smoke-test" => {
-                    options.smoke = true;
                     options.inputs.push(
                         args.next()
                             .ok_or_else(|| fail("--smoke-test wymaga ścieżki filmu."))?
@@ -410,7 +463,6 @@ impl Options {
                     );
                 }
                 "--smoke-ui" => {
-                    options.smoke = true;
                     options.smoke_ui = true;
                 }
                 "--report" => {
@@ -532,6 +584,8 @@ struct Application {
     last_accessibility_update: Instant,
     last_accessibility_focus: Option<UiAction>,
     smoke_finished_at: Option<Instant>,
+    smoke_stage: &'static str,
+    last_media_event: Option<u32>,
 }
 
 impl Application {
@@ -619,6 +673,8 @@ impl Application {
             last_accessibility_update: started,
             last_accessibility_focus: None,
             smoke_finished_at: None,
+            smoke_stage: "initializing",
+            last_media_event: None,
         };
         app.view.status = warning.unwrap_or_else(|| {
             if app.renderer.is_software() {
@@ -641,6 +697,7 @@ impl Application {
         } else if !app.options.inputs.is_empty() {
             app.import(app.options.inputs.clone());
         } else if let Some(request) = app.options.browse.clone() {
+            app.smoke_stage = "public_post_download";
             app.browse(request)?;
         } else if !app.options.library && !app.options.smoke {
             app.browse(BrowseRequest::Discover)?;
@@ -800,6 +857,7 @@ impl Application {
         if count != 0 && index >= count {
             return;
         }
+        self.smoke_stage = "photo_download_decode";
         let cancelled_comments = self.browse_generation.is_some()
             && matches!(
                 self.view.native.panel,
@@ -837,6 +895,52 @@ impl Application {
         self.dirty = true;
     }
 
+    fn write_smoke_failure(&self, error: &Error) -> Result<()> {
+        if !self.options.smoke {
+            return Ok(());
+        }
+        let Some(path) = &self.options.report else {
+            return Ok(());
+        };
+        let report = serde_json::json!({
+            "schema_version": 1,
+            "passed": false,
+            "kind": if self.options.smoke_ui { "ui" } else if self.options.smoke_photo { "native_photo" } else if self.options.smoke_native { "native_tiktok" } else { "playback" },
+            "diagnostic_source": "application",
+            "process_id": std::process::id(),
+            "stage": self.smoke_stage,
+            "error": error.to_string(),
+            "error_hresult": format!("0x{:08X}", error.code().0 as u32),
+            "elapsed_ms": self.started.elapsed().as_secs_f64() * 1000.0,
+            "rendered_frames": self.frames,
+            "video_frames_transferred": self.video_frames,
+            "current_video_id": self.state.current().map(|video| &video.id),
+            "photo_count": self.view.photo.as_ref().map(|photo| photo.count),
+            "photo_index": self.view.photo.as_ref().map(|photo| photo.index),
+            "photo_image_ready": self.view.photo.as_ref().is_some_and(|photo| photo.ready),
+            "photo_indices_presented": self.photo_presented.iter().map(|(index,_)| *index).collect::<Vec<_>>(),
+            "photo_pixel_fingerprints": self.photo_presented.iter().map(|(_,fingerprint)| format!("{fingerprint:016x}")).collect::<Vec<_>>(),
+            "photo_first_capture_complete": self.photo_first_capture_done,
+            "photo_audio_load_count": self.photo_audio_load_count,
+            "photo_audio_seconds_before_navigation": self.photo_audio_navigation.map(|(before,_)| before),
+            "photo_audio_seconds_after_navigation": self.photo_audio_navigation.map(|(_,after)| after),
+            "photo_audio_audibility_verified": false,
+            "photo_audio_status": self.view.audio_status,
+            "playback_timer_interval_ms": self.timer_interval_ms,
+            "active_source": self.active_source,
+            "cached_source": self.active_cached_path.is_some(),
+            "wants_play": self.wants_play,
+            "browse_pending": self.browse_generation.is_some(),
+            "photo_pending": self.photo_generation.is_some(),
+            "photo_audio_pending": self.photo_audio_generation.is_some(),
+            "last_media_event": self.last_media_event,
+            "media_muted": self.player.is_muted(),
+            "media_state": self.player.diagnostic_state(),
+            "media_error": self.player.error_description(),
+        });
+        save_smoke_report(path, &report)
+    }
+
     fn start_photo_audio(&mut self) -> Result<()> {
         let Some(video) = self.state.current().cloned() else {
             return Ok(());
@@ -858,6 +962,7 @@ impl Application {
         // slide change, and an active track is never loaded a second time.
         self.photo_audio_post = Some(post.clone());
         if let Some(music_url) = music_url {
+            self.smoke_stage = "photo_audio_download";
             self.view.audio_loading = true;
             self.view.audio_status = "Pobieranie dźwięku…".into();
             self.photo_audio_generation = Some(self.worker.photo_audio(
@@ -866,6 +971,7 @@ impl Application {
                 self.active_cached_path.iter().cloned().collect(),
             ));
         } else {
+            self.smoke_stage = "photo_audio_metadata";
             self.view.audio_status = "Serwis nie udostępnił ścieżki dźwiękowej.".into();
             if self.options.smoke_photo {
                 return Err(fail("Próbka karuzeli nie zawiera dostępnej ścieżki audio."));
@@ -1745,6 +1851,7 @@ impl Application {
             }
             Event::Drop(paths) => self.import(paths),
             Event::Media(event) => {
+                self.last_media_event = Some(event);
                 // Old-source notifications may remain queued while the worker
                 // prepares a newly selected clip. They must never restart it.
                 if !self.active_source {
@@ -1753,6 +1860,9 @@ impl Application {
                 if event == MF_MEDIA_ENGINE_EVENT_CANPLAY.0 as u32
                     || event == MF_MEDIA_ENGINE_EVENT_LOADEDDATA.0 as u32
                 {
+                    if self.options.smoke_photo {
+                        self.smoke_stage = "photo_audio_ready";
+                    }
                     if self.view.photo.is_some()
                         && self.player.is_ready()
                         && (!self.player.has_audio() || self.player.has_video())
@@ -1782,6 +1892,9 @@ impl Application {
                         if self.wants_play && !self.minimized && self.player.is_paused() {
                             self.player.play()?;
                         }
+                        if self.options.smoke_photo {
+                            self.smoke_stage = "photo_audio_progress";
+                        }
                     }
                     if self.view.photo.is_some() {
                         self.view.audio_loading = !self.player.is_ready();
@@ -1800,6 +1913,7 @@ impl Application {
                     };
                     self.prefetch();
                 } else if event == MF_MEDIA_ENGINE_EVENT_ERROR.0 as u32 {
+                    self.smoke_stage = "media_engine_error";
                     let Some(error) = self.player.error_description() else {
                         return Ok(());
                     };
@@ -1860,6 +1974,7 @@ impl Application {
                             request,
                             result,
                         } if self.browse_generation == Some(generation) => {
+                            self.smoke_stage = "public_post_response";
                             self.browse_generation = None;
                             match result {
                                 Ok(page) => self.received_page(request, page)?,
@@ -1884,6 +1999,7 @@ impl Application {
                             index,
                             result,
                         } if self.photo_generation == Some(generation) => {
+                            self.smoke_stage = "photo_download_decode";
                             self.photo_generation = None;
                             match result {
                                 Ok(prepared) => {
@@ -1912,6 +2028,7 @@ impl Application {
                                             "Próbka karuzeli nie zawiera dwóch dostępnych zdjęć.",
                                         ));
                                     }
+                                    self.smoke_stage = "photo_upload";
                                     self.renderer.set_photo(&prepared.frame)?;
                                     self.photo_fingerprint = self.options.smoke_photo.then(|| {
                                         crate::tiktok::stable_hash(&prepared.frame.pixels)
@@ -1966,6 +2083,7 @@ impl Application {
                             requested_post,
                             result,
                         } if self.photo_audio_generation == Some(generation) => {
+                            self.smoke_stage = "photo_audio_download";
                             self.photo_audio_generation = None;
                             if self.photo_audio_post.as_deref() != Some(requested_post.as_str())
                                 || self.state.current().is_none_or(|video| {
@@ -1978,6 +2096,7 @@ impl Application {
                                 self.player.set_muted(true)?;
                             }
                             let loaded = result.and_then(|path| {
+                                self.smoke_stage = "photo_audio_set_source";
                                 self.player
                                     .load(&MediaSource::Local(path.clone()).as_player_source())
                                     .map_err(|error| error.to_string())?;
@@ -1992,6 +2111,7 @@ impl Application {
                                     self.view.audio_loading = true;
                                     self.view.audio_status =
                                         "Przygotowanie dźwięku w Media Foundation…".into();
+                                    self.smoke_stage = "photo_audio_loading";
                                 }
                                 Err(error) => {
                                     self.active_source = false;
@@ -2340,9 +2460,19 @@ impl Application {
             self.renderer.request_capture(path);
         }
         let player = &self.player;
-        self.renderer.render(&self.view, |target, dest| {
+        let render_result = self.renderer.render(&self.view, |target, dest| {
             player.transfer_frame(target, dest)
-        })?;
+        });
+        if let Err(error) = render_result {
+            self.smoke_stage = if capture_first_photo {
+                "photo_first_capture"
+            } else if finished && self.options.smoke_photo {
+                "photo_final_capture"
+            } else {
+                "native_render"
+            };
+            return Err(error);
+        }
         if capture_first_photo {
             self.photo_first_capture_done = true;
         }
@@ -2377,6 +2507,7 @@ impl Application {
         self.dirty = false;
         if finished {
             if self.options.smoke_photo {
+                self.smoke_stage = "photo_final_clock";
                 // The final audio sample follows the actual Present of image
                 // two, rather than the earlier frame-preparation timestamp.
                 self.view.current_time = self.player.current_time();
@@ -2392,11 +2523,12 @@ impl Application {
                 }
             }
             if let Some(path) = &self.options.report {
-                if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-                    std::fs::create_dir_all(parent).map_err(|e| fail(e.to_string()))?;
-                }
+                self.smoke_stage = "write_success_report";
                 let report = serde_json::json!({
+                    "schema_version": 1,
                     "passed": true,
+                    "stage": "complete",
+                    "process_id": std::process::id(),
                     "kind": if self.options.smoke_ui { "ui" } else if self.options.smoke_photo { "native_photo" } else if self.options.smoke_native { "native_tiktok" } else { "playback" },
                     "rendered_frames": self.frames,
                     "video_frames_transferred": self.video_frames,
@@ -2435,12 +2567,9 @@ impl Application {
                     "playback_timer_interval_ms": self.timer_interval_ms,
                     "account_features_verified": false,
                 });
-                std::fs::write(
-                    path,
-                    serde_json::to_vec_pretty(&report).map_err(|e| fail(e.to_string()))?,
-                )
-                .map_err(|e| fail(e.to_string()))?;
+                save_smoke_report(path, &report)?;
             }
+            self.smoke_stage = "complete";
             self.smoke_finished_at = Some(Instant::now());
             self.closing = self.options.smoke_hold_ms == 0;
         } else if self.options.smoke_photo
@@ -2456,8 +2585,10 @@ impl Application {
         {
             // Exercise normal navigation only once real audio has advanced.
             // Both the source-load count and immediate clock must stay intact.
+            self.smoke_stage = "photo_navigation";
             let before = self.player.current_time();
             self.action(UiAction::PhotoNext)?;
+            self.smoke_stage = "photo_navigation_clock";
             let after = self.player.current_time();
             if self.photo_audio_load_count != 1
                 || !self.active_source
@@ -2531,9 +2662,9 @@ pub fn run() -> Result<()> {
         DragAcceptFiles(window.0, true);
         let _ = ShowWindow(window.0, SW_SHOW);
     }
-    app.render(&accessible)?;
     let mut message = MSG::default();
     let result = (|| -> Result<()> {
+        app.render(&accessible)?;
         while !app.closing {
             while let Some(event) = events.pop() {
                 if let Err(error) = app.handle(event, &accessible) {
@@ -2565,8 +2696,18 @@ pub fn run() -> Result<()> {
                 DispatchMessageW(&message);
             }
         }
+        if app.options.smoke && app.smoke_finished_at.is_none() {
+            return Err(fail(
+                "Test zakończył się przed potwierdzeniem wszystkich wymaganych warunków.",
+            ));
+        }
         Ok(())
     })();
+    if let Err(error) = &result
+        && let Err(report_error) = app.write_smoke_failure(error)
+    {
+        eprintln!("RustTok: failed to save smoke diagnostics: {report_error}");
+    }
     app.cancel_slider_drag();
     // SAFETY: Stop native timers before callback owners/window teardown.
     unsafe {
@@ -2588,22 +2729,12 @@ pub fn run() -> Result<()> {
 }
 
 pub fn report_error(message: &str) {
-    if std::env::args()
-        .any(|arg| arg == "--smoke-test" || arg == "--smoke-ui" || arg == "--smoke-native")
-    {
-        let args: Vec<_> = std::env::args_os().collect();
-        if let Some(index) = args.iter().position(|arg| arg == "--report")
-            && let Some(path) = args.get(index + 1)
+    let args: Vec<_> = std::env::args_os().collect();
+    if args.iter().any(|arg| smoke_kind(arg).is_some()) {
+        if let Some((kind, path)) = smoke_report_target(&args)
+            && let Err(error) = save_startup_smoke_failure(&path, kind, message)
         {
-            let path = PathBuf::from(path);
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            if let Ok(json) =
-                serde_json::to_vec_pretty(&serde_json::json!({"passed":false,"error":message}))
-            {
-                let _ = std::fs::write(path, json);
-            }
+            eprintln!("RustTok: failed to save startup smoke diagnostics: {error}");
         }
         eprintln!("RustTok: {message}");
         return;
@@ -2617,5 +2748,77 @@ pub fn report_error(message: &str) {
             w!("RustTok"),
             MB_OK | MB_ICONERROR,
         );
+    }
+}
+
+#[cfg(test)]
+mod smoke_report_tests {
+    use super::*;
+
+    #[test]
+    fn every_smoke_mode_reports_failure_and_preserves_live_diagnostics() -> Result<()> {
+        struct TestDirectory(PathBuf);
+        impl Drop for TestDirectory {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let directory = TestDirectory(std::env::temp_dir().join(format!(
+            "RustTok-report-test-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        )));
+        let path = directory.0.join("raport-zdjęć.json");
+        for (switch, expected_kind) in [
+            ("--smoke-test", "playback"),
+            ("--smoke-ui", "ui"),
+            ("--smoke-native", "native_tiktok"),
+            ("--smoke-photo", "native_photo"),
+        ] {
+            let args = vec![
+                OsString::from("rusttok"),
+                OsString::from(switch),
+                OsString::from("--report"),
+                path.as_os_str().to_owned(),
+            ];
+            let (kind, target) =
+                smoke_report_target(&args).expect("each smoke switch has a report target");
+            assert_eq!(kind, expected_kind);
+            assert_eq!(target, path);
+            save_startup_smoke_failure(&target, kind, "Failure before engine creation")?;
+            let saved: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&target).unwrap()).unwrap();
+            assert_eq!(saved["passed"], false);
+            assert_eq!(saved["kind"], expected_kind);
+        }
+        assert!(smoke_kind(OsStr::new("--smoke-photo-extra")).is_none());
+        assert!(
+            smoke_report_target(&[OsString::from("--report"), path.as_os_str().to_owned()])
+                .is_none()
+        );
+        let live = serde_json::json!({
+            "passed": false, "kind": "native_photo", "process_id": std::process::id(),
+            "stage": "photo_audio_set_source", "error": "Original failure",
+            "media_state": {"has_audio": false, "ready_state": 0},
+        });
+        save_smoke_report(&path, &live)?;
+        save_startup_smoke_failure(&path, "native_photo", "Original failure")?;
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved, live,
+            "fallback must retain state captured before engine teardown"
+        );
+        save_smoke_report(
+            &path,
+            &serde_json::json!({"passed": true, "process_id": std::process::id()}),
+        )?;
+        save_startup_smoke_failure(&path, "native_photo", "Later failure")?;
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved["passed"], false,
+            "an existing pass must not hide a later failure"
+        );
+        Ok(())
     }
 }

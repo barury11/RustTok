@@ -454,6 +454,39 @@ impl MediaPlayer {
         }
     }
 
+    /// Read-only diagnostic state for an explicit smoke report. It contains no
+    /// source URL, local path, cookies or other request data. Engine properties
+    /// may advance between getters; this is an observation, not a transaction.
+    pub fn diagnostic_state(&self) -> serde_json::Value {
+        // SAFETY: The caller owns the live engine for every synchronous getter.
+        // Returned error interfaces are owned and released by the projection.
+        unsafe {
+            let error = self.engine.GetError().ok();
+            let error_code = error.as_ref().map(|error| error.GetErrorCode());
+            let error_hresult = error
+                .as_ref()
+                .and_then(|error| error.GetExtendedErrorCode().err())
+                .map(|error| format!("0x{:08X}", error.code().0 as u32));
+            let finite = |value: f64| value.is_finite().then_some(value);
+            serde_json::json!({
+                "ready_state": self.engine.GetReadyState(),
+                "network_state": self.engine.GetNetworkState(),
+                "has_audio": self.engine.HasAudio().as_bool(),
+                "has_video": self.engine.HasVideo().as_bool(),
+                "paused": self.engine.IsPaused().as_bool(),
+                "seeking": self.engine.IsSeeking().as_bool(),
+                "ended": self.engine.IsEnded().as_bool(),
+                "current_time_seconds": finite(self.engine.GetCurrentTime()),
+                "duration_seconds": finite(self.engine.GetDuration()),
+                "playback_rate": finite(self.engine.GetPlaybackRate()),
+                "default_playback_rate": finite(self.engine.GetDefaultPlaybackRate()),
+                "media_error_code": error_code,
+                "media_error_hresult": error_hresult,
+                "frame_error_hresult": self.frame_error.get().map(|error| format!("0x{:08X}", error.0 as u32))
+            })
+        }
+    }
+
     /// Human-readable failure without exposing the current URL or credentials.
     pub fn error_description(&self) -> Option<String> {
         // GetError returns a null interface when no error exists, which the

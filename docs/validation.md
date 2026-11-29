@@ -22,7 +22,7 @@ Przed testami audio CI sprawdza usługi i urządzenia Windows. Gdy tymczasowy ru
 - `service_probe`: rzeczywiste odczyty feedu, profilu, pierwszej i kolejnej strony komentarzy. Wyszukiwanie jest zapisywane jako osobna obserwacja, również gdy serwis nie zwróci danych. Odpowiedzi komentarza są próbą najwyżej dwóch stron rzeczywistego rodzica; druga wymaga udanej pierwszej i prawdziwego kursora. Odmowa nie powoduje ponowienia ani zaliczenia funkcji.
 - `photo_probe` i `photo-smoke.ps1`: publiczna karuzela, WinHTTP/WIC, dwie odmienne bitmapy Direct2D i przejście przez normalną akcję UI. Próba UI wymaga audio-only MF, postępu zegara i zachowania jednej ścieżki muzyki przez zmianę zdjęcia; niezależny probe WIC sprawdza tylko obrazy. Odtwarzanie jest wyciszone — test nie potwierdza dźwięku usłyszanego z fizycznych głośników.
 
-Te kroki nie są deterministyczne: serwis, sieć i region mogą odmówić dostępu. Dlatego wynik każdej próby znajduje się w jej raporcie. Flaga `continue-on-error` w workflow nie zamienia niepowodzenia publicznego testu w potwierdzone działanie.
+Te kroki nie są deterministyczne: serwis, sieć i region mogą odmówić dostępu. Dlatego wynik każdej próby znajduje się w jej raporcie. Błąd wymaganego odtwarzania, odczytu lub karuzeli kończy job niepowodzeniem; kolejne niezależne próby nadal zapisują diagnostykę. Zbudowane pliki mogą pozostać artefaktem nieudanego przebiegu do analizy, ale taki przebieg nie potwierdza wydania. Wyszukiwanie oraz dodatkowe integracje oznaczone w raporcie jako opcjonalne mają osobny status, który nie jest zastępowany statusem całego joba.
 
 ## Interpretacja dowodów
 
