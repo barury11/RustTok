@@ -29,6 +29,8 @@ $result = [ordered]@{
     process_id = $null
     mode = $Mode.ToLowerInvariant()
     real_uia_interactions = $false
+    used_msaa_menu_fallback = $false
+    menu_accessibility_apis = @()
     account_features_verified = $false
     public_post_id = '6718335390845095173'
     app_report = [IO.Path]::GetFileName($appReport)
@@ -114,8 +116,11 @@ try {
     Require ($app.passed -eq $true -and $app.kind -eq 'native_interactive' -and
         $app.process_id -eq $process.Id -and -not $app.snapshots_truncated -and
         $app.capture_complete -and (Test-Path -LiteralPath $capture -PathType Leaf)) 'The application did not provide complete interaction and capture evidence.'
+    $expectedMethod = if ($Mode -eq 'Controls' -and $uia.used_msaa_menu_fallback) {
+        'UIAutomation + MSAA patterns'
+    } else { 'UIAutomation patterns' }
     Require ($uia.passed -eq $true -and $uia.process_id -eq $process.Id -and
-        $uia.method -eq 'UIAutomation patterns' -and $uia.close_method -eq 'WindowPattern.Close' -and
+        $uia.method -eq $expectedMethod -and $uia.close_method -eq 'WindowPattern.Close' -and
         -not $uia.account_actions_performed -and $uia.mode -eq $Mode.ToLowerInvariant()) 'The external UIA sequence did not finish through actual native patterns.'
     $final = $app.final
     Require ($final.video_id -eq $result.public_post_id -and $final.active_source -and
@@ -125,8 +130,44 @@ try {
     $result.real_uia_interactions = $true
 
     if ($Mode -eq 'Controls') {
-        $menus = @($uia.actions | Where-Object { $_.target.control_type -eq 'ControlType.MenuItem' })
-        Require ($menus.Count -ge 3 -and $uia.quality.invoked_menu_choice -and $uia.cache.invoked_menu_action) 'The quality submenu, encoding and cache menu action were not all exercised.'
+        $menus = @($uia.actions | Where-Object {
+            $_.target.control_type -in @('ControlType.MenuItem', 'ROLE_SYSTEM_MENUITEM')
+        })
+        Require ($menus.Count -eq 3 -and $uia.quality.invoked_menu_choice -and $uia.cache.invoked_menu_action) 'The quality submenu, encoding and cache menu action were not all exercised exactly once.'
+        $msaaMenus = @($menus | Where-Object { $_.target.accessibility_api -eq 'MSAA' })
+        Require ([bool]$uia.used_msaa_menu_fallback -eq ($msaaMenus.Count -gt 0)) 'The reported accessibility mechanism does not match the actual menu actions.'
+        foreach ($action in $menus) {
+            $control = $action.target
+            Require ($control.process_id -eq $process.Id -and $control.enabled -and -not $control.offscreen -and
+                $control.width -gt 0 -and $control.height -gt 0) 'A menu action did not target a visible, enabled item owned by RustTok.'
+            if ($control.accessibility_api -eq 'MSAA') {
+                Require ($action.operation -eq 'IAccessible.accDoDefaultAction' -and
+                    $action.intent -in @('expand', 'invoke') -and $control.framework -eq 'MSAA' -and
+                    $control.control_type -eq 'ROLE_SYSTEM_MENUITEM' -and $control.msaa_role -eq 12 -and
+                    $control.native_hwnd -gt 0 -and $control.native_window_class -eq '#32768' -and
+                    $control.msaa_object_id -eq -4 -and $control.msaa_child_id -ge 1 -and
+                    $control.msaa_child_id -le 100 -and $control.msaa_target_child_id -in @(0, $control.msaa_child_id) -and
+                    ($control.msaa_state -band 0x18001) -eq 0 -and $control.msaa_default_action -and
+                    $control.fresh_identity_checked -and $control.fresh_ui_a_menu_item_count -eq 0 -and
+                    $control.fresh_ui_a_root_type -eq 'ControlType.Pane' -and
+                    $control.fallback_reason -eq 'UIA popup contains no MenuItem') 'An MSAA menu action lacks fresh, standard accessibility identity and fallback evidence.'
+            } else {
+                Require ($control.accessibility_api -eq 'UIA' -and $control.control_type -eq 'ControlType.MenuItem' -and
+                    $action.operation -in @('ExpandCollapsePattern.Expand', 'InvokePattern.Invoke',
+                        'LegacyIAccessiblePattern.DoDefaultAction')) 'The menu action used an unrecognized accessibility mechanism.'
+            }
+        }
+        $qualityName = 'Jako' + [char]0x015b + [char]0x0107 + ' wideo'
+        $clearName = 'Wyczy' + [char]0x015b + [char]0x0107 + ' nieu' + [char]0x017c + 'ywany cache'
+        Require ($menus[0].intent -eq 'expand' -and $menus[0].target.name -eq $qualityName -and
+            $menus[1].intent -eq 'invoke' -and $menus[1].target.name -eq $uia.quality.selected_label -and
+            $menus[2].intent -eq 'invoke' -and $menus[2].target.name -eq $clearName) 'The actual menu actions did not target the expected submenu, selected encoding and cache command.'
+        Require (@($uia.actions | Where-Object {
+            $_.operation -eq 'InvokePattern.Invoke' -and $_.target.automation_id -eq 'rusttok-124' -and
+                $_.target.process_id -eq $process.Id -and $_.target.framework -eq 'RustTok'
+        }).Count -eq 2) 'The native Settings control was not invoked exactly twice through UIA.'
+        $result.used_msaa_menu_fallback = $msaaMenus.Count -gt 0
+        $result.menu_accessibility_apis = @($menus | ForEach-Object { $_.target.accessibility_api } | Sort-Object -Unique)
         $beforeSnapshots = @($app.snapshots | Where-Object { $_.event -eq 'uia_before:PlaybackSettings' })
         Require ($beforeSnapshots.Count -eq 2) 'Expected exactly two real settings invocations.'
         $before = $beforeSnapshots[0]

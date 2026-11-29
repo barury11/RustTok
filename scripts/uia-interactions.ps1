@@ -6,7 +6,8 @@ param(
 
 # Windows PowerShell 5.1 / STA. The parent also imposes a hard process timeout,
 # since a provider call cannot be interrupted by this script's local deadline.
-# All actions use actual UIA patterns; no private messages or handler calls.
+# Actions use actual UIA patterns, with standard MSAA only for a native menu
+# whose UIA proxy exposes no menu items. No private messages or handler calls.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -20,6 +21,8 @@ $result = [ordered]@{
     passed = $false
     process_id = $ProcessId
     method = 'UIAutomation patterns'
+    used_msaa_menu_fallback = $false
+    client_proxy = $null
     account_actions_performed = $false
     close_method = $null
     quality = $null
@@ -38,6 +41,9 @@ $postId = '6718335390845095173'
 $parentId = '6718335906996502534'
 
 function Read-Control($Element) {
+    if ($Element.GetType().FullName -eq 'RustTokMsaaMenuItem') {
+        return Read-MsaaControl ($Element.Read())
+    }
     $current = $Element.Current
     $bounds = $current.BoundingRectangle
     [ordered]@{
@@ -47,6 +53,7 @@ function Read-Control($Element) {
         process_id = $current.ProcessId
         framework = $current.FrameworkId
         control_type = $current.ControlType.ProgrammaticName
+        accessibility_api = 'UIA'
         enabled = $current.IsEnabled
         offscreen = $current.IsOffscreen
         x = $bounds.X
@@ -54,6 +61,54 @@ function Read-Control($Element) {
         width = $bounds.Width
         height = $bounds.Height
     }
+}
+
+function Read-MsaaControl($Data) {
+    [ordered]@{
+        name = $Data.Name
+        automation_id = ''
+        help_text = ''
+        process_id = $Data.ProcessId
+        framework = 'MSAA'
+        control_type = 'ROLE_SYSTEM_MENUITEM'
+        accessibility_api = 'MSAA'
+        enabled = ($Data.State -band 1) -eq 0
+        offscreen = ($Data.State -band 0x18000) -ne 0
+        x = $Data.Left
+        y = $Data.Top
+        width = $Data.Width
+        height = $Data.Height
+        native_hwnd = $Data.WindowHandle
+        native_window_class = '#32768'
+        msaa_object_id = -4
+        msaa_child_id = $Data.ChildId
+        msaa_target_child_id = $Data.TargetChildId
+        msaa_role = $Data.Role
+        msaa_state = $Data.State
+        msaa_default_action = $Data.DefaultAction
+        fresh_identity_checked = $Data.FreshIdentityChecked
+        fresh_ui_a_menu_item_count = $Data.UiaMenuItemCount
+        fresh_ui_a_root_type = $Data.UiaRootType
+        fallback_reason = 'UIA popup contains no MenuItem'
+    }
+}
+
+function Get-MenuName($Element) {
+    if ($Element.GetType().FullName -eq 'RustTokMsaaMenuItem') { return $Element.Name }
+    return $Element.Current.Name
+}
+
+function Invoke-MsaaMenu($Element, [bool]$Expand) {
+    # This reacquires the real popup/child and validates PID, class, visibility,
+    # role, name, state and bounds immediately before one standard MSAA action.
+    $data = Read-MsaaControl ($Element.DoDefaultAction($Expand))
+    $result.method = 'UIAutomation + MSAA patterns'
+    $result.used_msaa_menu_fallback = $true
+    $intent = if ($Expand) { 'expand' } else { 'invoke' }
+    $actions.Add([ordered]@{
+        operation = 'IAccessible.accDoDefaultAction'; intent = $intent
+        target = $data; elapsed_ms = $watch.ElapsedMilliseconds
+    })
 }
 
 function Assert-Alive {
@@ -98,6 +153,10 @@ function Assert-Actionable($Element) {
 }
 
 function Invoke-Control($Element) {
+    if ($Element.GetType().FullName -eq 'RustTokMsaaMenuItem') {
+        Invoke-MsaaMenu $Element $false
+        return
+    }
     $data = Assert-Actionable $Element
     $pattern = $null
     if ($Element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
@@ -110,17 +169,21 @@ function Invoke-Control($Element) {
     } else {
         throw ('No UIA invoke pattern for ' + $data.automation_id + ' / ' + $data.name)
     }
-    $actions.Add([ordered]@{ operation = $operation; target = $data; elapsed_ms = $watch.ElapsedMilliseconds })
+    $actions.Add([ordered]@{ operation = $operation; intent = 'invoke'; target = $data; elapsed_ms = $watch.ElapsedMilliseconds })
 }
 
 function Expand-Control($Element) {
+    if ($Element.GetType().FullName -eq 'RustTokMsaaMenuItem') {
+        Invoke-MsaaMenu $Element $true
+        return
+    }
     $data = Assert-Actionable $Element
     $pattern = $null
     if (-not $Element.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
         throw ('The native submenu exposes no UIA ExpandCollapse pattern: ' + $data.name)
     }
     ([System.Windows.Automation.ExpandCollapsePattern]$pattern).Expand()
-    $actions.Add([ordered]@{ operation = 'ExpandCollapsePattern.Expand'; target = $data; elapsed_ms = $watch.ElapsedMilliseconds })
+    $actions.Add([ordered]@{ operation = 'ExpandCollapsePattern.Expand'; intent = 'expand'; target = $data; elapsed_ms = $watch.ElapsedMilliseconds })
 }
 
 function Get-MenuItems {
@@ -135,11 +198,16 @@ function Get-MenuItems {
         [System.Windows.Automation.ControlType]::MenuItem)
     foreach ($window in $nativeWindows) {
         if ($window.ClassName -ne '#32768' -or -not $window.Visible) { continue }
-        $popup = [ordered]@{ hwnd = $window.Handle; root = $null; items = @(); error = $null }
+        $popup = [ordered]@{
+            hwnd = $window.Handle; root = $null; items = @(); error = $null
+            msaa_root = $null; msaa_items = @(); msaa_error = $null
+        }
+        $uiaItemCount = 0
         try {
             $element = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new($window.Handle))
             $popup.root = Read-Control $element
             $items = $element.FindAll([System.Windows.Automation.TreeScope]::Subtree, $menuCondition)
+            $uiaItemCount = $items.Count
             if ($items.Count -gt 100) { throw 'The native settings menu is unexpectedly large.' }
             $metadata = [Collections.Generic.List[object]]::new()
             for ($index = 0; $index -lt $items.Count; $index++) {
@@ -151,6 +219,23 @@ function Get-MenuItems {
             $popup.error = 'The popup was replaced during read-only discovery.'
         } catch {
             $popup.error = $_.Exception.Message
+        }
+        if ($uiaItemCount -eq 0) {
+            try {
+                $msaa = [RustTokMenuWindows]::ReadMsaaMenu([IntPtr]::new($window.Handle), [uint32]$ProcessId)
+                $popup.msaa_root = $msaa.Root
+                $metadata = [Collections.Generic.List[object]]::new()
+                foreach ($item in $msaa.Items) {
+                    $data = Read-Control $item
+                    $metadata.Add($data)
+                    if ($data.enabled -and -not $data.offscreen -and $data.width -gt 0 -and $data.height -gt 0) {
+                        $found.Add($item)
+                    }
+                }
+                $popup.msaa_items = @($metadata.ToArray())
+            } catch {
+                $popup.msaa_error = $_.Exception.Message
+            }
         }
         $popups.Add($popup)
     }
@@ -174,7 +259,7 @@ function Get-MenuItems {
 function Wait-Menu([string]$Name) {
     Wait-Observation {
         foreach ($item in @(Get-MenuItems)) {
-            if ($item.Current.Name -eq $Name) { return $item }
+            if ((Get-MenuName $item) -eq $Name) { return $item }
         }
         return $null
     } ('native menu item ' + $Name)
@@ -220,11 +305,56 @@ try {
     Add-Type -AssemblyName UIAutomationTypes
     Add-Type -AssemblyName WindowsBase
     if ($Mode -eq 'Controls') {
-        Add-Type -TypeDefinition @'
+        Add-Type -AssemblyName Accessibility
+        Add-Type -ReferencedAssemblies @('System.dll',
+            [System.Windows.Automation.AutomationElement].Assembly.Location,
+            [System.Windows.Automation.AutomationElementIdentifiers].Assembly.Location,
+            [System.Windows.Rect].Assembly.Location,
+            [Accessibility.IAccessible].Assembly.Location) -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Reflection;
+using System.Windows.Automation;
+using Accessibility;
+
+public sealed class RustTokProxyRegistration {
+    public string RequestedAssembly, LoadedAssembly, AssemblyLocation, Error;
+    public int MenuProxyCount;
+    public bool Registered;
+}
+
+public sealed class RustTokMsaaDescription {
+    public long WindowHandle;
+    public uint ProcessId;
+    public int ChildId, TargetChildId, Role, State, Left, Top, Width, Height;
+    public string Name, DefaultAction;
+    public bool FreshIdentityChecked;
+    public int UiaMenuItemCount = -1;
+    public string UiaRootType;
+}
+
+public sealed class RustTokMsaaMenuItem {
+    public readonly IntPtr Window;
+    public readonly uint ProcessId;
+    public readonly int ChildId;
+    public readonly string Name;
+    internal RustTokMsaaMenuItem(IntPtr window, uint processId, int childId, string name) {
+        Window = window; ProcessId = processId; ChildId = childId; Name = name;
+    }
+    public RustTokMsaaDescription Read() {
+        return RustTokMenuWindows.ReadOrAct(this, null);
+    }
+    public RustTokMsaaDescription DoDefaultAction(bool expand) {
+        return RustTokMenuWindows.ReadOrAct(this, expand);
+    }
+}
+
+public sealed class RustTokMsaaMenu {
+    public RustTokMsaaDescription Root;
+    public RustTokMsaaMenuItem[] Items;
+}
 
 public sealed class RustTokMenuWindow {
     public long Handle;
@@ -258,6 +388,153 @@ public static class RustTokMenuWindows {
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+    [DllImport("oleacc.dll")]
+    private static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint objectId, ref Guid iid,
+        [MarshalAs(UnmanagedType.Interface)] out IAccessible accessible);
+
+    public static RustTokProxyRegistration RegisterSystemProxies() {
+        var report = new RustTokProxyRegistration();
+        try {
+            var client = typeof(AutomationElement).Assembly.GetName();
+            var name = new AssemblyName {
+                Name = "UIAutomationClientsideProviders", Version = client.Version, CultureInfo = client.CultureInfo
+            };
+            name.SetPublicKeyToken(client.GetPublicKeyToken());
+            report.RequestedAssembly = name.FullName;
+            var assembly = Assembly.Load(name);
+            report.LoadedAssembly = assembly.FullName;
+            report.AssemblyLocation = assembly.Location;
+            // Use a typed managed call: the default loader inspects the caller
+            // stack and must not depend on a PowerShell dynamic call frame.
+            ClientSettings.RegisterClientSideProviderAssembly(assembly.GetName());
+            var type = assembly.GetType("UIAutomationClientsideProviders.UIAutomationClientSideProviders", true);
+            var field = type.GetField("ClientSideProviderDescriptionTable", BindingFlags.Public | BindingFlags.Static);
+            if (field == null) throw new InvalidOperationException("The system proxy table is missing.");
+            var table = field.GetValue(null) as ClientSideProviderDescription[];
+            if (table == null) throw new InvalidOperationException("The system proxy table has an unexpected type.");
+            foreach (var item in table) if (item.ClassName == "#32768") report.MenuProxyCount++;
+            if (report.MenuProxyCount == 0) throw new InvalidOperationException("The system proxy table has no native menu provider.");
+            report.Registered = true;
+        } catch (Exception error) {
+            report.Error = error.GetType().Name + ": " + error.Message;
+        }
+        return report;
+    }
+
+    private static Rect RequirePopup(IntPtr window, uint processId) {
+        uint actualProcess;
+        uint thread = GetWindowThreadProcessId(window, out actualProcess);
+        var name = new StringBuilder(256);
+        Rect bounds;
+        if (thread == 0 || actualProcess != processId || !IsWindowVisible(window) ||
+            GetClassNameW(window, name, name.Capacity) == 0 || name.ToString() != "#32768" ||
+            !GetWindowRect(window, out bounds) || bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top)
+            throw new InvalidOperationException("The observed MSAA popup no longer belongs to the visible RustTok menu.");
+        return bounds;
+    }
+
+    private static IAccessible AccessiblePopup(IntPtr window) {
+        Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+        IAccessible root;
+        int result = AccessibleObjectFromWindow(window, unchecked((uint)-4), ref iid, out root);
+        Marshal.ThrowExceptionForHR(result);
+        if (root == null) throw new InvalidOperationException("The native popup has no IAccessible object.");
+        return root;
+    }
+
+    private static int RequireMenuRoot(IAccessible root) {
+        if (Convert.ToInt32(root.get_accRole(0)) != 11)
+            throw new InvalidOperationException("The MSAA object is not ROLE_SYSTEM_MENUPOPUP.");
+        int count = root.accChildCount;
+        if (count < 1 || count > 100) throw new InvalidOperationException("The MSAA popup child count is outside 1..100.");
+        return count;
+    }
+
+    private static IAccessible Child(IAccessible root, int id, out object childObject, out int targetChildId) {
+        childObject = root.get_accChild(id);
+        if (childObject == null) { targetChildId = id; return root; }
+        var child = childObject as IAccessible;
+        if (child == null) throw new InvalidOperationException("The MSAA menu child has no IAccessible interface.");
+        targetChildId = 0;
+        return child;
+    }
+
+    private static RustTokMsaaDescription Describe(IAccessible target, int targetId,
+        IntPtr window, uint processId, int childId) {
+        int left, top, width, height;
+        target.accLocation(out left, out top, out width, out height, targetId);
+        int role = Convert.ToInt32(target.get_accRole(targetId));
+        return new RustTokMsaaDescription {
+            WindowHandle = window.ToInt64(), ProcessId = processId, ChildId = childId, TargetChildId = targetId,
+            Name = target.get_accName(targetId), Role = role, State = Convert.ToInt32(target.get_accState(targetId)),
+            DefaultAction = role == 12 ? target.get_accDefaultAction(targetId) : null,
+            Left = left, Top = top, Width = width, Height = height
+        };
+    }
+
+    private static void Release(object value) {
+        if (value != null && Marshal.IsComObject(value)) Marshal.ReleaseComObject(value);
+    }
+
+    public static RustTokMsaaMenu ReadMsaaMenu(IntPtr window, uint processId) {
+        RequirePopup(window, processId);
+        IAccessible root = null;
+        try {
+            root = AccessiblePopup(window);
+            int count = RequireMenuRoot(root);
+            var menu = new RustTokMsaaMenu { Root = Describe(root, 0, window, processId, 0) };
+            var items = new List<RustTokMsaaMenuItem>();
+            for (int id = 1; id <= count; id++) {
+                object childObject = null;
+                try {
+                    int targetId;
+                    var child = Child(root, id, out childObject, out targetId);
+                    var data = Describe(child, targetId, window, processId, id);
+                    if (data.Role == 12 && !String.IsNullOrEmpty(data.Name))
+                        items.Add(new RustTokMsaaMenuItem(window, processId, id, data.Name));
+                } finally { Release(childObject); }
+            }
+            menu.Items = items.ToArray();
+            return menu;
+        } finally { Release(root); }
+    }
+
+    internal static RustTokMsaaDescription ReadOrAct(RustTokMsaaMenuItem item, bool? expand) {
+        RequirePopup(item.Window, item.ProcessId);
+        IAccessible root = null;
+        object childObject = null;
+        try {
+            root = AccessiblePopup(item.Window);
+            int count = RequireMenuRoot(root);
+            if (item.ChildId < 1 || item.ChildId > count)
+                throw new InvalidOperationException("The observed MSAA menu child was removed.");
+            int targetId;
+            var child = Child(root, item.ChildId, out childObject, out targetId);
+            var data = Describe(child, targetId, item.Window, item.ProcessId, item.ChildId);
+            if (data.Role != 12 || !String.Equals(data.Name, item.Name, StringComparison.Ordinal))
+                throw new InvalidOperationException("The MSAA menu item identity changed before use.");
+            if (!expand.HasValue) return data;
+            var uia = AutomationElement.FromHandle(item.Window);
+            int uiaCount = uia.FindAll(TreeScope.Subtree,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem)).Count;
+            string uiaType = uia.Current.ControlType.ProgrammaticName;
+            if (uiaCount != 0 || uiaType != "ControlType.Pane")
+                throw new InvalidOperationException("The UIA menu became available; refusing a stale MSAA fallback.");
+            var bounds = RequirePopup(item.Window, item.ProcessId);
+            data = Describe(child, targetId, item.Window, item.ProcessId, item.ChildId);
+            if (data.Role != 12 || !String.Equals(data.Name, item.Name, StringComparison.Ordinal) ||
+                (data.State & 0x18001) != 0 || data.Width <= 0 || data.Height <= 0 ||
+                data.Left < bounds.Left || data.Top < bounds.Top ||
+                (long)data.Left + data.Width > bounds.Right || (long)data.Top + data.Height > bounds.Bottom ||
+                String.IsNullOrEmpty(data.DefaultAction) || ((data.State & 0x40000000) != 0) != expand.Value)
+                throw new InvalidOperationException("The MSAA menu target changed, is unavailable, or is not the expected submenu/command.");
+            data.FreshIdentityChecked = true;
+            data.UiaMenuItemCount = uiaCount;
+            data.UiaRootType = uiaType;
+            child.accDoDefaultAction(targetId);
+            return data;
+        } finally { Release(childObject); Release(root); }
+    }
 
     public static RustTokMenuWindow[] Snapshot(uint processId, IntPtr owner) {
         uint ownerProcess;
@@ -302,6 +579,7 @@ public static class RustTokMenuWindows {
     }
 }
 '@
+        $result.client_proxy = [RustTokMenuWindows]::RegisterSystemProxies()
     }
     $script:process = [Diagnostics.Process]::GetProcessById($ProcessId)
     $script:root = Wait-Observation {
@@ -327,13 +605,13 @@ public static class RustTokMenuWindows {
         Expand-Control (Wait-Menu $qualityName)
         $dimensionPattern = '^\d+' + [char]0x00d7 + '\d+'
         $choices = @(Wait-Observation {
-            $items = @(Get-MenuItems | Where-Object { $_.Current.Name -match $dimensionPattern })
+            $items = @(Get-MenuItems | Where-Object { (Get-MenuName $_) -match $dimensionPattern })
             if ($items.Count -ge 2) { return $items }
             return $null
         } 'at least two published quality menu choices')
-        $choiceNames = @($choices | ForEach-Object { $_.Current.Name })
+        $choiceNames = @($choices | ForEach-Object { Get-MenuName $_ })
         $selected = $choices[$choices.Count - 1]
-        $selectedName = $selected.Current.Name
+        $selectedName = Get-MenuName $selected
         Invoke-Control $selected
         Wait-Observation {
             $control = Find-Control 'rusttok-124'
