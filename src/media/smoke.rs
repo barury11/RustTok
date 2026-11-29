@@ -24,6 +24,7 @@ use windows::{
             },
             Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
         },
+        Media::MediaFoundation::MFCreateAudioRenderer,
         System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize},
     },
     core::{Error, Result},
@@ -130,6 +131,73 @@ fn wait_for(player: &MediaPlayer, stage: &str, mut condition: impl FnMut() -> bo
     }
 }
 
+/// Measure native presentation time against a monotonic wall clock after the
+/// decoder is already advancing. A getter alone could accept a rate without
+/// applying it. Video callers also transfer frames during this observation.
+fn playback_rate_probe(
+    player: &MediaPlayer,
+    mut tick: impl FnMut() -> Result<()>,
+) -> Result<serde_json::Value> {
+    player.pause()?;
+    player.set_playback_rate(1.5)?;
+    if (player.playback_rate() - 1.5).abs() > 0.001 {
+        return Err(smoke_failure(
+            "The native engine did not retain playback rate 1.5",
+        ));
+    }
+    let initial = player.current_time();
+    player.play()?;
+    let startup_deadline = Instant::now() + Duration::from_secs(10);
+    while player.current_time() - initial < 0.15 {
+        if let Some(error) = player.error_description() {
+            return Err(smoke_failure(error));
+        }
+        if player.is_ended() || Instant::now() >= startup_deadline {
+            return Err(smoke_failure("Playback-rate probe did not start advancing"));
+        }
+        tick()?;
+        thread::sleep(Duration::from_millis(10));
+    }
+    let media_start = player.current_time();
+    let wall_start = Instant::now();
+    while wall_start.elapsed() < Duration::from_millis(750) {
+        if let Some(error) = player.error_description() {
+            return Err(smoke_failure(error));
+        }
+        if player.is_ended() {
+            return Err(smoke_failure(
+                "Playback-rate probe reached EOF before measurement completed",
+            ));
+        }
+        tick()?;
+        thread::sleep(Duration::from_millis(10));
+    }
+    let media_seconds = player.current_time() - media_start;
+    let wall_seconds = wall_start.elapsed().as_secs_f64();
+    let observed_rate = media_seconds / wall_seconds;
+    let current_rate = player.playback_rate();
+    player.pause()?;
+    player.set_playback_rate(1.0)?;
+    let restored_rate = player.playback_rate();
+    if !(1.2..=1.8).contains(&observed_rate)
+        || (current_rate - 1.5).abs() > 0.001
+        || (restored_rate - 1.0).abs() > 0.001
+    {
+        return Err(smoke_failure(format!(
+            "Playback rate verification failed: requested 1.5, observed {observed_rate:.3}, getter {current_rate:.3}, restored {restored_rate:.3}"
+        )));
+    }
+    Ok(serde_json::json!({
+        "requested_rate": 1.5,
+        "observed_rate": observed_rate,
+        "media_seconds": media_seconds,
+        "wall_seconds": wall_seconds,
+        "getter_verified": true,
+        "clock_verified": true,
+        "restored_rate": restored_rate
+    }))
+}
+
 /// Run explicitly on a Windows desktop with a local, seekable H.264/AAC MP4:
 ///
 /// `$env:RUSTTOK_TEST_VIDEO='C:\test\sample.mp4'`
@@ -184,6 +252,9 @@ fn native_media_smoke() -> Result<()> {
     assert!((player.volume() - 0.33).abs() < 0.001);
     assert!(player.set_volume(f64::NAN).is_err());
     assert!(player.seek(f64::INFINITY).is_err());
+    for invalid in [f64::NAN, f64::INFINITY, 0.0, 0.49, 2.01] {
+        assert!(player.set_playback_rate(invalid).is_err());
+    }
 
     player.load(&source)?;
     wait_for(&player, "metadata and first video data", || {
@@ -226,6 +297,14 @@ fn native_media_smoke() -> Result<()> {
     player.pause()?;
     assert!(player.is_paused());
     player.transfer_frame(&texture, rect)?;
+
+    let rate = playback_rate_probe(&player, || {
+        if player.has_new_frame() {
+            player.transfer_frame(&texture, rect)?;
+        }
+        Ok(())
+    })?;
+    println!("native_video_playback_rate={rate}");
 
     let target = player.duration() * 0.4;
     player.seek(target)?;
@@ -647,23 +726,67 @@ fn photo_audio_smoke_run(report: &mut serde_json::Value) -> Result<()> {
         ));
     }
     report["cache_verified"] = true.into();
+    report["cached_extension"] = path.extension().and_then(|value| value.to_str()).into();
+    report["cached_bytes"] = fs::metadata(&path)
+        .map_err(|error| smoke_failure(error.to_string()))?
+        .len()
+        .into();
     let _com = TestCom::new()?;
     let _mf = MediaFoundationGuard::startup()?;
+    report["stage"] = "audio renderer preflight".into();
+    // This diagnostic uses the same default Windows output role as the media
+    // engine. It does not replace the playback/clock gates below and releases
+    // any output sink before constructing the player.
+    // SAFETY: COM and MF are initialized; null attributes select documented
+    // default endpoint settings. Every returned sink is shut down and released.
+    match unsafe { MFCreateAudioRenderer(None) } {
+        Ok(sink) => {
+            report["audio_renderer_created"] = true.into();
+            report["audio_renderer_hresult"] = "0x00000000".into();
+            // SAFETY: The test owns this live sink and has never started it.
+            report["audio_renderer_shutdown_hresult"] = match unsafe { sink.Shutdown() } {
+                Ok(()) => "0x00000000".into(),
+                Err(error) => format!("0x{:08X}", error.code().0 as u32).into(),
+            };
+        }
+        Err(error) => {
+            report["audio_renderer_hresult"] = format!("0x{:08X}", error.code().0 as u32).into();
+        }
+    }
     let device = test_device()?;
     let player = MediaPlayer::new(&device, HWND::default())?;
     player.set_muted(true)?;
     player.set_volume(0.37)?;
     player.set_loop(false)?;
     report["stage"] = "load audio-only source".into();
-    player.load(&MediaSource::Local(path).as_player_source())?;
-    audio_wait(&player, "audio metadata", || {
-        player.is_ready() && player.has_audio()
-    })?;
+    let loaded = player
+        .load(&MediaSource::Local(path).as_player_source())
+        .and_then(|()| {
+            audio_wait(&player, "audio metadata", || {
+                player.is_ready() && player.has_audio()
+            })
+        });
+    // Record the real engine state even when loading failed. Otherwise default
+    // false fields could be mistaken for native track observations.
+    report["engine_state_observed"] = true.into();
     report["has_audio"] = player.has_audio().into();
     report["has_video"] = player.has_video().into();
     report["duration_seconds"] = player.duration().into();
+    // SAFETY: The creating thread owns this live Media Engine. The projection
+    // owns any returned error object; no source URL or COM pointer is recorded.
+    unsafe {
+        report["ready_state"] = player.engine.GetReadyState().into();
+        report["network_state"] = player.engine.GetNetworkState().into();
+        if let Ok(error) = player.engine.GetError() {
+            report["media_error_code"] = error.GetErrorCode().into();
+            if let Err(error) = error.GetExtendedErrorCode() {
+                report["media_error_hresult"] = format!("0x{:08X}", error.code().0 as u32).into();
+            }
+        }
+    }
     report["muted"] = player.is_muted().into();
     report["volume_verified"] = ((player.volume() - 0.37).abs() < 0.001).into();
+    loaded?;
     if !player.has_audio() || player.has_video() || player.duration() < 3.0 {
         return Err(smoke_failure(
             "Fixture must expose an audio-only track of at least three seconds",
@@ -693,6 +816,9 @@ fn photo_audio_smoke_run(report: &mut serde_json::Value) -> Result<()> {
         return Err(smoke_failure("Paused audio clock kept advancing"));
     }
     report["pause_passed"] = true.into();
+
+    report["stage"] = "audio playback rate".into();
+    report["playback_rate_probe"] = playback_rate_probe(&player, || Ok(()))?;
 
     report["stage"] = "seek audio".into();
     let target = player.duration() * 0.5;
@@ -744,10 +870,16 @@ fn native_photo_audio_smoke() -> Result<()> {
         "passed": false, "stage": "starting", "source": "local_audio_fixture",
         "browser_used": false, "has_audio": false, "has_video": false,
         "duration_seconds": 0.0, "cache_verified": false,
+        "cached_extension": null, "cached_bytes": null,
+        "audio_renderer_created": false, "audio_renderer_hresult": null,
+        "audio_renderer_shutdown_hresult": null, "engine_state_observed": false,
+        "ready_state": null, "network_state": null,
+        "media_error_code": null, "media_error_hresult": null,
         "playback_seconds": 0.0, "audio_clock_verified": false,
         "pause_drift_seconds": null, "pause_passed": false,
         "seek_target_seconds": null, "seek_time_seconds": null, "seek_passed": false,
         "resume_progress_seconds": 0.0, "resume_passed": false,
+        "playback_rate_probe": null,
         "stop_drift_seconds": null, "stop_passed": false, "engine_dropped": false,
         "muted": false, "volume_verified": false, "audio_output_verified": false,
         "error": null

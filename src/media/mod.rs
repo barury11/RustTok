@@ -26,12 +26,14 @@ use windows::{
         Media::MediaFoundation::{
             CLSID_MFMediaEngineClassFactory, IMFAttributes, IMFDXGIDeviceManager, IMFMediaEngine,
             IMFMediaEngineClassFactory, IMFMediaEngineEx, IMFMediaEngineNotify,
-            IMFMediaEngineNotify_Impl, MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_DXGI_MANAGER,
-            MF_MEDIA_ENGINE_EVENT_NOTIFYSTABLESTATE, MF_MEDIA_ENGINE_PRELOAD_AUTOMATIC,
-            MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA, MF_MEDIA_ENGINE_REAL_TIME_MODE,
-            MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_VERSION, MFARGB, MFCreateAttributes,
-            MFCreateDXGIDeviceManager, MFSTARTUP_FULL, MFShutdown, MFStartup,
-            MFVideoNormalizedRect,
+            IMFMediaEngineNotify_Impl, MF_E_AUDIO_PLAYBACK_DEVICE_IN_USE,
+            MF_E_AUDIO_PLAYBACK_DEVICE_INVALIDATED, MF_E_AUDIO_SERVICE_NOT_RUNNING,
+            MF_E_CANNOT_CREATE_SINK, MF_E_NO_AUDIO_PLAYBACK_DEVICE, MF_MEDIA_ENGINE_CALLBACK,
+            MF_MEDIA_ENGINE_DXGI_MANAGER, MF_MEDIA_ENGINE_EVENT_NOTIFYSTABLESTATE,
+            MF_MEDIA_ENGINE_PRELOAD_AUTOMATIC, MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA,
+            MF_MEDIA_ENGINE_REAL_TIME_MODE, MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_VERSION,
+            MFARGB, MFCreateAttributes, MFCreateDXGIDeviceManager, MFSTARTUP_FULL, MFShutdown,
+            MFStartup, MFVideoNormalizedRect,
         },
         System::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
@@ -279,6 +281,25 @@ impl MediaPlayer {
         unsafe { self.engine.SetVolume(volume.clamp(0.0, 1.0)) }
     }
 
+    /// Changes the current source's playback rate. The UI reapplies its chosen
+    /// rate after a newly loaded source becomes ready.
+    pub fn set_playback_rate(&self, rate: f64) -> Result<()> {
+        if !rate.is_finite() || !(0.5..=2.0).contains(&rate) {
+            return Err(Error::new(
+                E_INVALIDARG,
+                "Playback rate must be finite and between 0.5 and 2.0.",
+            ));
+        }
+        // SAFETY: The live engine receives a finite, positive supported UI
+        // rate. Any source/decoder refusal is returned to the caller.
+        unsafe { self.engine.SetPlaybackRate(rate) }
+    }
+
+    pub fn playback_rate(&self) -> f64 {
+        // SAFETY: The engine is live; this getter has no borrowed out-parameters.
+        unsafe { self.engine.GetPlaybackRate() }
+    }
+
     pub fn seek(&self, seconds: f64) -> Result<()> {
         if !seconds.is_finite() {
             return Err(Error::new(E_INVALIDARG, "Seek position must be finite."));
@@ -427,18 +448,35 @@ impl MediaPlayer {
             // SAFETY: `error` owns a live IMFMediaError interface.
             let code = unsafe { error.GetErrorCode() };
             if code != 0 {
-                let description = match code {
-                    1 => "Playback was cancelled",
-                    2 => "The media could not be downloaded; the link may have expired",
-                    3 => "The media decoder could not decode this source",
-                    4 => {
-                        "This media format is unsupported or the URL does not point to supported media"
-                    }
-                    5 => "Encrypted media cannot be played by this client",
-                    _ => "Media playback failed",
-                };
                 // SAFETY: `error` owns a live IMFMediaError interface.
                 let detail = unsafe { error.GetExtendedErrorCode() }.err();
+                let description = match detail.as_ref().map(Error::code) {
+                    Some(MF_E_CANNOT_CREATE_SINK) => {
+                        "Windows could not initialize the media output; check the audio device and Windows Audio service"
+                    }
+                    Some(MF_E_NO_AUDIO_PLAYBACK_DEVICE) => {
+                        "Windows has no available audio playback device"
+                    }
+                    Some(MF_E_AUDIO_SERVICE_NOT_RUNNING) => {
+                        "The Windows Audio service is not running"
+                    }
+                    Some(MF_E_AUDIO_PLAYBACK_DEVICE_IN_USE) => {
+                        "The audio playback device is in use by another application"
+                    }
+                    Some(MF_E_AUDIO_PLAYBACK_DEVICE_INVALIDATED) => {
+                        "The audio playback device was disconnected or changed"
+                    }
+                    _ => match code {
+                        1 => "Playback was cancelled",
+                        2 => "The media could not be downloaded; the link may have expired",
+                        3 => "The media decoder could not decode this source",
+                        4 => {
+                            "This media format is unsupported or the URL does not point to supported media"
+                        }
+                        5 => "Encrypted media cannot be played by this client",
+                        _ => "Media playback failed",
+                    },
+                };
                 return Some(match detail {
                     Some(detail) => format!("{description} (0x{:08X})", detail.code().0 as u32),
                     None => description.to_owned(),
