@@ -1,238 +1,76 @@
-# RustTok
+# RustTok 0.3 — natywny klient w Rust
 
-Klient wideo dla Windows napisany w Ruście: własny interfejs Direct2D,
-natywny odtwarzacz i oficjalny TikTok otwierany na żądanie przez WebView2.
+RustTok jest klientem Windows z własnym interfejsem rysowanym przez Direct2D / DirectWrite, kompozycją Direct3D 11, odtwarzaniem Media Foundation i komunikacją HTTPS przez WinHTTP. **Nie zawiera WebView, Chromium, Electron, Node ani okna strony TikToka.**
 
-**Wersja 0.2 rozszerza natywny odtwarzacz o tryb online.** Pasek nawigacji,
-obsługa okna i odtwarzacz lokalny są własnym UI RustTok. Zalogowane funkcje
-TikToka korzystają z jego oficjalnej strony wewnątrz aplikacji. Silnik
-przeglądarki uruchamia się dopiero po otwarciu tego trybu; możesz też otworzyć
-bieżącą stronę w systemowej przeglądarce.
+Wersja 0.3 zastępuje architekturę hybrydową z 0.2. Czyta dane publiczne TikToka do własnych struktur Rust; HTML, jeśli jest źródłem danych JSON, nie jest renderowany, a skrypty strony nie są wykonywane.
 
-**Zakres weryfikacji:** testy programu, odtwarzacza i hosta WebView2 nie oznaczają
-przetestowania konta TikTok. Logowanie, polubienia, komentarze, wiadomości i
-publikacja wymagają osobnego sprawdzenia na rzeczywistym koncie. Ich bieżąca
-dostępność zależy od TikToka, konta i regionu. Dokładny status podają
-[wyniki weryfikacji](docs/validation.md) i [macierz funkcji](docs/features.md).
-RustTok nie deklaruje pełnej zgodności z funkcjami aplikacji mobilnej.
+## Co obsługuje
 
-![Natywny interfejs RustTok uruchomiony na Windows](docs/screenshots/ui.png)
+| Funkcja | Zakres 0.3 |
+|---|---|
+| Publiczne filmy TikToka | Dane filmu, opublikowane adresy CDN, własny odtwarzacz i kontrolki |
+| Odkrywaj | Początkowy publiczny zestaw z `/foryou`; sesja gościa, bez obietnicy nieskończonej paginacji |
+| Profile | Dane publicznego profilu i częściowa lista filmów udostępniona przez `/embed/@użytkownik` |
+| Komentarze | Odczyt publicznych komentarzy oraz kolejnych stron z kursorem serwera |
+| Opis i statystyki | Rzeczywiste liczniki, jeśli występują w odpowiedzi; brak danych pozostaje brakiem danych |
+| Zapisane | Lokalne zakładki, zachowywane przy odświeżeniu wygasającego adresu filmu |
+| Udostępnienie | Kopiowanie oryginalnego linku do schowka |
+| Pliki i playlisty | Lokalne filmy, bezpośrednie adresy HTTPS i playlisty JSON |
+| Wyszukiwanie | Adapter publicznego endpointu; podczas prób serwis zwracał pustą odpowiedź, więc nie oznaczamy funkcji jako działającej |
+| Konto i działania społeczne | Logowanie, spersonalizowany feed, polubienia, obserwowanie, pisanie komentarzy, DM, publikacja i LIVE nie są jeszcze zaimplementowane |
+| Zdjęcia i zaawansowana edycja | Brak obsługi karuzel zdjęć, Duet/Stitch, efektów i mobilnego edytora |
 
-Zrzut pokazuje odtwarzacz lokalny 0.2 z rzeczywistego renderera Direct3D/Direct2D.
-[Przebieg weryfikacji](https://github.com/barury11/RustTok/actions/runs/46201630899)
-potwierdził również WebView2, jego dostępność przez UI Automation oraz odtwarzanie
-publicznego filmu TikToka. Serwis wyświetlił następnie własne okno logowania;
-funkcje zalogowanego konta pozostają do osobnej akceptacji.
-
-![Oficjalny TikTok w panelu WebView2 podczas próby bez konta](docs/screenshots/online-tiktok-public.png)
-
-Drugi obraz to osobny zrzut rzeczywistego obszaru przeglądarki, bez natywnego
-obramowania aplikacji. Nie jest makietą ani zrzutem zalogowanego konta.
+**To działający kierunek natywnego klienta publicznego, nie deklaracja pełnej zgodności ze wszystkimi funkcjami konta TikTok.** Aktualny zakres pokazuje również panel „Możliwości źródła” w aplikacji. Dane serwisu i dostępność endpointów mogą się różnić między sesjami i regionami.
 
 ## Uruchomienie
 
-W [GitHub Actions](https://github.com/barury11/RustTok/actions/workflows/ci.yml)
-otwórz **udany** przebieg „Build and verify” dla wybranego commita, pobierz
-artefakt `RustTok-windows-x64` lub `RustTok-windows-arm64`, rozpakuj go i uruchom
-`RustTok.exe`. Paczka zawiera sumę SHA-256, rzeczywisty rozmiar EXE i
-dokumentację. Artefakty CI są przechowywane przez 30 dni; kod w repozytorium
-pozwala ponownie zbudować aplikację. Pliki EXE nie są podpisane Authenticode.
+Paczki x64 i ARM64 powstają w [GitHub Actions](https://github.com/barury11/RustTok/actions). Pobierz artefakt odpowiedniej architektury, rozpakuj go i uruchom `RustTok.exe`. Windows 10/11 musi mieć dostępne składniki Media Foundation; edycja Windows N wymaga Media Feature Pack. Aplikacja nie wymaga instalowania silnika przeglądarki.
 
-Dostępne są także paczki `RustTok-native-windows-x64` i
-`RustTok-native-windows-arm64`: zawierają mniejszy odtwarzacz bez osadzonego
-WebView2. W tych wariantach TikToka otwierasz w systemowej przeglądarce.
-
-Wymagania: Windows 10/11 x64 lub ARM64, działający Direct3D 11 oraz systemowe
-komponenty Media Foundation. Edycje Windows N wymagają Media Feature Pack.
-Dekodery HEVC/AV1/WebM zależą od zainstalowanych składników Windows;
-H.264/AAC jest bazowym formatem testowym. RustTok nie wymaga Electrona,
-Node.js, runtime'u .NET ani FFmpeg.
-
-**Tryb online dodatkowo wymaga WebView2 Evergreen Runtime.** Oficjalny
-instalator jest na [stronie Microsoft WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)
-w sekcji „Download the WebView2 Runtime”. Wybierz Evergreen Bootstrapper lub
-Standalone Installer dla swojego systemu. Gdy Runtime jest niedostępny,
-RustTok pokazuje ścieżkę naprawy i możliwość użycia zwykłej przeglądarki;
-odtwarzacz lokalny nadal pozostaje dostępny. Aplikacja nie instaluje Runtime'u
-samodzielnie. [Zasady dystrybucji Microsoft](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution).
-
-### Pierwsze użycie
-
-1. **Film lokalny:** przeciągnij plik do okna albo naciśnij `Ctrl+O`.
-   `fixtures/playlist.json` zawiera syntetyczny materiał testowy. `Ctrl+L`
-   otwiera import adresu w trybie lokalnym; `Ctrl+V` importuje link ze schowka.
-2. **TikTok:** wybierz wejście TikToka w bocznym panelu lub naciśnij `Ctrl+T`.
-   Możesz również uruchomić `RustTok.exe --online`. Domyślny start bez tego
-   argumentu otwiera odtwarzacz lokalny.
-3. **Konto:** użyj „Zaloguj się” i zwykłego formularza TikToka w stronie.
-   Hasła ani kodu 2FA nie wpisujesz do natywnego okna RustTok. Nie trzeba
-   dostarczać aplikacji klucza API, tokena ani pliku cookies.
-4. **Dalsza nawigacja:** użyj skrótów do Dla Ciebie, Obserwowani, Odkrywaj,
-   LIVE, Wiadomości i Publikuj / Studio. Gdy fokus jest w natywnej nawigacji,
-   `Ctrl+F` lub `Ctrl+L` otwiera wyszukiwanie. Ze strony wrócisz do niej przez
-   `F6`. Własny profil, powiadomienia, ulubione i ustawienia znajdziesz
-   w oficjalnej nawigacji TikToka.
-5. **Gdy strona lub logowanie nie działa:** ponów otwarcie albo użyj przycisku
-   przejścia do systemowej przeglądarki. Dla strony TikToka zachowany zostaje
-   jej adres. Gdy panel jest u zewnętrznego dostawcy logowania, przeglądarka
-   rozpoczyna od wybranej sekcji TikToka. Ma własną sesję; logowanie w niej
-   nie zaloguje automatycznie panelu RustTok. Powrót do odtwarzacza lokalnego
-   jest dostępny w bocznym panelu; przy fokusie w nawigacji `Ctrl+O` wraca
-   do niego i wybiera plik.
-
-Zamknięcie aplikacji zapisuje lokalną listę, zakładki i głośność. Przy następnym
-starcie odtwarzanie lokalne rozpoczynasz samodzielnie. WebView2 utrzymuje osobny
-profil strony w `%LOCALAPPDATA%\RustTok\WebView2`; zwykłe logowanie i wylogowanie
-obsługuje TikTok. Aplikacja nie przenosi sesji z Chrome, Edge ani innych
-przeglądarek. Powrót do lokalnego odtwarzacza zamyka panel web, zachowując jego
-profil na dysku; nie jest wylogowaniem z TikToka.
-
-## Funkcje i ich granice
-
-| Obszar | Co zapewnia RustTok |
-|---|---|
-| Natywny odtwarzacz | Pliki lokalne, playlisty JSON, dostępne źródła HTTPS, pauza, przewijanie, głośność, wyciszenie, pętla i lokalne zakładki |
-| Własny UI | Natywna nawigacja, ciemny wygląd, wektorowe ikony, skalowanie DPI, klawiatura i UI Automation dla kontrolek aplikacji |
-| Feed i odkrywanie | Wejścia do oficjalnych stron Dla Ciebie, Obserwowani, Odkrywaj i wyszukiwania |
-| Konto i interakcje | Oficjalne UI TikToka dla profili, obserwowania, polubień, komentarzy, odpowiedzi, ulubionych i funkcji oferowanych w danej sesji |
-| Wiadomości i powiadomienia | Oficjalna strona wiadomości i nawigacja TikToka; brak własnego API wiadomości lub deklarowanej integracji z powiadomieniami Windows |
-| Publikacja i LIVE | Wejście do TikTok Studio oraz strony LIVE; rzeczywisty upload, publikację i interakcje wykonuje użytkownik w oficjalnym UI |
-| Awaria trybu online | Jawny błąd, ponowienie oraz otwarcie strony w systemowej przeglądarce |
-| Publiczny import TikToka | Odczyt publicznych metadanych i próba natywnego odtwarzania udostępnionego adresu, jeśli serwis na to pozwala |
-
-**Lokalna zakładka nie jest polubieniem ani dodaniem do ulubionych na koncie.**
-Przycisk wejścia do funkcji nie oznacza własnej implementacji jej API. Friends,
-reposty, rodzaje wyszukiwania i inne szczegóły desktopowej strony mogą różnić
-się między kontami. Efekty aparatu, mobilny montaż, tworzenie Duet/Stitch,
-nadawanie LIVE i funkcje płatnicze nie stają się natywnymi funkcjami RustTok
-przez otwarcie strony. Pełna [macierz funkcji i akceptacji](docs/features.md)
-oddziela te przypadki.
-
-Publiczny importer może odczytać metadane filmu, którego plik CDN odrzuci
-kodem 403. Taki wynik został rzeczywiście zaobserwowany; aplikacja pokazuje
-błąd, a materiał można otworzyć przez oficjalną stronę. Nie korzysta z serwisów
-do podpisywania żądań, przenoszenia cookies ani obchodzenia CAPTCHA.
-[Szczegóły integracji i próby](docs/integration.md).
-
-## Skróty
-
-Skróty RustTok działają, gdy fokus znajduje się w jego natywnych kontrolkach.
-W osadzonej stronie klawiaturą zarządza strona i WebView2; `F6` przenosi fokus
-do nawigacji RustTok. Zwykłe pisanie i wklejanie w formularzach pozostaje
-sterowaniem strony.
-
-| Klawisz | Działanie |
-|---|---|
-| `F6` | Przenieś fokus ze strony do nawigacji RustTok |
-| `Ctrl+T` | Otwórz tryb TikTok / Dla Ciebie |
-| `Ctrl+O` | Odtwarzacz lokalny i wybór filmu lub playlisty JSON |
-| `Ctrl+L` | Import adresu w trybie lokalnym; wyszukiwanie w trybie online |
-| `Ctrl+F` | Wyszukiwanie w trybie online |
-| `F5` | Odśwież stronę w trybie online |
-| `Ctrl+V` | Import linku w trybie lokalnym; w formularzu strony zwykłe wklejanie |
-| `Spacja`, `K` | Odtwarzanie / pauza w natywnym odtwarzaczu |
-| `↑`, `↓`, kółko nad filmem | Poprzedni / następny film lokalnej listy |
-| `←`, `→` | Przewijanie lokalnego filmu o 5 sekund |
-| `M`, `B`, `+`, `−` | Wyciszenie, lokalna zakładka, głośność w trybie lokalnym |
-| `Tab`, `Shift+Tab`, `Enter` | Nawigacja i aktywacja kontrolek; formularze strony zachowują normalne sterowanie |
-| `Esc` | Anulowanie lokalnego importu / pobierania |
-| `F1` | Pomoc |
-
-## Kompilacja na Windows
-
-Zainstaluj [Rust](https://www.rust-lang.org/tools/install) i Visual Studio Build
-Tools z komponentem „Desktop development with C++” oraz Windows SDK.
-`rust-toolchain.toml` wybiera toolchain, a `Cargo.lock` przypina zależności.
+Domyślnie otwiera się własny widok Odkrywaj. Bibliotekę bez połączenia z serwisem można uruchomić tak:
 
 ```powershell
-git clone https://github.com/barury11/RustTok.git
-cd RustTok
-cargo run --locked --release
+.\RustTok.exe --library
+.\RustTok.exe --profile tiktok
+.\RustTok.exe "C:\Filmy\przyklad.mp4"
+.\RustTok.exe "https://www.tiktok.com/@scout2015/video/6718335390845095173"
 ```
 
-Bezpośredni start trybu TikTok:
-
-```powershell
-cargo run --locked --release -- --online
-```
-
-Standardowa kompilacja z opcjonalnym trybem online:
-
-```powershell
-rustup target add x86_64-pc-windows-msvc
-cargo build --locked --release --target x86_64-pc-windows-msvc
-.\target\x86_64-pc-windows-msvc\release\rusttok.exe
-```
-
-Wariant pomijający zależność WebView2 i osadzony host:
-
-```powershell
-cargo build --locked --release --no-default-features --target x86_64-pc-windows-msvc
-```
-
-Taki build zachowuje natywny odtwarzacz; nie zawiera osadzonej przeglądarki.
-W domyślnym buildzie zależność jest skompilowana, ale procesy Runtime'u
-powstają dopiero przy użyciu trybu online. Oba warianty mogą korzystać z
-przeglądarki systemowej jako zewnętrznej aplikacji.
-
-Dla ARM64 zamień target na `aarch64-pc-windows-msvc` i doinstaluj narzędzia C++
-ARM64 w Visual Studio. Manifest ma DPI Per-Monitor V2 i nie żąda uprawnień
-administratora.
-
-## Sprawdzanie
-
-```powershell
-cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked --all-targets
-cargo test --locked --all-targets --no-default-features
-./scripts/smoke.ps1 -Executable ./target/x86_64-pc-windows-msvc/release/rusttok.exe
-$env:RUSTTOK_TEST_VIDEO = (Resolve-Path ./fixtures/smoke.mp4).Path
-cargo test --locked --lib native_media_smoke -- --ignored --nocapture
-```
-
-Testy niezależne od Windows uruchamiają się także na Linuksie. CI kompiluje
-MSVC x64/ARM64; testy natywne i uruchomienie wykonuje na Windows x64. Kompilacja
-ARM64 nie oznacza sprawdzenia na fizycznym urządzeniu ARM64. Wynik konkretnego
-commita, zakres prób WebView2 i ograniczenia opisuje
-[dokumentacja weryfikacji](docs/validation.md).
-
-Tryby `--smoke-ui` i `--smoke-test <plik>` kończą proces po sprawdzeniu,
-zapisują raport przez `--report <plik.json>` i mogą zapisać rzeczywistą klatkę
-przez `--screenshot <plik.bmp>`. Zrzut jest diagnostyczną ścieżką odczytu
-render targetu do CPU. Katalog docelowy musi istnieć. Testy konta wymagają
-oddzielnego wykonania — samo otwarcie strony wiadomości lub Studio ich nie
-zastępuje.
+Najważniejsze skróty: `Ctrl+T` — Odkrywaj, `Ctrl+F` — wyszukiwanie, `Ctrl+O` — pliki, `Ctrl+L` — link, `Ctrl+V` — link ze schowka, `F5` — odświeżenie, `↑/↓` — poprzedni/następny film, `Spacja/K` — pauza, `←/→` — przewijanie, `M` — wyciszenie, `B` — lokalna zakładka. Kontrolki obsługują Tab, Enter i Windows UI Automation. Dane szczegółów i komentarzy można przewijać niezależnie.
 
 ## Architektura i wydajność
 
-Tryb lokalny wykorzystuje D3D11, Direct2D/DirectWrite i Media Foundation.
-Ma jeden aktywny odtwarzacz, jeden wątek I/O, strumieniowy bufor transportu
-64 KiB oraz cache skompresowanych plików: domyślnie 512 MiB, maksymalnie
-128 MiB na film. Kolejny materiał można pobierać z wyprzedzeniem bez
-utrzymywania drugiego dekodera. Spoczynek i pauza nie wymuszają ciągłego
-renderowania. Faktyczne dekodowanie sprzętowe zależy od systemu, kodeka
-i sterownika; sam D3D11 go nie dowodzi.
+- Jeden proces aplikacji i jeden ograniczony worker I/O. Interfejs nie czeka synchronicznie na sieć.
+- Własny renderer, bez drzewa DOM, CSS, JavaScript ani procesów przeglądarki.
+- Media Foundation przekazuje klatki do tekstury D3D11; produkcyjna ścieżka nie kopiuje każdej klatki przez RAM CPU.
+- Zatrzymany lub zminimalizowany odtwarzacz wyłącza timer odtwarzania. Normalny pusty widok nie ma pętli ciągłego rysowania.
+- Pobierany jest wybrany film, a następnie najwyżej jeden kolejny. Pamięć bufora transmisji jest ograniczona; skompresowane media trafiają do cache dyskowego.
+- Cache ma budżet 512 MiB i limit 128 MiB na film. Plik pojawia się w cache dopiero po pełnym pobraniu i sprawdzeniu kontenera; anulowane pliki tymczasowe są usuwane.
+- Sesja HTTP jest własną anonimową sesją RustTok. Jej cookies pozostają w pamięci procesu, a WinHTTP dobiera je do domeny i ścieżki. Aplikacja nie importuje sesji innej przeglądarki.
 
-Tryb online używa procesów WebView2 i sieci oficjalnej strony. Jego cache,
-pamięć i aktywność sieciowa są oddzielne od powyższych limitów odtwarzacza.
-Należy mierzyć całą grupę procesów, nie sam `RustTok.exe`. Nie opublikowano
-jeszcze porównywalnego benchmarku 0.2 ani gwarancji „najszybszego klienta”.
-Historyczne wyniki natywnej wersji 0.1 nie opisują trybu online.
+Dla filmów TikToka odtwarzanie zaczyna się po pobraniu wybranego skompresowanego pliku. To umożliwia zachowanie poprawnego kontekstu sesji i natywne dekodowanie, lecz opóźnienie pierwszego filmu zależy od długości pliku i sieci. Rozmiar EXE i pojedynczy pomiar CI nie są dowodem „najszybszego klienta na świecie”. Szczegóły: [wydajność](docs/performance.md).
 
-Minimalizacja ukrywa widok web, lecz nie wymusza pauzy jego dźwięku ani
-uśpienia Runtime'u. Wstrzymaj film w stronie albo wybierz „Odtwarzacz lokalny”,
-aby zamknąć panel web. Przejście do trybu online pauzuje odtwarzacz lokalny;
-po powrocie wznawiasz go samodzielnie.
+## Budowanie i testy
 
-Moduły: `app` (stan lokalny), `platform` (Win32, WebView2, DPAPI, I/O i UIA),
-`ui`/`renderer` (interfejs), `media` (Media Foundation), `online` (nawigacja
-i walidacja adresów), `network` (WinHTTP), `tiktok` (import i adapter oficjalnych
-metadanych) oraz `cache`.
+Przypięty toolchain: Rust 1.100.1, MSVC. Nie potrzeba Node ani menedżera pakietów JavaScript.
 
-Więcej: [wybór scenariusza](docs/scenarios.md),
-[integracja i format playlisty](docs/integration.md),
-[silnik wideo](docs/media.md), [pomiary wydajności](docs/performance.md),
-[weryfikacja](docs/validation.md).
+```powershell
+cargo test --locked --all-targets
+cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+cargo build --locked --release --target x86_64-pc-windows-msvc
+.\scripts\smoke.ps1 -Executable .\target\x86_64-pc-windows-msvc\release\rusttok.exe
+.\scripts\native-smoke.ps1 -Executable .\target\x86_64-pc-windows-msvc\release\rusttok.exe
+cargo run --locked --release --target x86_64-pc-windows-msvc --example service_probe -- .\test-output\native-provider.json
+```
 
-RustTok nie jest oficjalną aplikacją TikToka.
+Przenośne testy modelu, cache, parserów i layoutu działają również na Linux. Testy rzeczywistego COM, WinHTTP, odtwarzania i UIA wymagają Windows. Raporty publicznego serwisu są oceniane oddzielnie od testów deterministycznych; zielony workflow bez raportu publicznego odtwarzania nie dowodzi działania TikToka.
+
+W repozytorium nie ma cookies, tokenów konta, rzeczywistych podpisanych adresów CDN ani pobranych filmów TikToka. Fixture MP4 służący do testów lokalnych jest syntetyczny. Preferencje i lokalna lista są zapisywane w `%LOCALAPPDATA%\RustTok` z użyciem DPAPI.
+
+## Dokumentacja
+
+- [Scenariusze i decyzja architektoniczna](docs/scenarios.md)
+- [Integracja publicznych danych](docs/integration.md)
+- [Macierz funkcji i kolejność rozwoju](docs/features.md)
+- [Pomiary wydajności](docs/performance.md)
+- [Plan weryfikacji i dowody](docs/validation.md)
+- [Natywny tor mediów](docs/media.md)

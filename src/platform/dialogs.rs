@@ -1,13 +1,15 @@
 use std::{cell::Cell, path::PathBuf};
 use windows::{
     Win32::{
-        Foundation::{HGLOBAL, HWND, LPARAM, LRESULT, WPARAM},
+        Foundation::{GlobalFree, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM},
         Graphics::Gdi::{COLOR_WINDOW, DEFAULT_GUI_FONT, GetStockObject, HBRUSH},
         System::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
-            DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard},
+            DataExchange::{
+                CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+            },
             LibraryLoader::GetModuleHandleW,
-            Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
             Ole::CF_UNICODETEXT,
         },
         UI::{
@@ -157,15 +159,58 @@ pub fn import_url(owner: HWND) -> Result<Option<String>> {
     )
 }
 
-pub fn search_online(owner: HWND) -> Result<Option<String>> {
+pub fn search(owner: HWND) -> Result<Option<String>> {
     text_input(
         owner,
         "Szukaj na TikToku — RustTok",
-        "Filmy, twórcy lub tematy (oficjalne wyszukiwanie TikToka):",
+        "Szukaj publicznych filmów i tematów:",
         "Szukaj",
         "",
-        crate::online::MAX_SEARCH_CHARS * 2,
+        256,
     )
+}
+
+pub fn profile(owner: HWND, initial: &str) -> Result<Option<String>> {
+    text_input(
+        owner,
+        "Profil — RustTok",
+        "Nazwa użytkownika TikToka (bez @):",
+        "Otwórz profil",
+        initial.trim_start_matches('@'),
+        48,
+    )
+}
+
+pub fn copy_text(owner: HWND, text: &str) -> Result<()> {
+    let units: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: The movable allocation is filled while locked. Ownership passes
+    // to the clipboard only after SetClipboardData succeeds; failures free it.
+    unsafe {
+        let memory = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2)?;
+        let destination = GlobalLock(memory).cast::<u16>();
+        if destination.is_null() {
+            let _ = GlobalFree(Some(memory));
+            return Err(windows::core::Error::from_thread());
+        }
+        std::ptr::copy_nonoverlapping(units.as_ptr(), destination, units.len());
+        let _ = GlobalUnlock(memory);
+        if let Err(error) = OpenClipboard(Some(owner)) {
+            let _ = GlobalFree(Some(memory));
+            return Err(error);
+        }
+        let result = EmptyClipboard().and_then(|()| {
+            SetClipboardData(
+                CF_UNICODETEXT.0 as u32,
+                Some(windows::Win32::Foundation::HANDLE(memory.0)),
+            )
+            .map(|_| ())
+        });
+        let _ = CloseClipboard();
+        if result.is_err() {
+            let _ = GlobalFree(Some(memory));
+        }
+        result
+    }
 }
 
 fn text_input(

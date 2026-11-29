@@ -1,10 +1,10 @@
 //! Portable source models and strict parsing of public TikTok page data.
 //!
-//! This is deliberately not an undocumented API client. If a public page does
-//! not disclose a playable URL, import fails without trying to defeat a login,
-//! CAPTCHA, region restriction, or access check.
+//! The native client reads public data and media through ordinary HTTP. When
+//! a response requires login or denies access, parsing reports that state.
 
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use serde_json::Value;
 use std::{
     fmt, fs,
@@ -14,7 +14,10 @@ use std::{
 };
 use url::{Host, Url};
 
+pub mod client;
 pub mod display_api;
+
+pub use client::{BrowseRequest, BrowseResult, Comment, PostMetadata, Profile, parse_response};
 
 pub const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_PLAYLIST_ITEMS: usize = 10_000;
@@ -177,11 +180,12 @@ pub fn validate_tiktok_url(value: &str) -> Result<Url, ImportError> {
     Ok(url)
 }
 
-fn is_tiktok_media_host(host: &str) -> bool {
+pub(crate) fn is_tiktok_media_host(host: &str) -> bool {
     [
         "tiktok.com",
         "tiktokcdn.com",
         "tiktokcdn-us.com",
+        "tiktokcdn-eu.com",
         "tiktokv.com",
         "muscdn.com",
         "ibytedtos.com",
@@ -324,44 +328,14 @@ pub fn parse_playlist(data: &[u8], local_base: Option<&Path>) -> Result<Vec<Vide
 }
 
 pub fn parse_public_page(html: &str, canonical: &Url) -> Result<Video, ImportError> {
-    validate_tiktok_url(canonical.as_str())?;
-    if html.len() > MAX_DOCUMENT_BYTES {
-        return Err(ImportError::TooLarge);
-    }
-    let expected = video_id_from_url(canonical);
-    if let Some(json) = script_payload(html, "__UNIVERSAL_DATA_FOR_REHYDRATION__") {
-        let data: Value = serde_json::from_str(json)?;
-        if let Some(detail) = data.pointer("/__DEFAULT_SCOPE__/webapp.video-detail") {
-            if detail
-                .get("statusCode")
-                .and_then(Value::as_i64)
-                .is_some_and(|status| status != 0)
-            {
-                return Err(ImportError::Unavailable("TikTok reports that this video is unavailable. Open it in your browser to check access.".into()));
-            }
-            if let Some(item) = detail.pointer("/itemInfo/itemStruct") {
-                return video_from_item(item, canonical, expected.as_deref());
-            }
-        }
-    }
-    for script in ["SIGI_STATE", "sigi-persisted-data"] {
-        if let Some(json) = script_payload(html, script) {
-            let data: Value = serde_json::from_str(json)?;
-            if let Some(items) = data.get("ItemModule").and_then(Value::as_object) {
-                let item = expected.as_ref().and_then(|id| items.get(id)).or_else(|| {
-                    if expected.is_none() && items.len() == 1 {
-                        items.values().next()
-                    } else {
-                        None
-                    }
-                });
-                if let Some(item) = item {
-                    return video_from_item(item, canonical, expected.as_deref());
-                }
-            }
-        }
-    }
-    Err(ImportError::Unavailable("TikTok did not expose playable public video data. The page may require login, a CAPTCHA, or use an unsupported format. Open the original link in your browser.".into()))
+    let result = parse_response(
+        html.as_bytes(),
+        canonical,
+        &BrowseRequest::Video(canonical.as_str().into()),
+    )?;
+    result.videos.into_iter().next().ok_or_else(|| {
+        ImportError::Unavailable("TikTok did not expose a playable public video.".into())
+    })
 }
 
 fn video_id_from_url(url: &Url) -> Option<String> {
@@ -372,72 +346,13 @@ fn video_id_from_url(url: &Url) -> Option<String> {
     })
 }
 
+#[cfg(test)]
 fn video_from_item(
     item: &Value,
     canonical: &Url,
     expected: Option<&str>,
 ) -> Result<Video, ImportError> {
-    let id = item
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty() && id.len() <= 256 && id.bytes().all(|b| b.is_ascii_digit()))
-        .ok_or_else(|| {
-            ImportError::Unavailable("TikTok returned incomplete video metadata.".into())
-        })?;
-    if expected.is_some_and(|expected| expected != id) {
-        return Err(ImportError::Unavailable(
-            "TikTok returned a different video than the requested link.".into(),
-        ));
-    }
-    let video = item
-        .get("video")
-        .ok_or_else(|| ImportError::Unavailable("This post is not a playable video.".into()))?;
-    // Prefer the published H.264 play address; do not synthesize signed URLs.
-    let direct = video
-        .get("playAddr")
-        .and_then(Value::as_str)
-        .or_else(|| video.pointer("/playAddr/UrlList/0").and_then(Value::as_str))
-        .or_else(|| video.get("downloadAddr").and_then(Value::as_str))
-        .ok_or_else(|| {
-            ImportError::Unavailable(
-                "TikTok did not publish a direct video URL for this post.".into(),
-            )
-        })?;
-    let media = validate_media_url(direct)?;
-    if !media.host_str().is_some_and(is_tiktok_media_host) {
-        return Err(ImportError::Unavailable(
-            "The video URL is not on a recognized TikTok media host.".into(),
-        ));
-    }
-    let author = item
-        .pointer("/author/uniqueId")
-        .and_then(Value::as_str)
-        .or_else(|| item.get("author").and_then(Value::as_str))
-        .unwrap_or("TikTok");
-    let caption = item.get("desc").and_then(Value::as_str).unwrap_or("");
-    if author.len() > 1024
-        || caption.len() > 32 * 1024
-        || author.contains('\0')
-        || caption.contains('\0')
-    {
-        return Err(ImportError::Unavailable(
-            "TikTok returned oversized or malformed text metadata.".into(),
-        ));
-    }
-    let mut original = canonical.clone();
-    original.set_query(None);
-    let duration = video
-        .get("duration")
-        .and_then(Value::as_f64)
-        .filter(|d| d.is_finite() && *d >= 0.0);
-    Ok(Video {
-        id: id.into(),
-        author: author.into(),
-        caption: caption.into(),
-        source: MediaSource::Https(media.into()),
-        original_url: Some(original.into()),
-        duration,
-    })
+    client::video_and_metadata(item, canonical, expected).map(|(video, _)| video)
 }
 
 /// Minimal script attribute scanner; JSON stays inert and is never evaluated.

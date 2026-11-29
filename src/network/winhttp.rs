@@ -3,7 +3,7 @@
 
 use crate::{
     network::check_cancelled,
-    tiktok::{ImportError, validate_media_url, validate_tiktok_url},
+    tiktok::{ImportError, is_tiktok_media_host, validate_media_url, validate_tiktok_url},
 };
 use std::{
     ffi::c_void,
@@ -62,6 +62,9 @@ impl RequestPolicy {
 }
 
 pub struct HttpClient {
+    // WinHTTP owns a private, in-memory cookie jar for this session. The worker
+    // keeps this owner alive across page and media requests; no browser cookies
+    // are imported, persisted, or exposed to application code.
     session: InternetHandle,
 }
 
@@ -80,13 +83,69 @@ struct AuthorizedPost<'a> {
     body: &'a [u8],
 }
 
+/// Decide independently for every redirect whether the native session may be
+/// used. Once a redirect leaves the allowed context, it cannot regain cookies
+/// or the TikTok referrer later in that same redirect chain.
+struct RequestContext {
+    enabled: bool,
+    referrer: Option<Vec<u16>>,
+}
+
+impl RequestContext {
+    fn new(
+        policy: RequestPolicy,
+        initial: &Url,
+        referrer: Option<&Url>,
+        authorized: bool,
+    ) -> Result<Self, ImportError> {
+        let referrer = referrer
+            .map(|url| validate_tiktok_url(url.as_str()))
+            .transpose()?;
+        let enabled = !authorized
+            && (matches!(policy, RequestPolicy::TikTokPage) || referrer.is_some())
+            && allows_tiktok_context(policy, initial);
+        Ok(Self {
+            enabled,
+            referrer: referrer.map(|url| wide(url.as_str())).or_else(|| {
+                matches!(policy, RequestPolicy::TikTokPage).then(|| wide("https://www.tiktok.com/"))
+            }),
+        })
+    }
+
+    fn update_target(&mut self, policy: RequestPolicy, target: &Url) {
+        self.enabled &= allows_tiktok_context(policy, target);
+    }
+
+    fn referrer(&self) -> PCWSTR {
+        if self.enabled {
+            self.referrer
+                .as_ref()
+                .map_or(PCWSTR::null(), |value| PCWSTR(value.as_ptr()))
+        } else {
+            PCWSTR::null()
+        }
+    }
+}
+
+fn allows_tiktok_context(policy: RequestPolicy, target: &Url) -> bool {
+    // Cookies do not have port isolation. Require the normal HTTPS port even
+    // though arbitrary direct media URLs can use other public HTTPS ports.
+    if target.scheme() != "https" || target.port_or_known_default() != Some(443) {
+        return false;
+    }
+    match policy {
+        RequestPolicy::TikTokPage => validate_tiktok_url(target.as_str()).is_ok(),
+        RequestPolicy::PublicHttps => target.host_str().is_some_and(is_tiktok_media_host),
+    }
+}
+
 impl HttpClient {
     pub fn new() -> Result<Self, ImportError> {
         // SAFETY: strings are static NUL-terminated UTF-16; the returned handle
         // is immediately owned, and no async callback can outlive this owner.
         let session = InternetHandle::checked(unsafe {
             WinHttpOpen(
-                w!("RustTok/0.1 (Windows native client)"),
+                w!("RustTok/0.3 (Windows native client)"),
                 WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                 PCWSTR::null(),
                 PCWSTR::null(),
@@ -107,15 +166,41 @@ impl HttpClient {
         limit: usize,
         cancel: &AtomicBool,
     ) -> Result<(Vec<u8>, Url), ImportError> {
+        self.get_bytes_with_referrer(url, policy, None, limit, cancel)
+    }
+
+    pub fn get_bytes_with_referrer(
+        &self,
+        url: &Url,
+        policy: RequestPolicy,
+        referrer: Option<&Url>,
+        limit: usize,
+        cancel: &AtomicBool,
+    ) -> Result<(Vec<u8>, Url), ImportError> {
         let started = Instant::now();
-        let response = self.open(url, policy, cancel, started)?;
+        let response = self.open(url, policy, referrer, cancel, started)?;
         let mut bytes = Vec::new();
         self.copy_response(&response, &mut bytes, limit as u64, cancel, started)?;
         Ok((bytes, response.canonical))
     }
 
     pub fn probe_media(&self, url: &Url, cancel: &AtomicBool) -> Result<(), ImportError> {
-        let response = self.open(url, RequestPolicy::PublicHttps, cancel, Instant::now())?;
+        self.probe_with_referrer(url, None, cancel)
+    }
+
+    pub fn probe_with_referrer(
+        &self,
+        url: &Url,
+        referrer: Option<&Url>,
+        cancel: &AtomicBool,
+    ) -> Result<(), ImportError> {
+        let response = self.open(
+            url,
+            RequestPolicy::PublicHttps,
+            referrer,
+            cancel,
+            Instant::now(),
+        )?;
         require_media_type(&response.content_type)
     }
 
@@ -126,8 +211,19 @@ impl HttpClient {
         limit: u64,
         cancel: &AtomicBool,
     ) -> Result<u64, ImportError> {
+        self.download_with_referrer(url, None, destination, limit, cancel)
+    }
+
+    pub fn download_with_referrer<W: Write>(
+        &self,
+        url: &Url,
+        referrer: Option<&Url>,
+        destination: &mut W,
+        limit: u64,
+        cancel: &AtomicBool,
+    ) -> Result<u64, ImportError> {
         let started = Instant::now();
-        let response = self.open(url, RequestPolicy::PublicHttps, cancel, started)?;
+        let response = self.open(url, RequestPolicy::PublicHttps, referrer, cancel, started)?;
         require_media_type(&response.content_type)?;
         self.copy_response(&response, destination, limit, cancel, started)
     }
@@ -154,6 +250,7 @@ impl HttpClient {
         let response = self.open_request(
             &url,
             RequestPolicy::PublicHttps,
+            None,
             cancel,
             started,
             Some(AuthorizedPost {
@@ -170,24 +267,28 @@ impl HttpClient {
         &self,
         initial: &Url,
         policy: RequestPolicy,
+        referrer: Option<&Url>,
         cancel: &AtomicBool,
         started: Instant,
     ) -> Result<Response, ImportError> {
-        self.open_request(initial, policy, cancel, started, None)
+        self.open_request(initial, policy, referrer, cancel, started, None)
     }
 
     fn open_request(
         &self,
         initial: &Url,
         policy: RequestPolicy,
+        referrer: Option<&Url>,
         cancel: &AtomicBool,
         started: Instant,
         post: Option<AuthorizedPost<'_>>,
     ) -> Result<Response, ImportError> {
+        let mut context = RequestContext::new(policy, initial, referrer, post.is_some())?;
         let mut current = initial.clone();
         for _ in 0..=MAX_REDIRECTS {
             check_deadline(cancel, started)?;
             policy.validate(&current)?;
+            context.update_target(policy, &current);
             let host = wide(
                 current
                     .host_str()
@@ -204,8 +305,8 @@ impl HttpClient {
                     0,
                 )
             })?;
-            // SAFETY: the owned connection is live; verb/referrer are static and
-            // path remains NUL-terminated and live throughout this synchronous call.
+            // SAFETY: the owned connection is live; path and optional referrer
+            // are NUL-terminated and live throughout this synchronous call.
             let request = InternetHandle::checked(unsafe {
                 WinHttpOpenRequest(
                     connection.0,
@@ -216,11 +317,7 @@ impl HttpClient {
                     },
                     PCWSTR(path.as_ptr()),
                     PCWSTR::null(),
-                    if post.is_some() {
-                        PCWSTR::null()
-                    } else {
-                        w!("https://www.tiktok.com/")
-                    },
+                    context.referrer(),
                     ptr::null(),
                     WINHTTP_FLAG_SECURE,
                 )
@@ -233,7 +330,12 @@ impl HttpClient {
             set_u32_option(
                 &request,
                 WINHTTP_OPTION_DISABLE_FEATURE,
-                WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION,
+                WINHTTP_DISABLE_AUTHENTICATION
+                    | if context.enabled {
+                        0
+                    } else {
+                        WINHTTP_DISABLE_COOKIES
+                    },
             )?;
             set_u32_option(
                 &request,
@@ -285,7 +387,9 @@ impl HttpClient {
             }
             if status != 200 {
                 return Err(ImportError::Unavailable(match status {
-                    401 | 403 => "The server requires authorization or blocked this request. Open the original link in your browser.".into(),
+                    401 | 403 => {
+                        "The server requires authorization or blocked this native request.".into()
+                    }
                     404 | 410 => "This video is no longer available at that URL.".into(),
                     429 => "The server is rate limiting requests. Try again later.".into(),
                     _ => format!("The server returned HTTP {status}."),
@@ -452,4 +556,116 @@ fn check_deadline(cancel: &AtomicBool, started: Instant) -> Result<(), ImportErr
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn url(value: &str) -> Url {
+        Url::parse(value).expect("valid test URL")
+    }
+
+    #[test]
+    fn native_page_and_media_share_only_explicit_site_context() {
+        let page = url("https://www.tiktok.com/@creator/video/12345");
+        let media = url("https://v16-webapp-prime.tiktok.com/video.mp4");
+        let page_context =
+            RequestContext::new(RequestPolicy::TikTokPage, &page, None, false).expect("valid page");
+        assert!(page_context.enabled);
+        assert!(!page_context.referrer().is_null());
+
+        let media_context =
+            RequestContext::new(RequestPolicy::PublicHttps, &media, Some(&page), false)
+                .expect("valid media context");
+        assert!(media_context.enabled);
+        assert!(!media_context.referrer().is_null());
+
+        let pasted_media = RequestContext::new(RequestPolicy::PublicHttps, &media, None, false)
+            .expect("valid direct media");
+        assert!(!pasted_media.enabled);
+        assert!(pasted_media.referrer().is_null());
+    }
+
+    #[test]
+    fn foreign_redirect_irreversibly_drops_site_context() {
+        let page = url("https://www.tiktok.com/@creator/video/12345");
+        let media = url("https://v16-webapp-prime.tiktok.com/video.mp4");
+        let alternate = url("https://v19-webapp-prime.tiktok.com/video.mp4");
+        let foreign = url("https://example.com/video.mp4");
+        let mut context =
+            RequestContext::new(RequestPolicy::PublicHttps, &media, Some(&page), false)
+                .expect("valid media context");
+        context.update_target(RequestPolicy::PublicHttps, &alternate);
+        assert!(context.enabled);
+        assert!(!context.referrer().is_null());
+
+        context.update_target(RequestPolicy::PublicHttps, &foreign);
+        assert!(!context.enabled);
+        assert!(context.referrer().is_null());
+        context.update_target(RequestPolicy::PublicHttps, &media);
+        assert!(!context.enabled);
+        assert!(context.referrer().is_null());
+    }
+
+    #[test]
+    fn untrusted_initial_origin_cannot_gain_site_context() {
+        let page = url("https://www.tiktok.com/@creator/video/12345");
+        let media = url("https://v16-webapp-prime.tiktok.com/video.mp4");
+        for initial in [
+            "https://example.com/video.mp4",
+            "https://tiktok.com.example.com/video.mp4",
+            "https://eviltiktokcdn.com/video.mp4",
+            "https://v16-webapp-prime.tiktok.com:8443/video.mp4",
+        ] {
+            let mut context = RequestContext::new(
+                RequestPolicy::PublicHttps,
+                &url(initial),
+                Some(&page),
+                false,
+            )
+            .expect("valid public URL");
+            assert!(!context.enabled);
+            assert!(context.referrer().is_null());
+            context.update_target(RequestPolicy::PublicHttps, &media);
+            assert!(!context.enabled);
+        }
+    }
+
+    #[test]
+    fn authorized_requests_never_use_cookie_or_referrer_context() {
+        let page = url("https://www.tiktok.com/@creator/video/12345");
+        for target in [
+            "https://open.tiktokapis.com/v2/video/list/",
+            "https://v16-webapp-prime.tiktok.com/video.mp4",
+        ] {
+            let context =
+                RequestContext::new(RequestPolicy::PublicHttps, &url(target), Some(&page), true)
+                    .expect("valid authorized context");
+            assert!(!context.enabled);
+            assert!(context.referrer().is_null());
+        }
+    }
+
+    #[test]
+    fn referrer_must_be_a_valid_https_tiktok_page() {
+        let media = url("https://v16-webapp-prime.tiktok.com/video.mp4");
+        for referrer in [
+            "http://www.tiktok.com/",
+            "https://www.tiktok.com:8443/",
+            "https://www.tiktok.com.example.com/",
+            "https://user:password@www.tiktok.com/",
+            "https://example.com/",
+        ] {
+            assert!(
+                RequestContext::new(
+                    RequestPolicy::PublicHttps,
+                    &media,
+                    Some(&url(referrer)),
+                    false
+                )
+                .is_err()
+            );
+        }
+    }
 }

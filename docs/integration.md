@@ -1,235 +1,46 @@
-# Sources and TikTok integration
+# Publiczny protokół i granice integracji
 
-RustTok 0.2 has two integration paths. The native player uses Windows Media
-Foundation for files and available HTTPS media. The optional online feature
-opens TikTok's official website in an on-demand WebView2 surface, with a
-system-browser fallback. They do not share authentication or media transport.
+## Rzeczywisty transport
 
-The public-link importer remains a best-effort page reader. It does not itself
-provide a personalized For You feed, a TikTok login session or account actions.
-Those functions belong to the official website. See the
-[scenario decision](scenarios.md) and [feature/acceptance matrix](features.md)
-for the precise distinction between native implementation, web delegation and
-tests still requiring a real account.
+Wersja 0.3 używa WinHTTP z User-Agent `RustTok/0.3 (Windows native client)`. Worker posiada jeden HttpClient przez czas działania procesu. Normalna obsługa cookies WinHTTP zachowuje wyłącznie sesję wydaną tej instancji klienta.
 
-## Official website and account functions
+Kontekst jest aktywny dla zweryfikowanej strony TikToka lub rozpoznanego CDN z poprawnym Referer TikToka. Dowolny inny URL HTTPS i oficjalny POST z Bearer tokenem pozostają bez cookies i bez TikTok Referer. Każdy redirect jest ponownie walidowany. Po opuszczeniu dozwolonego kontekstu nie można go odzyskać późniejszym redirectem w tym żądaniu. TLS jest weryfikowany przez system.
 
-The default Cargo build enables `online`. WebView2 is initialized only when the
-user opens the TikTok surface, including an explicit `--online` launch. The
-ordinary local-player launch does not create a browser environment. A build
-with `--no-default-features` omits the WebView2 dependency and embedded host.
+Próba porównawcza publicznego filmu wykazała: cookies + Referer dawały MP4; bez cookies albo bez Referer CDN zwracał 403. Własny kontekst sesji był brakującym elementem poprzedniego klienta. Ten wynik nie oznacza, że każdy film lub każde konto będzie dostępne.
 
-Native navigation provides official entry points for For You, Following,
-Explore, LIVE, Messages, Studio/upload and login; search text is encoded as one
-query parameter. Profiles, likes, comments, replies, favorites, reposts,
-notifications and account settings use TikTok's own controls. The verified
-entry URLs and their HTTP-only probe results are recorded in
-[features.md](features.md#public-route-verification). No action endpoint is
-derived from these page URLs, and no account-independent profile/favorites/
-notifications path is invented.
+Dokumentacja Microsoft: [Cookie handling in WinHTTP](https://learn.microsoft.com/en-us/windows/win32/winhttp/cookie-handling-in-winhttp).
 
-The site presents its normal sign-in UI. RustTok does not ask for a TikTok
-password in a native dialog, convert the web session into a Display API token,
-or export browser cookies to WinHTTP/Media Foundation. WebView2 manages its own
-persistent profile in `%LOCALAPPDATA%\RustTok\WebView2`, using Windows' local
-app-data known folder. Browser data and permissions are separate from the
-app's DPAPI-protected native settings;
-see Microsoft's [user-data-folder documentation][ms-udf].
+## Źródła danych
 
-The external-browser fallback preserves the current HTTPS address when its
-host is `tiktok.com` or a subdomain. If the panel is on another origin, such as
-an external login provider, it starts the selected TikTok section in the
-browser instead of replaying that provider URL. Browser login state is
-independent: logging in there does not log the embedded surface in. If an
-identity provider, site feature or account flow does not work in the embedded
-view, the user can restart that workflow in the browser. Account, age, region
-and desktop availability still apply. An opened page or a successful web-host
-smoke is not a successful account-action test.
+| Operacja | Źródło | Oczekiwana struktura |
+|---|---|---|
+| Odkrywaj | `GET /foryou` | `__UNIVERSAL_DATA_FOR_REHYDRATION__.__DEFAULT_SCOPE__["webapp.foryou.video"].itemList` |
+| Pojedynczy film | Publiczny permalink lub krótki link TikToka | `webapp.video-detail.itemInfo.itemStruct`; obsługiwany również starszy SIGI_STATE |
+| Profil | `GET /embed/@handle` | `__FRONTITY_CONNECT_STATE__.source.data[route].userInfo/videoList` |
+| Komentarze | `GET /api/comment/list/` z ID filmu i kursorem | `status_code`, `comments`, `cursor`, `has_more` |
+| Wyszukiwanie | `GET /api/search/item/full/` | Typowana lista wyników tylko wtedy, gdy serwer faktycznie ją zwróci |
 
-Web mode needs the [Microsoft WebView2 Evergreen Runtime][ms-runtime]. A missing
-Runtime must leave the native player usable and show a recovery path. RustTok
-does not bundle a fixed Chromium distribution or silently install a Runtime.
-Evergreen is shared and updated by Microsoft, but still contributes runtime
-processes, memory and disk use; see [performance.md](performance.md).
+JSON jest danymi. Aplikacja nigdy nie wykonuje zawartych w stronach skryptów i nigdy nie tworzy kontrolki przeglądarki. Parser dopasowuje żądany film/profil do odpowiedzi, ogranicza rozmiary, rozróżnia brak danych od pustej listy i wymaga prawidłowego statusu usługi.
 
-The native host permits ordinary HTTPS navigation, including identity-provider
-redirects, and displays the current address. It rejects credentials in URLs,
-control characters and executable/non-web schemes at its navigation and
-external-launch boundaries. This web-navigation policy is different from the
-native importer's stricter source-host/media checks below. The website's
-subresources run under WebView2's normal web security model; RustTok does not
-inject a bridge that turns page scripts into native account commands.
+W profilu wpis bez opublikowanego strumienia jest jawnie pomijany; nie powoduje udawanego odtwarzania. Brak licznika daje `None`, a nie zero. Statystyki są tylko odczytem publicznej odpowiedzi — klient nie generuje własnych polubień ani liczników wyświetleń.
 
-The host keeps one view: user-initiated requests for a new HTTPS window are
-navigated in the current view; unsolicited new windows are blocked. Login
-flows that depend on separate popup/opener behavior therefore need explicit
-acceptance and may require the normal-browser fallback. Runtime permission
-prompts, file selection and website dialogs keep their normal behavior; the
-host does not automatically grant camera or microphone access.
+## Strumienie
 
-Native shortcuts apply while native controls have focus. `F6` leaves the web
-surface for the RustTok navigation; ordinary text entry and page shortcuts are
-not intercepted. Returning to the local player closes the controller and keeps
-the profile on disk. Minimizing only hides the web surface: it does not force
-web-media pause or call the browser suspension API. Account logout remains an
-explicit action in the official site.
+Źródła pochodzą z `bitrateInfo.PlayAddr.UrlList`, wariantów `playAddr` i opublikowanego `downloadAddr`. Klient preferuje zgodne H.264, zachowuje podpisany URL bez zmian i ogranicza liczbę prób. Dozwolone są wyłącznie rozpoznane domeny mediów TikToka. Nie buduje adresów proxy, nie korzysta z downloadera zewnętrznej firmy i nie przepisuje podpisów serwera.
 
-The app's local bookmarks and playlists remain local. They are not TikTok
-likes, favorites, collections or account watch history. Creating and editing
-mobile effects, mobile-specific Duet/Stitch flows, or broadcasting LIVE is not
-implemented by hosting the desktop website.
+Wybrany skompresowany film jest zapisywany transakcyjnie do ograniczonego cache, następnie otwierany przez Media Foundation jako lokalny plik. Ten etap zapewnia ten sam kontekst HTTP przy pobraniu metadanych i mediów. Wygasłe źródła są odświeżane z oryginalnej strony; zakładka zachowuje swój stabilny klucz.
 
-## Supported native-player inputs
+## Oficjalne API i konto
 
-- Local MP4, M4V, MOV, WMV, AVI, MKV and WebM files. Actual codec support depends
-  on the Media Foundation codecs installed on the user's Windows machine.
-- A direct public HTTPS video URL. The server must return a video content type
-  or `application/octet-stream` / `binary/octet-stream`.
-- A public TikTok video URL, including `vm.tiktok.com` and `vt.tiktok.com` share
-  links. All page redirects must remain on the explicitly allowed TikTok hosts.
-- A local or HTTPS JSON playlist using the version-1 schema shown below. Remote
-  playlists cannot reference local files. Relative local paths are resolved
-  against the playlist's directory.
+Istniejący moduł `tiktok::display_api` obsługuje ograniczone metadane oficjalnego API. Nie jest tokenem do pełnego konsumenckiego klienta.
 
-```json
-{
-  "version": 1,
-  "videos": [
-    {
-      "id": "my-video",
-      "author": "Local collection",
-      "caption": "A video I selected",
-      "source": { "type": "local", "value": "videos/example.mp4" },
-      "original_url": null,
-      "duration": null
-    }
-  ]
-}
-```
+- [Display API](https://developers.tiktok.com/docs/en/display-api-overview) opisuje profile i metadane filmów.
+- [Login Kit QR](https://developers.tiktok.com/docs/en/login-kit-qr-code-authorization) wymaga własnej zarejestrowanej aplikacji i odpowiednich zakresów. Autoryzacja OAuth nie staje się automatycznie sesją wszystkich prywatnych endpointów TikToka.
 
-For a remote source, replace `source` with
-`{"type":"https","value":"https://your-server.example/video.mp4"}`.
-Playlist IDs must be unique. Playlist documents are capped at 8 MiB and 10,000
-items; individual captions at 32 KiB and author names at 1 KiB.
+W 0.3 nie ma modułu autoryzowanego konta ani mutacji. Nie są pobierane cookies z profilu przeglądarki, zapisywane hasła ani wykonywane wiadomości, komentarze lub publikacje w imieniu użytkownika. Udokumentowane błędy HTTP, rate limit i niedostępność pozostają widoczne.
 
-## How the public-page importer works
+## Badanie natywnego QR — jeszcze nie funkcja produktu
 
-The importer requests the supplied public page with WinHTTP, then reads inert
-JSON from `__UNIVERSAL_DATA_FOR_REHYDRATION__`, `SIGI_STATE`, or
-`sigi-persisted-data`. It checks the returned video ID against the requested ID
-and accepts only an HTTPS media address published by the page on a recognized
-TikTok media domain. JavaScript is never evaluated. Signed URLs are not created
-or modified.
+Aktualny publiczny kod login SDK ujawnił prawidłowe `/passport/web/get_qrcode/` i `/passport/web/check_qrconnect/`; starsza ścieżka `/passport/web/qr/get_code/` z badanej biblioteki była błędna. W zwykłej świeżej sesji HTTPS udało się uzyskać niepusty token, URL i obraz QR. Nie skanowano ani nie potwierdzano logowania.
 
-Missing media data, nonzero TikTok status codes, unsupported post formats, HTTP
-401/403, and CAPTCHA/login pages produce an explicit error. RustTok does not
-solve CAPTCHAs, import browser cookies, access private posts, or bypass access
-restrictions. A CDN may reject a URL even when its page metadata is public.
-Signed URLs may expire; reimport the original page to resolve a new URL.
-
-### What the official API provides
-
-TikTok's [Display API overview](https://developers.tiktok.com/docs/en/display-api-overview)
-and [getting-started guide](https://developers.tiktok.com/docs/en/display-api-get-started/)
-describe profile information and the authorized creator's own video metadata.
-The integration requires a registered app, product approval and user consent.
-The documented video fields include share/embed links, rather than a general
-native playback feed. It cannot supply RustTok with a personalized For You feed.
-RustTok does not contain a client secret or a fabricated API endpoint.
-
-The library includes `tiktok::display_api::list_videos` for callers that already
-hold a user-authorized access token. It requests at most 20 metadata records from
-the fixed official `https://open.tiktokapis.com/v2/video/list/` endpoint, validates
-pagination and returned links, and exposes `DisplayPage` / `DisplayVideo` rather
-than inventing playable URLs. Bearer tokens are sent only in an HTTP header;
-authorized requests refuse every redirect. The adapter neither stores nor logs
-tokens. The desktop UI does not yet offer OAuth login or token entry, and this
-adapter has not been exercised with a real user's token. Its response parsing
-and header-injection rejection are covered by deterministic tests.
-
-The [official embed documentation](https://developers.tiktok.com/docs/en/embed-videos)
-describes TikTok's browser-based player. In 0.2, the optional web surface can
-display web content, but an embed link is still not a direct native media URL.
-The importer does not reinterpret an HTML embed player as a video file.
-
-## Read-only live probe, 2026-11-28 UTC
-
-The sample public URL
-`https://www.tiktok.com/@scout2015/video/6718335390845095173` was taken from
-TikTok's official embed documentation.
-
-1. A normal HTTPS request returned HTTP 200 and public page JSON with status
-   code 0. The actual Rust parser accepted the captured page and read video ID
-   `6718335390845095173`, author `scout2015`, and duration 10 seconds.
-2. A repeat page request with RustTok's explicit user agent also returned public
-   metadata with a published `playAddr`.
-3. A range request to that published CDN URL returned HTTP 403 and an HTML error
-   body, including when the page and media requests used matching user agents.
-   Consequently, this probe verifies live page parsing, **not successful live
-   TikTok playback**. The importer and cache report CDN denials instead of
-   treating the HTML error page as a video.
-4. The placeholder `@user_id` URL from the Display API documentation returned
-   TikTok status code 10204 (item does not exist), consistent with the parser's
-   unavailable-video path.
-5. A bounded follow-up tried three additional media URLs already published in
-   the page's H.264 bitrate list, using the matching user agent and public-page
-   Referer. Two returned HTTP 403 HTML. The third redirected to TikTok's `/404`
-   page. The page had no download address. No usable media fallback was
-   verified.
-
-No authenticated request, browser session, CAPTCHA bypass, signing service or
-third-party download API was used. Captured pages, media responses and expiring
-signed URLs were not added to this repository. The deterministic parser tests
-use synthetic JSON with the documented public-page field structure.
-
-## Native network and cache boundaries
-
-WinHTTP handles TLS and the system proxy. Certificate validation is kept on.
-Automatic cookies and authentication are disabled. Redirects are followed
-manually and validated before each request, so HTTP downgrades and user-info
-URLs are rejected. Explicit local/loopback/private IP addresses and local-domain
-names are rejected for remote sources. DNS is resolved by Windows; this client
-is not a server-side URL-fetching service or a DNS-rebinding firewall.
-
-These WinHTTP boundaries apply to native imports and prefetch. They are not a
-claim that the official website is cookie-free: web mode deliberately uses a
-normal WebView2 session for login and website functionality. The native media
-cache limit below also does not constrain WebView2's separate browser cache or
-all of TikTok's network traffic.
-
-Requests run on the app's worker, use a 64 KiB streaming buffer, bounded timeouts
-and a two-minute transfer deadline. Cancellation is observed between native
-calls; an already-blocked receive can take up to its five-second timeout to
-return. No whole video is accumulated in RAM by the cache.
-
-The default compressed-media budget is 512 MiB, with at most 128 MiB per cached
-video. JSON sidecars are small and separate from that media budget. Downloads
-reserve their maximum allowed space before starting, then publish a synced file
-and source metadata only after completion. Partial files disappear after normal
-errors or cancellation. Crash leftovers are counted against the budget and
-removed after 24 hours. Protected playback files are never deliberately evicted.
-If protection leaves insufficient space, prefetch is skipped with an error.
-
-The cache uses a deterministic filename hash only as an identifier. The exact
-source URL and file size are also checked before a cache hit, so a filename
-collision does not return another video's bytes. Cached sources are considered
-stale after 24 hours without use. The cache is designed for a single worker per
-cache directory; the app must not run concurrent cache writers in that directory.
-
-Published cache files retain a registered media suffix instead of a generic
-`.media` suffix, because Media Foundation selects local byte-stream handlers by
-extension or MIME type. A bounded header read recognizes common ISO BMFF, EBML,
-AVI and ASF containers; otherwise a supported suffix from the original URL is
-preserved. Unsupported opaque containers skip prefetch while direct playback
-remains available. Sidecar suffixes are checked against a finite whitelist before
-being joined to the cache path. See Microsoft's
-[source resolver flags](https://learn.microsoft.com/en-us/windows/win32/medfound/source-resolver-flags).
-
-Primary Windows API references:
-
-- [WinHTTP option flags](https://learn.microsoft.com/en-us/windows/win32/winhttp/option-flags)
-- [WinHTTP security considerations](https://learn.microsoft.com/en-us/windows/win32/winhttp/winhttp-security-considerations)
-- [WinHttpSetTimeouts](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpsettimeouts)
-
-[ms-udf]: https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder
-[ms-runtime]: https://developer.microsoft.com/microsoft-edge/webview2/
+Odczyt stanu na oficjalnym hoście wskazanym w konfiguracji serwisu zwrócił `error_code=7`, „Maximum number of attempts reached. Try again later.” Dalsze próby przerwano. Nie jest to potwierdzona CAPTCHA ani dowód zalogowania. Prawdziwy moduł logowania musi obsłużyć ten limit, czas wygaśnięcia, poprawny kontekst sesji i potwierdzenie użytkownika; sam obraz QR nie spełnia tej bramki. Tokeny i obrazy QR z prób nie są zapisywane w repozytorium.

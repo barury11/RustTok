@@ -50,8 +50,6 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --target ${{ matrix.target }}
       - name: Check native code
         run: cargo clippy --locked --target ${{ matrix.target }} --all-targets -- -D warnings
-      - name: Check player-only build
-        run: cargo clippy --locked --target ${{ matrix.target }} --no-default-features --all-targets -- -D warnings
       - name: Native unit tests
         if: matrix.arch == 'x64'
         run: cargo test --locked --target ${{ matrix.target }} --lib
@@ -74,42 +72,28 @@ jobs:
           $env:RUSTTOK_TEST_VIDEO = (Resolve-Path ./fixtures/smoke.mp4).Path
           cargo test --locked --target ${{ matrix.target }} --lib native_media_smoke -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Native media regression test failed.' }
-      - name: Ensure WebView2 Runtime in CI
-        if: matrix.arch == 'x64'
-        shell: pwsh
-        run: ./scripts/ci-webview-runtime.ps1
-      - name: WebView2 lifecycle and fallback smoke
-        if: matrix.arch == 'x64'
-        shell: pwsh
-        run: ./scripts/online-smoke.ps1 -Executable ./target/${{ matrix.target }}/release/rusttok.exe -Output ./test-output -TestExternalBrowser
-      - name: Observe public TikTok page
+      - name: Observe native public TikTok playback
         if: matrix.arch == 'x64'
         id: public_tiktok
         continue-on-error: true
         shell: pwsh
-        run: ./scripts/online-smoke.ps1 -Executable ./target/${{ matrix.target }}/release/rusttok.exe -Output ./test-output -PublicSiteOnly
+        run: ./scripts/native-smoke.ps1 -Executable ./target/${{ matrix.target }}/release/rusttok.exe -Output ./test-output
+      - name: Observe public native data providers
+        if: matrix.arch == 'x64'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          cargo run --locked --release --target ${{ matrix.target }} --example service_probe -- ./test-output/native-provider.json
+          if ($LASTEXITCODE -ne 0) { throw 'Public service probe reported a feature failure; inspect native-provider.json.' }
       - name: Package executable and instructions
         shell: pwsh
         run: |
           ./scripts/package.ps1 -Architecture ${{ matrix.arch }} -Target ${{ matrix.target }}
-      - name: Build and package native player variant
-        shell: pwsh
-        run: |
-          cargo build --locked --release --no-default-features --target ${{ matrix.target }}
-          if ($LASTEXITCODE -ne 0) { throw 'Native player build failed.' }
-          ./scripts/package.ps1 -Architecture ${{ matrix.arch }} -Target ${{ matrix.target }} -NativeOnly
       - name: Upload executable
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: RustTok-windows-${{ matrix.arch }}
           path: dist/RustTok-windows-${{ matrix.arch }}/*
-          if-no-files-found: error
-          retention-days: 30
-      - name: Upload native player variant
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: RustTok-native-windows-${{ matrix.arch }}
-          path: dist/RustTok-native-windows-${{ matrix.arch }}/*
           if-no-files-found: error
           retention-days: 30
       - name: Upload smoke evidence

@@ -42,10 +42,7 @@ use windows::{
     },
 };
 
-use crate::{
-    online::OnlinePage,
-    ui::{Layout, Rect, UiAction, UiSnapshot},
-};
+use crate::ui::{Layout, Rect, UiAction, UiSnapshot};
 
 pub const ACCESSIBILITY_ACTION_MESSAGE: u32 = WM_APP + 4;
 pub const ACCESSIBILITY_FOCUS_MESSAGE: u32 = WM_APP + 5;
@@ -54,6 +51,7 @@ const SEEK_BASE: usize = 1_000_000;
 const VOLUME_BASE: usize = 2_000_000;
 const SEEK_ID: usize = 11;
 const VOLUME_ID: usize = 12;
+const TEXT_BASE: usize = 3_000_000;
 
 /// Decodes the integer-only messages sent by the providers. Sliders encode a
 /// fraction in thousandths; no allocation or pointer crosses the message queue.
@@ -71,22 +69,18 @@ pub fn action_from_id(id: usize) -> Option<UiAction> {
         10 => Some(UiAction::ShowHelp),
         SEEK_ID => Some(UiAction::Seek(0.0)),
         VOLUME_ID => Some(UiAction::Volume(0.0)),
-        100 => Some(UiAction::OpenOnline(OnlinePage::ForYou)),
-        101 => Some(UiAction::OpenOnline(OnlinePage::Following)),
-        102 => Some(UiAction::OpenOnline(OnlinePage::Explore)),
-        103 => Some(UiAction::OpenOnline(OnlinePage::Live)),
-        104 => Some(UiAction::OpenOnline(OnlinePage::Messages)),
-        105 => Some(UiAction::OpenOnline(OnlinePage::Studio)),
-        106 => Some(UiAction::OpenOnline(OnlinePage::Login)),
-        107 => Some(UiAction::OnlineSearch),
-        108 => Some(UiAction::OnlineBack),
-        109 => Some(UiAction::OnlineForward),
-        110 => Some(UiAction::OnlineReload),
-        111 => Some(UiAction::OnlineExternal),
-        112 => Some(UiAction::OnlineRetry),
-        113 => Some(UiAction::OnlineInstallRuntime),
-        114 => Some(UiAction::ShowLocal),
-        115 => Some(UiAction::OnlineFocus),
+        100 => Some(UiAction::Discover),
+        101 => Some(UiAction::Search),
+        102 => Some(UiAction::OpenProfile),
+        103 => Some(UiAction::RefreshFeed),
+        104 => Some(UiAction::ShowLibrary),
+        105 => Some(UiAction::ShowDetails),
+        106 => Some(UiAction::ShowComments),
+        107 => Some(UiAction::CopyLink),
+        108 => Some(UiAction::ShowCapabilities),
+        109 => Some(UiAction::DetailsUp),
+        110 => Some(UiAction::DetailsDown),
+        111 => Some(UiAction::MoreComments),
         ROW_BASE..SEEK_BASE => Some(UiAction::Select(id - ROW_BASE)),
         SEEK_BASE..=1_001_000 => Some(UiAction::Seek((id - SEEK_BASE) as f32 / 1000.0)),
         VOLUME_BASE..=2_001_000 => Some(UiAction::Volume((id - VOLUME_BASE) as f32 / 1000.0)),
@@ -109,39 +103,85 @@ fn id_from_action(action: UiAction) -> usize {
         UiAction::Seek(_) => SEEK_ID,
         UiAction::Volume(_) => VOLUME_ID,
         UiAction::Select(index) => ROW_BASE + index,
-        UiAction::OpenOnline(page) => match page {
-            OnlinePage::ForYou => 100,
-            OnlinePage::Following => 101,
-            OnlinePage::Explore => 102,
-            OnlinePage::Live => 103,
-            OnlinePage::Messages => 104,
-            OnlinePage::Studio => 105,
-            OnlinePage::Login => 106,
-        },
-        UiAction::OnlineSearch => 107,
-        UiAction::OnlineBack => 108,
-        UiAction::OnlineForward => 109,
-        UiAction::OnlineReload => 110,
-        UiAction::OnlineExternal => 111,
-        UiAction::OnlineRetry => 112,
-        UiAction::OnlineInstallRuntime => 113,
-        UiAction::ShowLocal => 114,
-        UiAction::OnlineFocus => 115,
+        UiAction::Discover => 100,
+        UiAction::Search => 101,
+        UiAction::OpenProfile => 102,
+        UiAction::RefreshFeed => 103,
+        UiAction::ShowLibrary => 104,
+        UiAction::ShowDetails => 105,
+        UiAction::ShowComments => 106,
+        UiAction::CopyLink => 107,
+        UiAction::ShowCapabilities => 108,
+        UiAction::DetailsUp => 109,
+        UiAction::DetailsDown => 110,
+        UiAction::MoreComments => 111,
     }
 }
 
-fn online_action_name(action: UiAction) -> &'static str {
+fn action_name(action: UiAction, view: &UiSnapshot) -> String {
     match action {
-        UiAction::OpenOnline(page) => page.label(),
-        UiAction::OnlineSearch => "Szukaj w TikToku",
-        UiAction::OnlineBack => "Wstecz",
-        UiAction::OnlineForward => "Dalej",
-        UiAction::OnlineReload => "Odśwież stronę",
-        UiAction::OnlineExternal => "Otwórz aktualną stronę w przeglądarce",
-        UiAction::OnlineRetry => "Spróbuj ponownie uruchomić TikToka",
-        UiAction::OnlineInstallRuntime => "Pobierz WebView2 z witryny Microsoftu",
-        UiAction::ShowLocal => "Wróć do odtwarzacza lokalnego",
-        UiAction::OnlineFocus => "Przejdź do strony TikTok",
+        UiAction::Discover => "Odkrywaj filmy",
+        UiAction::Search => "Szukaj filmów",
+        UiAction::OpenProfile => "Otwórz profil",
+        UiAction::RefreshFeed => "Odśwież widok",
+        UiAction::ShowAll | UiAction::ShowLibrary => "Biblioteka",
+        UiAction::ShowBookmarks => "Zapisane lokalnie",
+        UiAction::ShowDetails => "Opis filmu",
+        UiAction::ShowComments => "Komentarze",
+        UiAction::CopyLink => "Kopiuj link do filmu",
+        UiAction::ShowCapabilities => "Możliwości źródła",
+        UiAction::DetailsUp => "Przewiń szczegóły w górę",
+        UiAction::DetailsDown => "Przewiń szczegóły w dół",
+        UiAction::MoreComments => "Załaduj więcej komentarzy",
+        UiAction::OpenFile => "Otwórz plik",
+        UiAction::ImportUrl => "Importuj link",
+        UiAction::Previous => "Poprzedni film",
+        UiAction::Next => "Następny film",
+        UiAction::TogglePlayback => {
+            if view.paused {
+                "Odtwarzaj"
+            } else {
+                "Pauza"
+            }
+        }
+        UiAction::ToggleMute => {
+            if view.muted {
+                "Włącz dźwięk"
+            } else {
+                "Wycisz"
+            }
+        }
+        UiAction::ToggleBookmark => {
+            if view.bookmarked {
+                "Usuń z lokalnych zapisanych"
+            } else {
+                "Zapisz film lokalnie"
+            }
+        }
+        UiAction::ShowHelp => "Pomoc i skróty klawiaturowe",
+        UiAction::Seek(_) => "Pozycja odtwarzania w procentach",
+        UiAction::Volume(_) => "Głośność w procentach",
+        UiAction::Select(index) => {
+            return view.entries.get(index).map_or_else(String::new, |entry| {
+                format!("{} — {}", entry.author, entry.title)
+            });
+        }
+    }
+    .to_owned()
+}
+
+fn accelerator(action: UiAction) -> &'static str {
+    match action {
+        UiAction::OpenFile => "Ctrl+O",
+        UiAction::ImportUrl => "Ctrl+L",
+        UiAction::Previous => "Up",
+        UiAction::Next => "Down",
+        UiAction::TogglePlayback => "Space",
+        UiAction::ToggleMute => "M",
+        UiAction::ToggleBookmark => "B",
+        UiAction::ShowHelp => "F1",
+        UiAction::Seek(_) => "Left;Right",
+        UiAction::Volume(_) => "+;-",
         _ => "",
     }
 }
@@ -205,10 +245,15 @@ const _: () = {
 #[derive(Clone)]
 struct Element {
     id: usize,
+    revision: usize,
+    /// Only collection rows carry a media identity. Labels and numeric values
+    /// can change without replacing the semantic identity of a normal control.
+    identity: Option<String>,
     name: String,
     accelerator: &'static str,
     bounds: Rect,
     value: Option<f64>,
+    interactive: bool,
 }
 
 struct Tree {
@@ -218,6 +263,7 @@ struct Tree {
     description: String,
     focus: Option<usize>,
     children: Vec<Element>,
+    last_revision: usize,
 }
 
 type SharedTree = Arc<Mutex<Tree>>;
@@ -251,7 +297,7 @@ fn native_window_has_keyboard_focus(hwnd: isize) -> bool {
     }
     // SAFETY: Read-only system state; this runs outside the snapshot lock.
     let foreground = unsafe { GetForegroundWindow() }.0 as isize;
-    // A WebView2 child or modal control can own keyboard focus while the native
+    // A child control or modal dialog can own keyboard focus while the native
     // root remains foreground. In that case its own provider reports focus.
     foreground == hwnd && thread_keyboard_focus(hwnd) == Some(hwnd)
 }
@@ -260,13 +306,18 @@ fn native_window_has_keyboard_focus(hwnd: isize) -> bool {
 struct Node {
     tree: SharedTree,
     id: usize,
+    revision: usize,
 }
 
 impl Node {
     fn state(&self) -> Result<MutexGuard<'_, Tree>> {
         let tree = self.tree.lock().map_err(|_| Error::from_hresult(E_FAIL))?;
         if !tree.alive
-            || (self.id != 0 && !tree.children.iter().any(|element| element.id == self.id))
+            || (self.id != 0
+                && !tree
+                    .children
+                    .iter()
+                    .any(|element| element.id == self.id && element.revision == self.revision))
         {
             return Err(unavailable());
         }
@@ -275,8 +326,8 @@ impl Node {
 
     fn post(&self, message: u32, action: usize) -> Result<()> {
         let hwnd = {
-            // Recheck membership on every invocation, not just when the client
-            // first obtained its retained IInvokeProvider/RangeValue interface.
+            // Recheck identity on every invocation, including a retained
+            // interface whose list-row ID now belongs to a different film.
             let tree = self.state()?;
             let root_focus = self.id == 0 && action == 0 && message == ACCESSIBILITY_FOCUS_MESSAGE;
             let same_control = action_from_id(action).map(id_from_action) == Some(self.id);
@@ -291,8 +342,16 @@ impl Node {
         };
         // SAFETY: The live tree is registered for this HWND; only integer action
         // data is posted after releasing the lock. The UI thread owns actual
-        // application mutations and validates the action against current mode.
-        unsafe { PostMessageW(Some(hwnd), message, WPARAM(action), LPARAM(0)) }
+        // application mutations and revalidates the token after receiving it.
+        // An update between this check and message dispatch cannot retarget it.
+        unsafe {
+            PostMessageW(
+                Some(hwnd),
+                message,
+                WPARAM(action),
+                LPARAM(self.revision as isize),
+            )
+        }
     }
 
     fn focused_native_id(&self) -> Result<Option<usize>> {
@@ -333,6 +392,8 @@ impl Node {
             UIA_FrameworkIdPropertyId => VARIANT::from("RustTok"),
             UIA_ControlTypePropertyId => VARIANT::from(if self.id == 0 {
                 UIA_PaneControlTypeId.0
+            } else if child.is_some_and(|element| !element.interactive) {
+                UIA_TextControlTypeId.0
             } else if child.is_some_and(|element| element.value.is_some()) {
                 UIA_SliderControlTypeId.0
             } else {
@@ -341,14 +402,16 @@ impl Node {
             UIA_IsControlElementPropertyId
             | UIA_IsContentElementPropertyId
             | UIA_IsEnabledPropertyId => VARIANT::from(true),
-            UIA_IsKeyboardFocusablePropertyId => VARIANT::from(true),
+            UIA_IsKeyboardFocusablePropertyId => {
+                VARIANT::from(child.is_none_or(|element| element.interactive))
+            }
             UIA_IsPasswordPropertyId => VARIANT::from(false),
             UIA_AcceleratorKeyPropertyId => {
                 VARIANT::from(child.map_or("", |element| element.accelerator))
             }
-            UIA_IsInvokePatternAvailablePropertyId => {
-                VARIANT::from(child.is_some_and(|element| element.value.is_none()))
-            }
+            UIA_IsInvokePatternAvailablePropertyId => VARIANT::from(
+                child.is_some_and(|element| element.interactive && element.value.is_none()),
+            ),
             UIA_IsRangeValuePatternAvailablePropertyId => {
                 VARIANT::from(child.is_some_and(|element| element.value.is_some()))
             }
@@ -368,7 +431,9 @@ impl Node {
                 .ok_or_else(unavailable)?
                 .bounds
         };
-        screen_rect(tree.hwnd, rect)
+        let hwnd = tree.hwnd;
+        drop(tree);
+        screen_rect(hwnd, rect)
     }
 
     fn navigate(&self, direction: NavigateDirection) -> Result<Option<RawFragment>> {
@@ -397,7 +462,14 @@ impl Node {
                 _ => None,
             }
         };
-        Ok(id.map(|id| fragment(&self.tree, id)))
+        Ok(id.map(|id| {
+            let revision = tree
+                .children
+                .iter()
+                .find(|element| element.id == id)
+                .map_or(0, |element| element.revision);
+            fragment(&self.tree, id, revision)
+        }))
     }
 
     fn range_value(&self) -> Result<f64> {
@@ -420,10 +492,11 @@ struct ChildProvider {
     node: Node,
 }
 
-fn fragment(tree: &SharedTree, id: usize) -> RawFragment {
+fn fragment(tree: &SharedTree, id: usize, revision: usize) -> RawFragment {
     let node = Node {
         tree: Arc::clone(tree),
         id,
+        revision,
     };
     if id == 0 {
         RootProvider { node }.into()
@@ -437,13 +510,33 @@ fn root(tree: &SharedTree) -> RawRoot {
         node: Node {
             tree: Arc::clone(tree),
             id: 0,
+            revision: 0,
         },
     }
     .into()
 }
 
+fn current_fragment(tree: &SharedTree, id: usize) -> Result<RawFragment> {
+    let state = tree.lock().map_err(|_| Error::from_hresult(E_FAIL))?;
+    if !state.alive {
+        return Err(unavailable());
+    }
+    let revision = if id == 0 {
+        0
+    } else {
+        state
+            .children
+            .iter()
+            .find(|element| element.id == id)
+            .ok_or_else(unavailable)?
+            .revision
+    };
+    drop(state);
+    Ok(fragment(tree, id, revision))
+}
+
 fn simple(tree: &SharedTree, id: usize) -> Result<IRawElementProviderSimple> {
-    fragment(tree, id).cast()
+    current_fragment(tree, id)?.cast()
 }
 
 fn unavailable() -> Error {
@@ -505,17 +598,25 @@ unsafe fn write_value<T: Default>(out: *mut T, value: Result<T>) -> HRESULT {
     }
 }
 
-fn runtime_id(id: usize) -> Result<*mut SAFEARRAY> {
+fn runtime_id(id: usize, revision: usize) -> Result<*mut SAFEARRAY> {
     if id == 0 {
         return Ok(ptr::null_mut());
     }
-    // SAFETY: A two-element VT_I4 SAFEARRAY is allocated for UIA runtime IDs.
-    let array = unsafe { SafeArrayCreateVector(VT_I4, 0, 2) };
+    // Include the full generation, so a recycled row has a distinct UIA ID.
+    let revision = revision as u64;
+    let values = [
+        UiaAppendRuntimeId as i32,
+        id as i32,
+        revision as u32 as i32,
+        (revision >> 32) as u32 as i32,
+    ];
+    // SAFETY: The array has one VT_I4 element for each runtime-ID component.
+    let array = unsafe { SafeArrayCreateVector(VT_I4, 0, values.len() as u32) };
     if array.is_null() {
         return Err(Error::from_hresult(E_OUTOFMEMORY));
     }
-    for (index, value) in [UiaAppendRuntimeId as i32, id as i32].iter().enumerate() {
-        // SAFETY: Both indices are in the allocated array and value is an i32.
+    for (index, value) in values.iter().enumerate() {
+        // SAFETY: Each index is in the allocated array and value is an i32.
         let result =
             unsafe { SafeArrayPutElement(array, &(index as i32), ptr::from_ref(value).cast()) };
         if let Err(error) = result {
@@ -550,8 +651,9 @@ macro_rules! common_provider {
                         .iter()
                         .find(|element| element.id == self.node.id);
                     let supported = child.is_some_and(|element| {
-                        (pattern == UIA_InvokePatternId && element.value.is_none())
-                            || (pattern == UIA_RangeValuePatternId && element.value.is_some())
+                        element.interactive
+                            && ((pattern == UIA_InvokePatternId && element.value.is_none())
+                                || (pattern == UIA_RangeValuePatternId && element.value.is_some()))
                     });
                     supported.then(|| self.to_interface::<RawSimple>().into())
                 });
@@ -594,7 +696,10 @@ macro_rules! common_provider {
                 unsafe {
                     write_value(
                         out,
-                        self.node.state().and_then(|_| runtime_id(self.node.id)),
+                        self.node
+                            .state()
+                            .map(drop)
+                            .and_then(|()| runtime_id(self.node.id, self.node.revision)),
                     )
                 }
             }
@@ -625,29 +730,42 @@ common_provider!(ChildProvider_Impl);
 
 impl RawRoot_Impl for RootProvider_Impl {
     unsafe fn ElementProviderFromPoint(&self, x: f64, y: f64, out: *mut *mut c_void) -> HRESULT {
-        let value = self.node.state().and_then(|tree| {
-            for element in &tree.children {
-                let rect = screen_rect(tree.hwnd, element.bounds)?;
-                if x >= rect.left
-                    && y >= rect.top
-                    && x < rect.left + rect.width
-                    && y < rect.top + rect.height
-                {
-                    return Ok(Some(fragment(&self.node.tree, element.id)));
+        let value = self
+            .node
+            .state()
+            .map(|tree| {
+                (
+                    tree.hwnd,
+                    tree.children
+                        .iter()
+                        .map(|element| (element.id, element.revision, element.bounds))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .and_then(|(hwnd, children)| {
+                for (id, revision, bounds) in children {
+                    // Windows queries run after releasing the snapshot lock.
+                    let rect = screen_rect(hwnd, bounds)?;
+                    if x >= rect.left
+                        && y >= rect.top
+                        && x < rect.left + rect.width
+                        && y < rect.top + rect.height
+                    {
+                        return Ok(Some(fragment(&self.node.tree, id, revision)));
+                    }
                 }
-            }
-            Ok(Some(fragment(&self.node.tree, 0)))
-        });
+                Ok(Some(fragment(&self.node.tree, 0, 0)))
+            });
         // SAFETY: The helper transfers a valid provider reference or an error.
         unsafe { write_interface(out, value) }
     }
 
     unsafe fn GetFocus(&self, out: *mut *mut c_void) -> HRESULT {
-        let value = self
-            .node
-            .focused_native_id()
-            .map(|id| id.map(|id| fragment(&self.node.tree, id)));
-        // SAFETY: Focus in another HWND, including our WebView child, is
+        let value = self.node.focused_native_id().and_then(|id| {
+            id.map(|id| current_fragment(&self.node.tree, id))
+                .transpose()
+        });
+        // SAFETY: Focus in another HWND, including a native input control, is
         // represented as S_OK plus NULL instead of stale native-control focus.
         unsafe { write_interface(out, value) }
     }
@@ -718,6 +836,7 @@ impl AccessibleWindow {
             description: String::new(),
             focus: None,
             children: Vec::new(),
+            last_revision: 0,
         }));
         let provider = simple(&tree, 0)?;
         PROVIDERS.with(|providers| {
@@ -732,130 +851,196 @@ impl AccessibleWindow {
         })
     }
 
+    /// Revalidate an integer-only action/focus message against the current
+    /// snapshot on the owning UI thread, after applying pending view changes.
+    pub fn validate_action(&self, action: UiAction, revision: usize) -> bool {
+        if revision == 0 {
+            return false;
+        }
+        if let UiAction::Seek(value) | UiAction::Volume(value) = action
+            && (!value.is_finite() || !(0.0..=1.0).contains(&value))
+        {
+            return false;
+        }
+        let Ok(tree) = self.tree.lock() else {
+            return false;
+        };
+        let id = id_from_action(action);
+        tree.alive
+            && tree.children.iter().any(|element| {
+                element.id == id && element.revision == revision && element.interactive
+            })
+    }
+
     pub fn update(&self, view: &UiSnapshot, layout: &Layout) {
         let mut children = Vec::new();
-        let mut add = |id, name: &str, bounds, accelerator, value| {
-            children.push(Element {
-                id,
-                name: name.to_owned(),
-                accelerator,
-                bounds,
-                value,
-            })
-        };
-        if view.online.is_some() {
-            for action in layout.focusable_actions_view(view) {
-                if action == UiAction::ShowHelp {
-                    continue;
-                }
-                if let Some(bounds) = layout.action_bounds_view(view, action) {
-                    add(
-                        id_from_action(action),
-                        online_action_name(action),
-                        bounds,
-                        "",
-                        None,
-                    );
-                }
-            }
-        } else {
-            add(1, "Wszystkie filmy", layout.all, "", None);
-            add(2, "Zapisane filmy", layout.bookmarks, "", None);
-            add(100, "TikTok online", layout.online_entry, "", None);
-            for (index, (entry, bounds)) in view.entries.iter().zip(&layout.rows).enumerate() {
-                add(
-                    ROW_BASE + index,
-                    &format!("{} — {}", entry.author, entry.title),
-                    *bounds,
-                    "",
-                    None,
-                );
-            }
-            add(3, "Otwórz plik", layout.open_file, "Ctrl+O", None);
-            add(4, "Importuj link", layout.import_url, "Ctrl+L", None);
-            if view.has_video {
-                add(5, "Poprzedni film", layout.previous, "Up", None);
-                add(6, "Następny film", layout.next, "Down", None);
-                add(
-                    7,
-                    if view.bookmarked {
-                        "Usuń z zapisanych"
+        for action in layout.focusable_actions_view(view) {
+            if let Some(bounds) = layout.action_bounds_view(view, action) {
+                children.push(Element {
+                    id: id_from_action(action),
+                    revision: 0,
+                    identity: if let UiAction::Select(index) = action {
+                        view.entries.get(index).map(|entry| entry.identity.clone())
                     } else {
-                        "Zapisz film"
+                        None
                     },
-                    layout.bookmark,
-                    "B",
-                    None,
-                );
-                add(
-                    8,
-                    if view.paused { "Odtwarzaj" } else { "Pauza" },
-                    layout.playback,
-                    "Space",
-                    None,
-                );
-                add(
-                    9,
-                    if view.muted {
-                        "Włącz dźwięk"
-                    } else {
-                        "Wycisz"
-                    },
-                    layout.mute,
-                    "M",
-                    None,
-                );
-                let progress = if view.duration.is_finite()
-                    && view.duration > 0.0
-                    && view.current_time.is_finite()
-                {
-                    (view.current_time / view.duration * 100.0).clamp(0.0, 100.0)
-                } else {
-                    0.0
-                };
-                add(
-                    SEEK_ID,
-                    "Pozycja odtwarzania w procentach",
-                    layout.progress,
-                    "Left;Right",
-                    Some(progress),
-                );
-                add(
-                    VOLUME_ID,
-                    "Głośność w procentach",
-                    layout.volume,
-                    "+;-",
-                    Some(f64::from(view.volume.clamp(0.0, 1.0)) * 100.0),
-                );
+                    name: action_name(action, view),
+                    accelerator: accelerator(action),
+                    bounds,
+                    value: None,
+                    interactive: true,
+                });
             }
         }
-        add(10, "Pomoc i skróty klawiaturowe", layout.help, "F1", None);
+        if view.has_video {
+            let progress = if view.duration.is_finite()
+                && view.duration > 0.0
+                && view.current_time.is_finite()
+            {
+                (view.current_time / view.duration * 100.0).clamp(0.0, 100.0)
+            } else {
+                0.0
+            };
+            for (action, bounds, value) in [
+                (UiAction::Seek(0.0), layout.progress, progress),
+                (
+                    UiAction::Volume(0.0),
+                    layout.volume,
+                    f64::from(view.volume.clamp(0.0, 1.0)) * 100.0,
+                ),
+            ] {
+                children.push(Element {
+                    id: id_from_action(action),
+                    revision: 0,
+                    identity: None,
+                    name: action_name(action, view),
+                    accelerator: accelerator(action),
+                    bounds,
+                    value: Some(value),
+                    interactive: true,
+                });
+            }
+        }
+        // Real displayed metadata is readable text, never an invented action.
+        if let Some(panel) = layout.details {
+            let count = |value: Option<u64>| {
+                value.map_or_else(|| "brak danych".to_owned(), |n| n.to_string())
+            };
+            for (id, name, bounds) in [
+                (
+                    TEXT_BASE,
+                    format!(
+                        "Autor: {}",
+                        if view.author.is_empty() {
+                            "brak danych"
+                        } else {
+                            &view.author
+                        }
+                    ),
+                    layout.detail_author,
+                ),
+                (
+                    TEXT_BASE + 1,
+                    format!(
+                        "Polubienia: {}. Wyświetlenia: {}. Komentarze: {}. Zapisy: {}.",
+                        count(view.native.likes),
+                        count(view.native.views),
+                        count(view.native.comments),
+                        count(view.native.saves)
+                    ),
+                    Rect::new(
+                        panel.left + 16.0,
+                        panel.top + 98.0,
+                        panel.right - 16.0,
+                        panel.top + 166.0,
+                    ),
+                ),
+                (
+                    TEXT_BASE + 2,
+                    view.native.detail_title.clone(),
+                    Rect::new(
+                        panel.left + 16.0,
+                        panel.top + 177.0,
+                        panel.right - 16.0,
+                        panel.top + 198.0,
+                    ),
+                ),
+            ] {
+                children.push(Element {
+                    id,
+                    revision: 0,
+                    identity: None,
+                    name,
+                    accelerator: "",
+                    bounds,
+                    value: None,
+                    interactive: false,
+                });
+            }
+            let offset = layout.detail_offset(view);
+            for (index, (bounds, line)) in layout
+                .detail_rows
+                .iter()
+                .zip(view.native.detail_lines.iter().skip(offset))
+                .enumerate()
+            {
+                children.push(Element {
+                    id: TEXT_BASE + 3 + offset + index,
+                    revision: 0,
+                    identity: None,
+                    name: line.clone(),
+                    accelerator: "",
+                    bounds: *bounds,
+                    value: None,
+                    interactive: false,
+                });
+            }
+        }
 
         let mut tree = self
             .tree
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !tree.alive {
+            return;
+        }
+        for child in &mut children {
+            if let Some(previous) = tree.children.iter().find(|previous| {
+                previous.id == child.id
+                    && previous.identity == child.identity
+                    && previous.interactive == child.interactive
+                    && previous.value.is_some() == child.value.is_some()
+            }) {
+                child.revision = previous.revision;
+            } else {
+                // Never wrap and accidentally resurrect a retained token. A
+                // positive isize also round-trips through LPARAM on all targets.
+                let Some(next) = tree
+                    .last_revision
+                    .checked_add(1)
+                    .filter(|revision| *revision <= isize::MAX as usize)
+                else {
+                    tree.alive = false;
+                    return;
+                };
+                tree.last_revision = next;
+                child.revision = next;
+            }
+        }
         let changed = tree
             .children
             .iter()
-            .map(|element| element.id)
-            .ne(children.iter().map(|element| element.id));
+            .map(|element| (element.id, element.revision, element.name.as_str()))
+            .ne(children
+                .iter()
+                .map(|element| (element.id, element.revision, element.name.as_str())));
         let focus = view
             .focused
             .map(id_from_action)
             .filter(|id| children.iter().any(|element| element.id == *id));
         let focus_changed = tree.focus != focus;
         tree.bounds = Rect::new(0.0, 0.0, layout.width, layout.height);
-        tree.description = if let Some(online) = &view.online {
-            format!(
-                "{}. {}. Adres strony: {}",
-                online.page.label(),
-                view.status,
-                online.url
-            )
-        } else {
-            format!("{}. {}", view.title, view.status)
-        };
+        tree.description = format!("{}. {}. {}", view.native.heading, view.title, view.status);
         tree.focus = focus;
         tree.children = children;
         drop(tree); // UIA event callbacks may immediately query the snapshot.
@@ -931,21 +1116,20 @@ mod tests {
         );
         assert_eq!(action_from_id(SEEK_BASE + 1001), None);
         assert_eq!(action_from_id(usize::MAX), None);
-        for action in OnlinePage::ALL
-            .into_iter()
-            .map(UiAction::OpenOnline)
-            .chain([
-                UiAction::OnlineSearch,
-                UiAction::OnlineBack,
-                UiAction::OnlineForward,
-                UiAction::OnlineReload,
-                UiAction::OnlineExternal,
-                UiAction::OnlineRetry,
-                UiAction::OnlineInstallRuntime,
-                UiAction::ShowLocal,
-                UiAction::OnlineFocus,
-            ])
-        {
+        for action in [
+            UiAction::Discover,
+            UiAction::Search,
+            UiAction::OpenProfile,
+            UiAction::RefreshFeed,
+            UiAction::ShowLibrary,
+            UiAction::ShowDetails,
+            UiAction::ShowComments,
+            UiAction::CopyLink,
+            UiAction::ShowCapabilities,
+            UiAction::DetailsUp,
+            UiAction::DetailsDown,
+            UiAction::MoreComments,
+        ] {
             let id = id_from_action(action);
             assert!(id < ROW_BASE);
             assert_eq!(action_from_id(id), Some(action));
@@ -965,6 +1149,243 @@ mod tests {
     }
 
     #[test]
+    fn retained_row_providers_and_queued_tokens_cannot_select_a_recycled_row() -> Result<()> {
+        use crate::ui::UiEntry;
+        use windows::{
+            Win32::{
+                System::Ole::SafeArrayGetElement,
+                UI::WindowsAndMessaging::{
+                    CreateWindowExW, DestroyWindow, MSG, PM_REMOVE, PeekMessageW, WS_POPUP,
+                },
+            },
+            core::w,
+        };
+
+        struct TestWindow(HWND);
+        impl Drop for TestWindow {
+            fn drop(&mut self) {
+                // SAFETY: The hidden test HWND is destroyed on its owning thread.
+                let _ = unsafe { DestroyWindow(self.0) };
+            }
+        }
+        fn take_action(hwnd: HWND) -> MSG {
+            let mut message = MSG::default();
+            // SAFETY: Read one of our integer-only messages from this thread's
+            // queue. No application callback is invoked or dispatched here.
+            assert!(unsafe {
+                PeekMessageW(
+                    &mut message,
+                    Some(hwnd),
+                    ACCESSIBILITY_ACTION_MESSAGE,
+                    ACCESSIBILITY_ACTION_MESSAGE,
+                    PM_REMOVE,
+                )
+                .as_bool()
+            });
+            message
+        }
+        fn runtime_components(provider: &IRawElementProviderFragment) -> Result<[i32; 4]> {
+            // SAFETY: The provider transfers an owned VT_I4 SAFEARRAY to us.
+            let array = unsafe { provider.GetRuntimeId()? };
+            assert!(!array.is_null());
+            let mut values = [0; 4];
+            let result = values
+                .iter_mut()
+                .enumerate()
+                .try_for_each(|(index, value)| {
+                    // SAFETY: Our provider returns these four initialized elements.
+                    unsafe {
+                        SafeArrayGetElement(array, &(index as i32), ptr::from_mut(value).cast())
+                    }
+                });
+            // SAFETY: The array belongs to this helper and is released even if
+            // reading a component fails; no UIA client retains this copy.
+            let _ = unsafe { SafeArrayDestroy(array) };
+            result?;
+            Ok(values)
+        }
+
+        // SAFETY: Built-in STATIC creates a hidden HWND with no App callbacks.
+        let window = TestWindow(unsafe {
+            CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!("RustTok UIA identity test"),
+                WS_POPUP,
+                -30000,
+                -30000,
+                32,
+                32,
+                None,
+                None,
+                None,
+                None,
+            )?
+        });
+        let accessible = AccessibleWindow::new(window.0)?;
+        let layout = Layout::new(1100.0, 760.0);
+        let mut view = UiSnapshot {
+            has_video: true,
+            duration: 100.0,
+            entries: vec![UiEntry {
+                identity: "post-a".into(),
+                title: "The same visible caption".into(),
+                author: "The same creator".into(),
+                ..UiEntry::default()
+            }],
+            ..UiSnapshot::default()
+        };
+        view.native.has_post = true;
+        accessible.update(&view, &layout);
+        let token = |id| {
+            accessible
+                .tree
+                .lock()
+                .expect("test tree lock")
+                .children
+                .iter()
+                .find(|element| element.id == id)
+                .expect("visible test element")
+                .revision
+        };
+        let row_a: IRawElementProviderFragment =
+            current_fragment(&accessible.tree, ROW_BASE)?.cast()?;
+        let invoke_a: IInvokeProvider = row_a.cast()?;
+        let runtime_a = runtime_components(&row_a)?;
+        let revision_a = token(ROW_BASE);
+        let seek_revision = token(SEEK_ID);
+        let volume_revision = token(VOLUME_ID);
+        assert!(accessible.validate_action(UiAction::Select(0), revision_a));
+        // SAFETY: This current Invoke posts to our hidden HWND. Delay consuming
+        // it until after row0 changes to model an already-queued stale action.
+        unsafe { invoke_a.Invoke()? };
+
+        // The caption and creator deliberately stay identical: only the stable
+        // media identity distinguishes these two films occupying the same row.
+        view.entries[0].identity = "post-b".into();
+        accessible.update(&view, &layout);
+        let queued = take_action(window.0);
+        assert_eq!(queued.wParam.0, ROW_BASE);
+        assert_eq!(queued.lParam.0 as usize, revision_a);
+        assert!(!accessible.validate_action(
+            action_from_id(queued.wParam.0).expect("encoded row action"),
+            queued.lParam.0 as usize,
+        ));
+        // SAFETY: Retaining the old COM reference must not retarget it to B.
+        let stale_invoke = unsafe { invoke_a.Invoke() };
+        assert_eq!(
+            stale_invoke.expect_err("recycled row invoke").code(),
+            unavailable().code()
+        );
+        // SAFETY: A stale row cannot move native keyboard focus either.
+        let stale_focus = unsafe { row_a.SetFocus() };
+        assert_eq!(
+            stale_focus.expect_err("recycled row focus").code(),
+            unavailable().code()
+        );
+
+        let row_b: IRawElementProviderFragment =
+            current_fragment(&accessible.tree, ROW_BASE)?.cast()?;
+        let invoke_b: IInvokeProvider = row_b.cast()?;
+        let revision_b = token(ROW_BASE);
+        assert_ne!(revision_a, revision_b);
+        assert_ne!(runtime_a, runtime_components(&row_b)?);
+        // SAFETY: The new provider has B's token and can post to this live HWND.
+        unsafe { invoke_b.Invoke()? };
+        let queued = take_action(window.0);
+        assert_eq!(queued.lParam.0 as usize, revision_b);
+        assert!(accessible.validate_action(UiAction::Select(0), queued.lParam.0 as usize));
+
+        view.entries[0].title = "Updated caption for the same film".into();
+        view.current_time = 25.0;
+        view.volume = 0.45;
+        view.native.likes = Some(987);
+        accessible.update(&view, &layout);
+        assert_eq!(token(ROW_BASE), revision_b);
+        assert_eq!(token(SEEK_ID), seek_revision);
+        assert_eq!(token(VOLUME_ID), volume_revision);
+        assert!(accessible.validate_action(UiAction::Seek(0.5), seek_revision));
+        assert!(accessible.validate_action(UiAction::Volume(0.25), volume_revision));
+        assert!(!accessible.validate_action(UiAction::Seek(f32::NAN), seek_revision));
+        assert!(!accessible.validate_action(UiAction::Volume(1.01), volume_revision));
+        assert!(!accessible.validate_action(UiAction::Select(0), 0));
+
+        let entry = view.entries.pop().expect("one row");
+        accessible.update(&view, &layout);
+        view.entries.push(entry);
+        accessible.update(&view, &layout);
+        assert_ne!(token(ROW_BASE), revision_b);
+        assert!(!accessible.validate_action(UiAction::Select(0), revision_b));
+        // SAFETY: Removing and reintroducing the same film still invalidates the
+        // old fragment, whose lifetime ended when that row left the UIA tree.
+        let stale_reintroduced = unsafe { invoke_b.Invoke() };
+        assert_eq!(
+            stale_reintroduced.expect_err("reintroduced row").code(),
+            unavailable().code()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn metadata_text_is_readable_without_advertising_an_invoke_action() -> Result<()> {
+        let tree = Arc::new(Mutex::new(Tree {
+            hwnd: 0,
+            alive: true,
+            bounds: Rect::default(),
+            description: String::new(),
+            focus: None,
+            children: vec![Element {
+                id: TEXT_BASE,
+                revision: 1,
+                identity: None,
+                name: "Prawdziwy komentarz z dostawcy".into(),
+                accelerator: "",
+                bounds: Rect::default(),
+                value: None,
+                interactive: false,
+            }],
+            last_revision: 1,
+        }));
+        let node = Node {
+            tree: tree.clone(),
+            id: TEXT_BASE,
+            revision: 1,
+        };
+        assert_eq!(
+            i32::try_from(&node.property(UIA_ControlTypePropertyId)?)?,
+            UIA_TextControlTypeId.0
+        );
+        assert!(!bool::try_from(
+            &node.property(UIA_IsKeyboardFocusablePropertyId)?
+        )?);
+        assert!(!bool::try_from(
+            &node.property(UIA_IsInvokePatternAvailablePropertyId)?
+        )?);
+        let provider = simple(&tree, TEXT_BASE)?;
+        let mut pattern = std::ptr::dangling_mut::<c_void>();
+        // SAFETY: Querying an unsupported pattern must initialize a NULL output
+        // even though the shared provider type also implements button patterns.
+        let result = unsafe {
+            (provider.vtable().GetPatternProvider)(
+                provider.as_raw(),
+                UIA_InvokePatternId,
+                &mut pattern,
+            )
+        };
+        assert_eq!(result, S_OK);
+        assert!(pattern.is_null());
+        let invoke: IInvokeProvider = provider.cast()?;
+        // SAFETY: A client casting directly must still never trigger an action
+        // for read-only text. No valid action ID exists for the metadata node.
+        let rejected = unsafe { invoke.Invoke() };
+        assert_eq!(
+            rejected.expect_err("text is not actionable").code(),
+            E_INVALIDARG
+        );
+        Ok(())
+    }
+
+    #[test]
     fn native_uia_vtables_navigate_and_return_nullable_patterns() -> Result<()> {
         assert_eq!(RawSimple::IID, IRawElementProviderSimple::IID);
         assert_eq!(RawFragment::IID, IRawElementProviderFragment::IID);
@@ -978,21 +1399,28 @@ mod tests {
             children: vec![
                 Element {
                     id: 1,
+                    revision: 1,
+                    identity: None,
                     name: "Library".into(),
                     accelerator: "",
                     bounds: Rect::default(),
                     value: None,
+                    interactive: true,
                 },
                 Element {
                     id: VOLUME_ID,
+                    revision: 2,
+                    identity: None,
                     name: "Volume".into(),
                     accelerator: "",
                     bounds: Rect::default(),
                     value: Some(50.0),
+                    interactive: true,
                 },
             ],
+            last_revision: 2,
         }));
-        let root: IRawElementProviderFragment = fragment(&tree, 0).cast()?;
+        let root: IRawElementProviderFragment = fragment(&tree, 0, 0).cast()?;
         let mut absent = std::ptr::dangling_mut::<c_void>();
         // SAFETY: This calls our custom provider through the SDK's official
         // vtable type, with a live interface and valid writable output storage.
@@ -1051,10 +1479,13 @@ mod tests {
             // assertion below is independent of stale-node membership checks.
             state.children.push(Element {
                 id: VOLUME_ID,
+                revision: 2,
+                identity: None,
                 name: "Volume".into(),
                 accelerator: "",
                 bounds: Rect::default(),
                 value: Some(50.0),
+                interactive: true,
             });
             state.alive = false;
         }
@@ -1134,7 +1565,7 @@ mod tests {
             .expect("focus observer did not panic");
         assert_eq!(root_focus, Some(owner_handle));
 
-        // SAFETY: Switch keyboard focus to a child as WebView2 does, leaving
+        // SAFETY: Switch keyboard focus to a native child control, leaving
         // the custom-drawn parent's retained selected control unchanged.
         let _ = unsafe { SetFocus(Some(child)) };
         let child_focus = std::thread::spawn(move || thread_keyboard_focus(owner_handle))
@@ -1149,17 +1580,22 @@ mod tests {
             focus: Some(8),
             children: vec![Element {
                 id: 8,
+                revision: 1,
+                identity: None,
                 name: "Retained native playback button".into(),
                 accelerator: "",
                 bounds: Rect::default(),
                 value: None,
+                interactive: true,
             }],
+            last_revision: 1,
         }));
         let observer_tree = tree.clone();
         let native_has_focus = std::thread::spawn(move || {
             let node = Node {
                 tree: observer_tree,
                 id: 8,
+                revision: 1,
             };
             bool::try_from(&node.property(UIA_HasKeyboardFocusPropertyId)?)
         })

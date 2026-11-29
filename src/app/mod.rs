@@ -61,6 +61,8 @@ pub fn video_key(video: &Video) -> String {
 pub struct AppState {
     pub session: Session,
     pub bookmarks_only: bool,
+    /// A transient service result set. Library and saved items remain intact.
+    pub result_keys: Option<BTreeSet<String>>,
 }
 
 impl AppState {
@@ -69,6 +71,7 @@ impl AppState {
         Self {
             session,
             bookmarks_only: false,
+            result_keys: None,
         }
     }
 
@@ -83,6 +86,11 @@ impl AppState {
             .videos
             .iter()
             .enumerate()
+            .filter(|(_, v)| {
+                self.result_keys
+                    .as_ref()
+                    .is_none_or(|keys| keys.contains(&video_key(v)))
+            })
             .filter(|(_, v)| !self.bookmarks_only || self.is_bookmarked(v))
             .map(|(i, _)| i)
             .collect()
@@ -212,6 +220,22 @@ mod tests {
         assert_eq!(session.selected, Some(0));
         assert_eq!(session.volume, 0.75);
         assert!(session.bookmarks.is_empty());
+    }
+
+    #[test]
+    fn service_results_do_not_discard_library_or_saved_items() {
+        let mut state = AppState::default();
+        state.append(vec![video("a"), video("b"), video("c")]);
+        state.toggle_bookmark();
+        state.result_keys = Some(BTreeSet::from([video_key(&video("b"))]));
+        assert_eq!(state.visible_indices(), vec![1]);
+        assert_eq!(state.neighbor(true), Some(1));
+        state.result_keys = Some(BTreeSet::new());
+        assert!(state.visible_indices().is_empty());
+        state.result_keys = None;
+        state.bookmarks_only = true;
+        assert_eq!(state.visible_indices(), vec![0]);
+        assert_eq!(state.session.videos.len(), 3);
     }
 
     #[test]

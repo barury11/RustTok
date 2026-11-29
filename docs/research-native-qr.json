@@ -1,0 +1,83 @@
+{
+  "observation_date_utc": "2026-11-29",
+  "sources": [
+    "https://www.tiktok.com/login",
+    "https://sf16-website-login.neutral.tiktokcdn-eu.com/obj/tiktok_web_login_static_eu/tiktok/webapp/login/experimental/webapp-login-page/static/js/biz-login-init.ec290e0c.js",
+    "https://sf16-website-login.neutral.tiktokcdn-eu.com/obj/tiktok_web_login_static_eu/tiktok/webapp/login/experimental/webapp-login-page/static/js/async/117.6c8ff52f.js"
+  ],
+  "request": {
+    "method": "GET",
+    "path": "/passport/web/get_qrcode/",
+    "host": "www.tiktok.com",
+    "aid": 1459,
+    "next": "https://www.tiktok.com",
+    "user_agent": "RustTok/0.3 (Windows native client)",
+    "session": "fresh native CookieJar after /login",
+    "headers": [
+      "Referer: https://www.tiktok.com/login/qrcode",
+      "Origin: https://www.tiktok.com",
+      "x-tt-passport-csrf-token: server-issued own tt_csrf_token"
+    ]
+  },
+  "get_qrcode": {
+    "observations": 3,
+    "http_status": 200,
+    "message": "success",
+    "token_present": true,
+    "token_length_last_observed": 49,
+    "qrcode_present": true,
+    "qrcode_length_last_observed": 2308,
+    "qrcode_index_url_present": true,
+    "index_url_scheme": "https",
+    "index_url_host": "www.tiktok.com",
+    "index_url_path": "/passport/web/scan_index/",
+    "index_query_keys": [
+      "aid",
+      "append_common_params",
+      "hide_nav_bar",
+      "next_url",
+      "qr_source_aid",
+      "token"
+    ],
+    "expire_time_type": "Unix timestamp",
+    "ttwid_migration_ticket_present": true
+  },
+  "poll": {
+    "method": "GET",
+    "path": "/passport/web/check_qrconnect/",
+    "configured_hosts": [
+      "web-sg.tiktok.com",
+      "login-us.www.tiktok.com",
+      "login-eu.www.tiktok.com"
+    ],
+    "attempts": [
+      {
+        "host": "www.tiktok.com",
+        "http_status": 200,
+        "message": "error",
+        "error_code": 7,
+        "status_present": false
+      },
+      {
+        "host": "web-sg.tiktok.com",
+        "http_status": 200,
+        "message": "error",
+        "error_code": 7,
+        "description": "Maximum number of attempts reached. Try again later.",
+        "captcha_present": false,
+        "status_present": false
+      }
+    ],
+    "stopped_after_explicit_limit": true
+  },
+  "executed_site_javascript": false,
+  "generated_security_signatures": false,
+  "qr_scanned_or_confirmed": false,
+  "account_login_verified": false,
+  "account_actions_performed": false,
+  "tokens_cookies_or_qr_data_in_report": false,
+  "limitations": [
+    "QR initiation is verified; completion, authenticated cookies, and account operations are not verified.",
+    "Server polling rate limit must be respected. No alternate-region retries after the explicit limit."
+  ]
+}

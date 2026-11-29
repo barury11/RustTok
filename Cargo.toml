@@ -1,17 +1,11 @@
 [package]
 name = "rusttok"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.88"
-description = "A native Windows video client with custom UI and on-demand official TikTok access"
+description = "A fully native Rust Windows video client with custom Direct2D UI and direct HTTPS data providers"
 repository = "https://github.com/barury11/RustTok"
 build = "build.rs"
-
-[features]
-default = ["online"]
-# The native player also builds with --no-default-features. The browser engine
-# starts only when the user opens TikTok, and uses the shared Evergreen runtime.
-online = ["dep:webview2-com"]
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
@@ -19,7 +13,6 @@ serde_json = "1.0"
 url = "2.5"
 
 [target.'cfg(windows)'.dependencies]
-webview2-com = { version = "=0.39.1", optional = true }
 windows-core = "=0.62.2"
 windows-numerics = "=0.3.1"
 windows = { version = "=0.62.2", features = [

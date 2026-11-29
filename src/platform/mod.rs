@@ -3,10 +3,8 @@
 
 pub mod accessibility;
 mod dialogs;
-mod online_app;
+mod native_app;
 mod storage;
-#[cfg(feature = "online")]
-mod webview;
 mod worker;
 
 use std::{
@@ -51,19 +49,15 @@ use windows::{
 use crate::{
     app::AppState,
     media::{MEDIA_EVENT_MESSAGE, MediaFoundationGuard, MediaPlayer},
-    online::{OnlinePage, OnlineStatus, OnlineView},
     renderer::Renderer,
-    tiktok::MediaSource,
-    ui::{Layout, UiAction, UiEntry, UiSnapshot},
+    tiktok::{MediaSource, client::BrowseRequest},
+    ui::{Layout, NativePanel, NativeSection, UiAction, UiEntry, UiSnapshot},
 };
 use accessibility::{ACCESSIBILITY_ACTION_MESSAGE, ACCESSIBILITY_FOCUS_MESSAGE, AccessibleWindow};
-#[cfg(feature = "online")]
-use webview::{BrowserHost, WEBVIEW_MESSAGE};
 use worker::{IoWorker, WORKER_MESSAGE, WorkerEvent};
 
 const PLAYBACK_TIMER: usize = 1;
 const SMOKE_TIMER: usize = 2;
-const BROWSER_TIMER: usize = 3;
 
 pub(crate) fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain(Some(0)).collect()
@@ -76,7 +70,6 @@ fn fail(message: impl AsRef<str>) -> Error {
 enum Event {
     Paint,
     Resize,
-    ParentMoved,
     Key {
         key: u32,
         ctrl: bool,
@@ -88,16 +81,15 @@ enum Event {
     Release(f32),
     CaptureChanged,
     CancelPointer,
-    Wheel(i16, f32),
+    Wheel(i16, f32, f32),
     Drop(Vec<String>),
     Media(u32),
     Timer,
     Worker,
-    #[cfg(feature = "online")]
-    Browser,
     Activate(bool),
-    Action(UiAction),
-    Focus(UiAction),
+    Action(UiAction, usize),
+    Focus(UiAction, usize),
+    RootFocus,
     Close,
 }
 
@@ -117,18 +109,8 @@ impl WindowEvents {
                 (Event::Timer, Event::Timer)
                     | (Event::Paint, Event::Paint)
                     | (Event::Resize, Event::Resize)
-                    | (Event::ParentMoved, Event::ParentMoved)
                     | (Event::Move(..), Event::Move(..))
-            ) || {
-                #[cfg(feature = "online")]
-                {
-                    matches!((&event, old), (Event::Browser, Event::Browser))
-                }
-                #[cfg(not(feature = "online"))]
-                {
-                    false
-                }
-            }
+            )
         };
         if let Some(index) = queue.iter().position(duplicate) {
             queue.remove(index);
@@ -174,10 +156,6 @@ unsafe extern "system" fn window_proc(
                 WM_ERASEBKGND => return LRESULT(1),
                 WM_SIZE => {
                     events.push(Event::Resize);
-                    return LRESULT(0);
-                }
-                WM_MOVE => {
-                    events.push(Event::ParentMoved);
                     return LRESULT(0);
                 }
                 WM_DPICHANGED => {
@@ -237,7 +215,11 @@ unsafe extern "system" fn window_proc(
                         y: y as i32,
                     };
                     let _ = windows::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut point);
-                    events.push(Event::Wheel((wparam.0 >> 16) as u16 as i16, point.x as f32));
+                    events.push(Event::Wheel(
+                        (wparam.0 >> 16) as u16 as i16,
+                        point.x as f32,
+                        point.y as f32,
+                    ));
                     return LRESULT(0);
                 }
                 WM_DROPFILES => {
@@ -265,20 +247,17 @@ unsafe extern "system" fn window_proc(
                     events.push(Event::Worker);
                     return LRESULT(0);
                 }
-                #[cfg(feature = "online")]
-                WEBVIEW_MESSAGE => {
-                    events.push(Event::Browser);
-                    return LRESULT(0);
-                }
                 ACCESSIBILITY_ACTION_MESSAGE => {
                     if let Some(action) = accessibility::action_from_id(wparam.0) {
-                        events.push(Event::Action(action));
+                        events.push(Event::Action(action, lparam.0 as usize));
                     }
                     return LRESULT(0);
                 }
                 ACCESSIBILITY_FOCUS_MESSAGE => {
-                    if let Some(action) = accessibility::action_from_id(wparam.0) {
-                        events.push(Event::Focus(action));
+                    if wparam.0 == 0 && lparam.0 == 0 {
+                        events.push(Event::RootFocus);
+                    } else if let Some(action) = accessibility::action_from_id(wparam.0) {
+                        events.push(Event::Focus(action, lparam.0 as usize));
                     }
                     return LRESULT(0);
                 }
@@ -374,12 +353,9 @@ struct Options {
     smoke_ui: bool,
     report: Option<PathBuf>,
     screenshot: Option<PathBuf>,
-    online: bool,
-    smoke_online: bool,
-    smoke_online_fallback: bool,
-    smoke_online_site: bool,
-    smoke_online_external: bool,
-    browser_capture: Option<PathBuf>,
+    browse: Option<BrowseRequest>,
+    library: bool,
+    smoke_native: bool,
     smoke_hold_ms: u64,
 }
 impl Options {
@@ -388,18 +364,31 @@ impl Options {
         let mut args = std::env::args_os().skip(1);
         while let Some(argument) = args.next() {
             match argument.to_string_lossy().as_ref() {
-                "--online" => options.online = true,
-                "--smoke-online"
-                | "--smoke-online-site"
-                | "--smoke-online-fallback"
-                | "--smoke-online-external" => {
+                "--discover" => options.browse = Some(BrowseRequest::Discover),
+                "--library" => options.library = true,
+                "--search" | "--profile" => {
+                    let value = args
+                        .next()
+                        .ok_or_else(|| fail("Opcja wymaga tekstu."))?
+                        .to_string_lossy()
+                        .into_owned();
+                    options.browse = Some(if argument == "--search" {
+                        BrowseRequest::Search(value)
+                    } else {
+                        BrowseRequest::Profile(value)
+                    });
+                }
+                "--smoke-native" => {
                     options.smoke = true;
-                    options.online = true;
-                    options.smoke_online = argument == "--smoke-online";
-                    options.smoke_online_site = argument == "--smoke-online-site";
-                    options.smoke_online_fallback = argument == "--smoke-online-fallback"
-                        || argument == "--smoke-online-external";
-                    options.smoke_online_external = argument == "--smoke-online-external";
+                    options.smoke_native = true;
+                    options.browse = Some(BrowseRequest::Discover);
+                }
+                "--smoke-hold-ms" => {
+                    options.smoke_hold_ms = args
+                        .next()
+                        .and_then(|v| v.to_str().and_then(|s| s.parse::<u64>().ok()))
+                        .filter(|v| *v <= 5000)
+                        .ok_or_else(|| fail("--smoke-hold-ms: zakres 0–5000."))?;
                 }
                 "--smoke-test" => {
                     options.smoke = true;
@@ -428,40 +417,24 @@ impl Options {
                             .into(),
                     )
                 }
-                "--browser-capture" => {
-                    options.browser_capture = Some(
-                        args.next()
-                            .ok_or_else(|| fail("--browser-capture wymaga ścieżki PNG."))?
-                            .into(),
-                    )
-                }
-                "--smoke-hold-ms" => {
-                    options.smoke_hold_ms = args
-                        .next()
-                        .and_then(|value| value.to_str().and_then(|s| s.parse::<u64>().ok()))
-                        .filter(|&value| value <= 5000)
-                        .ok_or_else(|| fail("--smoke-hold-ms wymaga liczby od 0 do 5000."))?;
-                }
                 other if other.starts_with("--") => {
                     return Err(fail(format!("Nieznana opcja: {other}")));
                 }
                 _ => options.inputs.push(argument.to_string_lossy().into_owned()),
             }
         }
-        if options.online && (!options.inputs.is_empty() || options.smoke_ui) {
+        if let Some(request) = &options.browse {
+            request.url().map_err(|e| fail(e.to_string()))?;
+        }
+        if options.browse.is_some()
+            && (!options.inputs.is_empty() || options.smoke_ui || options.library)
+        {
             return Err(fail(
-                "Tryb online i testy lokalnego odtwarzacza uruchamiaj osobno.",
+                "Wybierz jeden tryb: odtwarzanie pliku, przeglądanie albo biblioteka.",
             ));
         }
-        if options.smoke_hold_ms != 0 && (!options.smoke || !options.online) {
-            return Err(fail(
-                "--smoke-hold-ms jest dostępne tylko w testach panelu online.",
-            ));
-        }
-        if (options.smoke_online || options.smoke_online_site) && !cfg!(feature = "online") {
-            return Err(fail(
-                "Ta kompilacja nie zawiera WebView2. Użyj wersji z funkcją online.",
-            ));
+        if options.smoke_hold_ms > 0 && !options.smoke {
+            return Err(fail("--smoke-hold-ms jest opcją diagnostyczną."));
         }
         Ok(options)
     }
@@ -498,8 +471,6 @@ struct SliderDrag {
 
 struct Application {
     // Fields drop in declaration order: callback owners before device/window.
-    #[cfg(feature = "online")]
-    browser: Option<BrowserHost>,
     worker: IoWorker,
     player: MediaPlayer,
     renderer: Renderer,
@@ -522,21 +493,22 @@ struct Application {
     timer_enabled: bool,
     import_generation: Option<u64>,
     cache_generation: Option<u64>,
+    browse_generation: Option<u64>,
+    play_generation: Option<u64>,
+    native_data: native_app::NativeData,
     cached: HashMap<String, PathBuf>,
     active_cached_path: Option<PathBuf>,
     options: Options,
     started: Instant,
     first_present_ms: Option<f64>,
+    first_video_frame_ms: Option<f64>,
     frames: u64,
     video_frames: u64,
     wheel_remainder: i32,
     slider_drag: Option<SliderDrag>,
     last_accessibility_update: Instant,
     last_accessibility_focus: Option<UiAction>,
-    external_dispatched: bool,
     smoke_finished_at: Option<Instant>,
-    #[cfg(feature = "online")]
-    online_smoke: online_app::OnlineSmoke,
 }
 
 impl Application {
@@ -562,8 +534,6 @@ impl Application {
         let worker =
             IoWorker::new(hwnd, data_root.join("cache")).map_err(|e| fail(e.to_string()))?;
         let mut app = Self {
-            #[cfg(feature = "online")]
-            browser: None,
             worker,
             player,
             renderer,
@@ -586,21 +556,22 @@ impl Application {
             timer_enabled: false,
             import_generation: None,
             cache_generation: None,
+            browse_generation: None,
+            play_generation: None,
+            native_data: native_app::NativeData::default(),
             cached: HashMap::new(),
             active_cached_path: None,
             options,
             started,
             first_present_ms: None,
+            first_video_frame_ms: None,
             frames: 0,
             video_frames: 0,
             wheel_remainder: 0,
             slider_drag: None,
             last_accessibility_update: started,
             last_accessibility_focus: None,
-            external_dispatched: false,
             smoke_finished_at: None,
-            #[cfg(feature = "online")]
-            online_smoke: online_app::OnlineSmoke::default(),
         };
         app.view.status = warning.unwrap_or_else(|| {
             if app.renderer.is_software() {
@@ -616,14 +587,16 @@ impl Application {
                 return Err(Error::from_thread());
             }
         }
-        if app.options.online {
-            app.open_online(OnlinePage::ForYou, OnlinePage::ForYou.url().into())?;
-        } else if app.options.smoke_ui {
+        if app.options.smoke_ui {
             if let Some(path) = app.options.screenshot.clone() {
                 app.renderer.request_capture(path);
             }
         } else if !app.options.inputs.is_empty() {
             app.import(app.options.inputs.clone());
+        } else if let Some(request) = app.options.browse.clone() {
+            app.browse(request)?;
+        } else if !app.options.library && !app.options.smoke {
+            app.browse(BrowseRequest::Discover)?;
         }
         Ok(app)
     }
@@ -649,9 +622,9 @@ impl Application {
             self.player.pause()?;
         } else if !minimized
             && self.minimized
+            && self.active_source
             && self.wants_play
             && self.player.is_ready()
-            && self.view.online.is_none()
         {
             self.player.play()?;
         }
@@ -664,7 +637,6 @@ impl Application {
             self.renderer
                 .resize(self.width, self.height, self.scale * 96.0)?;
         }
-        self.resize_online()?;
         self.view_dirty = true;
         self.dirty = true;
         self.update_timer();
@@ -672,10 +644,7 @@ impl Application {
     }
 
     fn update_timer(&mut self) {
-        let needed = self.view.online.is_none()
-            && !self.minimized
-            && self.active_source
-            && !self.player.is_paused();
+        let needed = !self.minimized && self.active_source && !self.player.is_paused();
         if needed == self.timer_enabled {
             return;
         }
@@ -695,7 +664,29 @@ impl Application {
         if inputs.is_empty() {
             return;
         }
+        if inputs.len() == 1 && crate::tiktok::validate_tiktok_url(inputs[0].trim()).is_ok() {
+            if let Err(error) = self.browse(BrowseRequest::Video(inputs[0].trim().into())) {
+                self.view.status = error.to_string();
+                self.dirty = true;
+            }
+            return;
+        }
         self.cancel_slider_drag();
+        self.state.result_keys = None;
+        self.state.bookmarks_only = false;
+        self.view.native.section = NativeSection::Library;
+        self.native_data.request = None;
+        self.native_data.profile = None;
+        self.native_data.notice.clear();
+        self.native_data.comments.clear();
+        self.native_data.comment_video_id = None;
+        self.native_data.comment_cursor = None;
+        self.native_data.comments_have_more = false;
+        self.native_data.detail_notice.clear();
+        self.view.native.panel = NativePanel::Details;
+        self.view.native.detail_offset = 0;
+        self.browse_generation = None;
+        self.play_generation = None;
         self.view.status = "Importowanie…".into();
         self.view.is_loading = !self.active_source;
         self.import_generation = Some(self.worker.import(inputs));
@@ -705,22 +696,55 @@ impl Application {
 
     fn select(&mut self, index: usize) -> Result<()> {
         self.cancel_slider_drag();
-        let Some(video) = self.state.session.videos.get(index) else {
+        let Some(video) = self.state.session.videos.get(index).cloned() else {
             return Ok(());
         };
         self.worker.cancel();
         self.import_generation = None;
         self.cache_generation = None;
+        self.browse_generation = None;
+        self.play_generation = None;
+        self.view.native.panel = NativePanel::Details;
+        self.view.native.detail_offset = 0;
+        self.native_data.comments.clear();
+        self.native_data.comment_video_id = None;
+        self.native_data.comment_cursor = None;
+        self.native_data.comments_have_more = false;
+        self.native_data.detail_notice.clear();
         let mut source = video.source.as_player_source();
-        self.active_cached_path = None;
+        let protected: Vec<_> = self.active_cached_path.iter().cloned().collect();
+        self.player.pause()?;
+        self.active_source = false;
+        let mut from_cache = false;
         if let MediaSource::Https(url) = &video.source
             && let Some(path) = self.cached.get(url).filter(|p| p.is_file())
         {
             source = MediaSource::Local(path.clone()).as_player_source();
             self.active_cached_path = Some(path.clone());
+            from_cache = true;
         }
         self.state.session.selected = Some(index);
         self.reveal_selection = true;
+        self.wants_play = true;
+        self.view.has_video = false;
+        self.view.is_loading = true;
+        self.view_dirty = true;
+        self.dirty = true;
+        if !from_cache
+            && matches!(video.source, MediaSource::Https(_))
+            && video
+                .original_url
+                .as_deref()
+                .is_some_and(|url| crate::tiktok::validate_tiktok_url(url).is_ok())
+        {
+            self.play_generation = Some(self.worker.prepare(video, protected));
+            self.view.status = "Pobieranie strumienia w natywnej sesji HTTPS…".into();
+            self.update_timer();
+            return Ok(());
+        }
+        if !from_cache {
+            self.active_cached_path = None;
+        }
         self.player.load(&source)?;
         self.active_source = true;
         self.wants_play = true;
@@ -734,9 +758,11 @@ impl Application {
     }
 
     fn prefetch(&mut self) {
-        if self.view.online.is_some()
-            || self.import_generation.is_some()
+        if self.import_generation.is_some()
             || self.cache_generation.is_some()
+            || self.browse_generation.is_some()
+            || self.play_generation.is_some()
+            || self.options.smoke
         {
             return;
         }
@@ -749,13 +775,21 @@ impl Application {
         if self.cached.get(url).is_some_and(|p| p.is_file()) {
             return;
         }
-        self.cache_generation = Some(self.worker.prefetch(
-            url.clone(),
+        self.cache_generation = Some(self.worker.prepare(
+            self.state.session.videos[next].clone(),
             self.active_cached_path.iter().cloned().collect(),
         ));
     }
 
     fn refresh_view(&mut self) {
+        let previous_focus = match self.view.focused {
+            Some(UiAction::Select(row)) => self
+                .view
+                .entries
+                .get(row)
+                .map(|entry| (row, entry.identity.clone())),
+            _ => None,
+        };
         self.visible = self.state.visible_indices();
         let row_count = self.layout().rows.len();
         if self.reveal_selection
@@ -781,12 +815,22 @@ impl Application {
             .map(|&i| {
                 let video = &self.state.session.videos[i];
                 UiEntry {
+                    identity: crate::app::video_key(video),
                     title: video.caption.clone(),
                     author: video.author.clone(),
                     bookmarked: self.state.is_bookmarked(video),
                 }
             })
             .collect();
+        if let Some((row, identity)) = previous_focus
+            && self
+                .view
+                .entries
+                .get(row)
+                .is_none_or(|entry| entry.identity != identity)
+        {
+            self.view.focused = None;
+        }
         self.view.current_index = self
             .state
             .session
@@ -813,6 +857,7 @@ impl Application {
         }
         self.view.volume = self.state.session.volume;
         self.view.muted = self.state.session.muted;
+        self.refresh_native_view();
         self.view_dirty = false;
     }
 
@@ -891,48 +936,99 @@ impl Application {
     }
 
     fn action(&mut self, action: UiAction) -> Result<()> {
-        // UIA clients can retain a provider after its control disappears. The
-        // application enforces this invariant even for queued/stale Invokes.
-        if self.view.online.is_some()
-            && matches!(
-                action,
-                UiAction::Previous
-                    | UiAction::Next
-                    | UiAction::Select(_)
-                    | UiAction::TogglePlayback
-                    | UiAction::ToggleMute
-                    | UiAction::ToggleBookmark
-                    | UiAction::Seek(_)
-                    | UiAction::Volume(_)
-            )
-        {
-            return Ok(());
-        }
         if !matches!(action, UiAction::Seek(_) | UiAction::Volume(_)) {
             self.cancel_slider_drag();
         }
         match action {
-            UiAction::OpenOnline(page) => self.open_online(page, page.url().into())?,
-            UiAction::ShowLocal => self.show_local()?,
-            UiAction::OnlineSearch => {
-                if let Some(query) = dialogs::search_online(self.hwnd)? {
-                    match crate::online::search_url(&query) {
-                        Ok(url) => self.open_online(OnlinePage::Explore, url)?,
-                        Err(message) => self.view.status = message,
-                    }
+            UiAction::Discover => self.browse(BrowseRequest::Discover)?,
+            UiAction::Search => {
+                if let Some(query) = dialogs::search(self.hwnd)? {
+                    self.browse(BrowseRequest::Search(query))?;
                 }
             }
-            UiAction::OnlineBack
-            | UiAction::OnlineForward
-            | UiAction::OnlineReload
-            | UiAction::OnlineExternal
-            | UiAction::OnlineRetry
-            | UiAction::OnlineInstallRuntime
-            | UiAction::OnlineFocus => {
-                self.online_action(action)?;
+            UiAction::OpenProfile => {
+                let initial = self
+                    .state
+                    .current()
+                    .map(|video| video.author.as_str())
+                    .unwrap_or("");
+                if let Some(handle) = dialogs::profile(self.hwnd, initial)? {
+                    self.browse(BrowseRequest::Profile(handle))?;
+                }
+            }
+            UiAction::RefreshFeed => {
+                if let Some(request) = self.native_data.request.clone() {
+                    self.browse(request)?;
+                }
+            }
+            UiAction::ShowComments => {
+                if self.play_generation.is_some() {
+                    self.view.status =
+                        "Trwa pobieranie filmu. Komentarze możesz otworzyć po jego zakończeniu."
+                            .into();
+                    self.dirty = true;
+                    return Ok(());
+                }
+                if let Some(video) = self.state.current()
+                    && video
+                        .original_url
+                        .as_deref()
+                        .is_some_and(|url| crate::tiktok::validate_tiktok_url(url).is_ok())
+                {
+                    self.browse(BrowseRequest::Comments {
+                        video_id: video.id.clone(),
+                    })?;
+                } else {
+                    self.view.native.panel = NativePanel::Comments;
+                    self.native_data.detail_notice =
+                        "Komentarze są dostępne dla publicznego filmu TikToka.".into();
+                    self.view_dirty = true;
+                }
+            }
+            UiAction::MoreComments => {
+                if let (Some(video_id), Some(cursor)) = (
+                    self.native_data.comment_video_id.clone(),
+                    self.native_data.comment_cursor.clone(),
+                ) && self.native_data.comments_have_more
+                    && self.browse_generation.is_none()
+                {
+                    self.browse(BrowseRequest::MoreComments { video_id, cursor })?;
+                }
+            }
+            UiAction::CopyLink => {
+                if let Some(url) = self
+                    .state
+                    .current()
+                    .and_then(|video| video.original_url.as_ref())
+                {
+                    dialogs::copy_text(self.hwnd, url)?;
+                    self.view.status = "Link skopiowany do schowka.".into();
+                }
+            }
+            UiAction::ShowCapabilities | UiAction::ShowDetails => {
+                self.view.native.panel = if action == UiAction::ShowCapabilities {
+                    NativePanel::Capabilities
+                } else {
+                    NativePanel::Details
+                };
+                self.view.native.detail_offset = 0;
+                self.view_dirty = true;
+            }
+            UiAction::DetailsUp | UiAction::DetailsDown => {
+                let maximum = self
+                    .view
+                    .native
+                    .detail_lines
+                    .len()
+                    .saturating_sub(self.layout().detail_rows.len().max(1));
+                self.view.native.detail_offset = if action == UiAction::DetailsDown {
+                    (self.view.native.detail_offset + 1).min(maximum)
+                } else {
+                    self.view.native.detail_offset.saturating_sub(1)
+                };
+                self.view_dirty = true;
             }
             UiAction::OpenFile | UiAction::ImportUrl => {
-                self.show_local()?;
                 let playing = !self.player.is_paused();
                 self.player.pause()?;
                 self.update_timer();
@@ -956,6 +1052,13 @@ impl Application {
             UiAction::Previous | UiAction::Next => {
                 if let Some(index) = self.state.neighbor(action == UiAction::Next) {
                     self.select(index)?;
+                } else if action == UiAction::Next {
+                    self.view.status = if self.state.result_keys.is_some() {
+                        "Koniec dostępnego zestawu. Serwis nie udostępnił kolejnej strony filmów."
+                    } else {
+                        "Koniec listy."
+                    }
+                    .into();
                 }
             }
             UiAction::Select(row) => {
@@ -964,7 +1067,15 @@ impl Application {
                 }
             }
             UiAction::TogglePlayback => {
-                if !self.active_source {
+                if self.play_generation.is_some() {
+                    self.wants_play = !self.wants_play;
+                    self.view.status = if self.wants_play {
+                        "Film uruchomi się po pobraniu."
+                    } else {
+                        "Film pozostanie w pauzie po pobraniu."
+                    }
+                    .into();
+                } else if !self.active_source {
                     if let Some(index) = self.state.session.selected {
                         self.select(index)?;
                     }
@@ -979,12 +1090,19 @@ impl Application {
                 self.view_dirty = true;
             }
             UiAction::ToggleBookmark => {
-                self.state.toggle_bookmark();
+                let added = self.state.toggle_bookmark();
+                if !added && self.state.bookmarks_only {
+                    self.show_library(true)?;
+                }
                 self.view_dirty = true;
             }
             UiAction::Seek(value) => {
                 let duration = self.player.duration();
-                if duration.is_finite() && duration > 0.0 {
+                if self.active_source
+                    && self.player.is_ready()
+                    && duration.is_finite()
+                    && duration > 0.0
+                {
                     self.player.seek(value as f64 * duration)?;
                 }
             }
@@ -997,12 +1115,8 @@ impl Application {
                     self.view_dirty = true;
                 }
             }
-            UiAction::ShowAll | UiAction::ShowBookmarks => {
-                self.show_local()?;
-                self.state.bookmarks_only = action == UiAction::ShowBookmarks;
-                self.list_offset = 0;
-                self.reveal_selection = true;
-                self.view_dirty = true;
+            UiAction::ShowAll | UiAction::ShowLibrary | UiAction::ShowBookmarks => {
+                self.show_library(action == UiAction::ShowBookmarks)?
             }
             UiAction::ShowHelp => {
                 let playing = !self.player.is_paused();
@@ -1013,7 +1127,7 @@ impl Application {
                     MessageBoxW(
                         Some(self.hwnd),
                         w!(
-                            "Ctrl+T — otwórz TikToka online\nCtrl+O — otwórz pliki / playlistę JSON\nCtrl+L — szukaj online / importuj link lokalnie\nCtrl+V — importuj link ze schowka (tryb lokalny)\nF5 — odśwież stronę (tryb online)\nTab / Shift+Tab — zmiana kontrolki\nEnter — aktywuj kontrolkę\n\nOdtwarzacz lokalny:\nSpacja / K — odtwarzaj lub pauza\n↑ / ↓ — poprzedni / następny film\n← / → — przewiń o 5 sekund\nM — wyciszenie; B — lokalna zakładka\n+ / − — głośność; Esc — anuluj import\n\nOnline: logowanie i działania na koncie obsługuje oficjalna strona TikToka. Dostępność zależy od konta, regionu i wersji web. Panel ma osobną sesję; logowanie w przeglądarce systemowej jej nie przenosi. Powrót do odtwarzacza zamyka panel WebView2. Przy problemie wybierz „Otwórz w przeglądarce”."
+                            "Ctrl+T — publiczne filmy TikToka\nCtrl+F — szukaj\nCtrl+O — otwórz pliki / playlistę JSON\nCtrl+L — importuj link\nCtrl+V — importuj link ze schowka\nF5 — odśwież bieżący widok\nSpacja / K — odtwarzaj lub pauza\n↑ / ↓ — poprzedni / następny film\n← / → — przewiń o 5 sekund\nM — wyciszenie\nB — lokalna zakładka\n+ / − — głośność\nTab / Shift+Tab — zmiana kontrolki\nEnter — aktywuj kontrolkę\nEsc — anuluj pobieranie\n\nCały interfejs jest natywny. Sesja gościa nie daje dostępu do funkcji konta; aktualny zakres znajduje się w panelu Możliwości."
                         ),
                         w!("Skróty i możliwości — RustTok"),
                         MB_OK | MB_ICONINFORMATION,
@@ -1031,18 +1145,14 @@ impl Application {
 
     fn key(&mut self, key: u32, ctrl: bool, shift: bool, repeated: bool) -> Result<()> {
         self.cancel_slider_drag();
-        if ctrl && key == 0x54 && !repeated {
-            return self.action(UiAction::OpenOnline(OnlinePage::ForYou));
-        }
-        if self.view.online.is_some() {
-            return self.online_key(key, ctrl, shift, repeated);
-        }
         if ctrl {
             if repeated {
                 return Ok(());
             }
             match key {
                 0x4f => self.action(UiAction::OpenFile)?,
+                0x46 => self.action(UiAction::Search)?,
+                0x54 => self.action(UiAction::Discover)?,
                 0x4c => self.action(UiAction::ImportUrl)?,
                 0x56 => {
                     if let Some(text) = dialogs::clipboard_text(self.hwnd) {
@@ -1074,7 +1184,15 @@ impl Application {
                 self.dirty = true;
             }
             0x0d if !repeated => {
-                if let Some(action) = self.view.focused {
+                if self.view_dirty {
+                    self.refresh_view();
+                }
+                if let Some(action) = self.view.focused
+                    && self
+                        .layout()
+                        .action_bounds_view(&self.view, action)
+                        .is_some()
+                {
                     self.action(action)?;
                 }
             }
@@ -1094,24 +1212,28 @@ impl Application {
             0xbb | 0x6b => self.action(UiAction::Volume(self.state.session.volume + 0.05))?,
             0xbd | 0x6d => self.action(UiAction::Volume(self.state.session.volume - 0.05))?,
             0x70 if !repeated => self.action(UiAction::ShowHelp)?,
+            0x74 if !repeated => self.action(UiAction::RefreshFeed)?,
             0x1b => {
                 self.worker.cancel();
                 self.import_generation = None;
                 self.cache_generation = None;
+                self.browse_generation = None;
+                self.play_generation = None;
+                self.native_data.detail_notice = "Anulowano pobieranie.".into();
                 self.view.is_loading = self.active_source && !self.player.is_ready();
                 self.view.status = "Anulowano import / pobieranie.".into();
                 self.dirty = true;
+                self.view_dirty = true;
             }
             _ => {}
         }
         Ok(())
     }
 
-    fn handle(&mut self, event: Event) -> Result<()> {
+    fn handle(&mut self, event: Event, accessible: &AccessibleWindow) -> Result<()> {
         match event {
             Event::Paint => self.dirty = true,
             Event::Resize => self.resize()?,
-            Event::ParentMoved => self.resize_online()?,
             Event::Key {
                 key,
                 ctrl,
@@ -1152,10 +1274,7 @@ impl Application {
                 }
             }
             Event::CancelPointer => self.cancel_slider_drag(),
-            Event::Wheel(delta, x) => {
-                if self.view.online.is_some() {
-                    return Ok(());
-                }
+            Event::Wheel(delta, x, y) => {
                 self.cancel_slider_drag();
                 self.wheel_remainder += delta as i32;
                 if self.wheel_remainder.abs() >= 120 {
@@ -1173,6 +1292,16 @@ impl Application {
                         };
                         self.view_dirty = true;
                         self.dirty = true;
+                    } else if self
+                        .layout()
+                        .details
+                        .is_some_and(|rect| rect.contains(x / self.scale, y / self.scale))
+                    {
+                        self.action(if forward {
+                            UiAction::DetailsDown
+                        } else {
+                            UiAction::DetailsUp
+                        })?;
                     } else {
                         self.action(if forward {
                             UiAction::Next
@@ -1182,31 +1311,27 @@ impl Application {
                     }
                 }
             }
-            Event::Drop(paths) => {
-                self.show_local()?;
-                self.import(paths);
-            }
+            Event::Drop(paths) => self.import(paths),
             Event::Media(event) => {
+                // Old-source notifications may remain queued while the worker
+                // prepares a newly selected clip. They must never restart it.
+                if !self.active_source {
+                    return Ok(());
+                }
                 if event == MF_MEDIA_ENGINE_EVENT_CANPLAY.0 as u32
                     || event == MF_MEDIA_ENGINE_EVENT_LOADEDDATA.0 as u32
                 {
-                    if self.player.is_ready()
-                        && self.wants_play
-                        && !self.minimized
-                        && self.view.online.is_none()
-                    {
+                    if self.player.is_ready() && self.wants_play && !self.minimized {
                         self.player.play()?;
                     }
                     self.view.is_loading = !self.player.is_ready();
-                    if self.view.online.is_none() {
-                        self.view.status = if self.player.is_paused() {
-                            "Pauza • natywny silnik Windows".into()
-                        } else if self.renderer.is_software() {
-                            "Odtwarzanie • grafika WARP".into()
-                        } else {
-                            "Odtwarzanie • natywny silnik Windows".into()
-                        };
-                    }
+                    self.view.status = if self.player.is_paused() {
+                        "Pauza • natywny silnik Windows".into()
+                    } else if self.renderer.is_software() {
+                        "Odtwarzanie • grafika WARP".into()
+                    } else {
+                        "Odtwarzanie • natywny silnik Windows".into()
+                    };
                     self.prefetch();
                 } else if event == MF_MEDIA_ENGINE_EVENT_ERROR.0 as u32 {
                     let Some(error) = self.player.error_description() else {
@@ -1254,15 +1379,88 @@ impl Application {
                             self.view_dirty = true;
                             self.dirty = true;
                         }
-                        WorkerEvent::Cached {
+                        WorkerEvent::Browsed {
                             generation,
-                            url,
+                            request,
                             result,
-                        } if self.cache_generation == Some(generation) => {
-                            if let Ok(path) = result {
-                                self.cached.insert(url, path);
+                        } if self.browse_generation == Some(generation) => {
+                            self.browse_generation = None;
+                            match result {
+                                Ok(page) => self.received_page(request, page)?,
+                                Err(error) => {
+                                    if self.options.smoke {
+                                        return Err(fail(error));
+                                    }
+                                    self.native_data.detail_notice = error.clone();
+                                    self.view.status = error;
+                                    self.view.is_loading =
+                                        self.active_source && !self.player.is_ready();
+                                    self.view_dirty = true;
+                                    self.dirty = true;
+                                }
                             }
-                            self.cache_generation = None;
+                        }
+                        WorkerEvent::Prepared { generation, result }
+                            if self.play_generation == Some(generation)
+                                || self.cache_generation == Some(generation) =>
+                        {
+                            let current = self.play_generation == Some(generation);
+                            if current {
+                                self.play_generation = None;
+                            } else {
+                                self.cache_generation = None;
+                            }
+                            match result {
+                                Ok(prepared) => {
+                                    let key = crate::app::video_key(&prepared.video);
+                                    if let Some(video) =
+                                        self.state.session.videos.iter_mut().find(|video| {
+                                            crate::app::video_key(video) == key
+                                                || video.source.as_player_source()
+                                                    == prepared.requested_source
+                                        })
+                                    {
+                                        *video = prepared.video.clone();
+                                    }
+                                    if let Some(metadata) = prepared.metadata {
+                                        self.native_data
+                                            .metadata
+                                            .insert(prepared.video.id.clone(), metadata);
+                                    }
+                                    self.cached
+                                        .insert(prepared.requested_source, prepared.path.clone());
+                                    self.cached.insert(
+                                        prepared.video.source.as_player_source(),
+                                        prepared.path.clone(),
+                                    );
+                                    if current {
+                                        self.player.load(
+                                            &MediaSource::Local(prepared.path.clone())
+                                                .as_player_source(),
+                                        )?;
+                                        self.active_cached_path = Some(prepared.path);
+                                        self.active_source = true;
+                                        self.view.is_loading = true;
+                                        self.view.status =
+                                            "Dekodowanie filmu przez natywny silnik Windows…"
+                                                .into();
+                                        self.view_dirty = true;
+                                        self.dirty = true;
+                                    }
+                                }
+                                Err(error) if current => {
+                                    if self.options.smoke {
+                                        return Err(fail(error));
+                                    }
+                                    self.view.status = error.clone();
+                                    self.native_data.detail_notice = error;
+                                    self.view.is_loading = false;
+                                    self.wants_play = false;
+                                    self.view_dirty = true;
+                                    self.dirty = true;
+                                }
+                                Err(_) => {} // A speculative prefetch never hides the current video.
+                            }
                         }
                         _ => {}
                     }
@@ -1271,16 +1469,18 @@ impl Application {
             Event::Timer => {
                 if self.options.smoke
                     && self.started.elapsed()
-                        > Duration::from_secs(if self.options.online { 75 } else { 30 })
+                        > Duration::from_secs(if self.options.smoke_native { 120 } else { 30 })
                 {
-                    return Err(fail(self.smoke_timeout_message()));
+                    return Err(fail(
+                        "Test uruchomienia przekroczył limit bez poprawnej klatki wideo.",
+                    ));
                 }
-                self.tick_online()?;
-                if self.view.online.is_none()
-                    && self.active_source
-                    && self.player.is_ready()
-                    && !self.minimized
+                if let Some(finished) = self.smoke_finished_at
+                    && finished.elapsed() >= Duration::from_millis(self.options.smoke_hold_ms)
                 {
+                    self.closing = true;
+                }
+                if self.active_source && self.player.is_ready() && !self.minimized {
                     match self.player.poll_frame() {
                         Ok(true) => self.dirty = true,
                         Ok(false) => {}
@@ -1293,8 +1493,6 @@ impl Application {
                     }
                 }
             }
-            #[cfg(feature = "online")]
-            Event::Browser => self.sync_online()?,
             Event::Activate(active) => {
                 if active {
                     self.dirty = true;
@@ -1302,19 +1500,41 @@ impl Application {
                     self.cancel_slider_drag();
                 }
             }
-            Event::Action(action) => {
+            Event::Action(action, revision) => {
+                if self.view_dirty {
+                    self.refresh_view();
+                }
+                self.view.has_video =
+                    self.active_source && self.player.is_ready() && self.player.has_video();
+                accessible.update(&self.view, &self.layout());
+                if !accessible.validate_action(action, revision) {
+                    return Ok(());
+                }
                 self.cancel_slider_drag();
                 self.action(action)?;
             }
-            Event::Focus(action) => {
+            Event::Focus(action, revision) => {
+                if self.view_dirty {
+                    self.refresh_view();
+                }
+                self.view.has_video =
+                    self.active_source && self.player.is_ready() && self.player.has_video();
+                accessible.update(&self.view, &self.layout());
+                if !accessible.validate_action(action, revision) {
+                    return Ok(());
+                }
                 self.cancel_slider_drag();
                 self.view.focused = Some(action);
                 self.dirty = true;
                 // SAFETY: Focus belongs to the application window on this thread.
                 let _ = unsafe { SetFocus(Some(self.hwnd)) };
-                if action == UiAction::OnlineFocus {
-                    self.online_action(action)?;
-                }
+            }
+            Event::RootFocus => {
+                self.cancel_slider_drag();
+                self.view.focused = None;
+                self.dirty = true;
+                // SAFETY: UIA requested focus on this live native root HWND.
+                let _ = unsafe { SetFocus(Some(self.hwnd)) };
             }
             Event::Close => {
                 self.cancel_slider_drag();
@@ -1332,12 +1552,21 @@ impl Application {
         if self.view_dirty {
             self.refresh_view();
         }
-        self.view.has_video = self.view.online.is_none()
-            && self.active_source
-            && self.player.is_ready()
-            && self.player.has_video();
-        self.view.current_time = self.player.current_time();
-        self.view.duration = self.player.duration();
+        self.view.has_video =
+            self.active_source && self.player.is_ready() && self.player.has_video();
+        self.view.current_time = if self.active_source {
+            self.player.current_time()
+        } else {
+            0.0
+        };
+        self.view.duration = if self.active_source {
+            self.player.duration()
+        } else {
+            self.state
+                .current()
+                .and_then(|video| video.duration)
+                .unwrap_or(0.0)
+        };
         if let Some(SliderDrag {
             target: SliderTarget::Seek,
             fraction,
@@ -1355,11 +1584,12 @@ impl Application {
             self.last_accessibility_focus = self.view.focused;
         }
         let finished = self.options.smoke
-            && !self.options.online
+            && self.smoke_finished_at.is_none()
             && (self.options.smoke_ui
                 || (self.view.has_video
                     && self.video_frames >= 8
-                    && self.view.current_time > 0.25));
+                    && self.view.current_time
+                        > if self.options.smoke_native { 2.0 } else { 0.25 }));
         if finished && let Some(path) = self.options.screenshot.take() {
             self.renderer.request_capture(path);
         }
@@ -1376,11 +1606,12 @@ impl Application {
         self.frames += 1;
         if self.view.has_video {
             self.video_frames += 1;
+            self.first_video_frame_ms
+                .get_or_insert(self.started.elapsed().as_secs_f64() * 1000.0);
         }
         self.first_present_ms
             .get_or_insert(self.started.elapsed().as_secs_f64() * 1000.0);
         self.dirty = false;
-        self.finish_online_smoke()?;
         if finished {
             if let Some(path) = &self.options.report {
                 if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -1388,14 +1619,22 @@ impl Application {
                 }
                 let report = serde_json::json!({
                     "passed": true,
-                    "kind": if self.options.smoke_ui { "ui" } else { "playback" },
+                    "kind": if self.options.smoke_ui { "ui" } else if self.options.smoke_native { "native_tiktok" } else { "playback" },
                     "rendered_frames": self.frames,
                     "video_frames_transferred": self.video_frames,
                     "playback_seconds": self.view.current_time,
                     "startup_to_first_present_ms": self.first_present_ms,
+                    "startup_to_first_video_frame_ms": self.first_video_frame_ms,
                     "graphics_backend": if self.renderer.is_software() { "D3D11 WARP" } else { "D3D11 hardware device" },
                     "hardware_decode_verified": false,
                     "architecture": std::env::consts::ARCH,
+                    "browser_engine": false,
+                    "native_ui": true,
+                    "native_https": self.options.smoke_native,
+                    "public_video_count": self.state.session.videos.len(),
+                    "current_video_id": self.state.current().map(|video| &video.id),
+                    "playback_from_cache": self.active_cached_path.is_some(),
+                    "account_features_verified": false,
                 });
                 std::fs::write(
                     path,
@@ -1403,7 +1642,8 @@ impl Application {
                 )
                 .map_err(|e| fail(e.to_string()))?;
             }
-            self.closing = true;
+            self.smoke_finished_at = Some(Instant::now());
+            self.closing = self.options.smoke_hold_ms == 0;
         }
         Ok(())
     }
@@ -1446,7 +1686,7 @@ pub fn run() -> Result<()> {
             WS_EX_ACCEPTFILES,
             class,
             w!("RustTok"),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             1140,
@@ -1469,7 +1709,7 @@ pub fn run() -> Result<()> {
     let result = (|| -> Result<()> {
         while !app.closing {
             while let Some(event) = events.pop() {
-                if let Err(error) = app.handle(event) {
+                if let Err(error) = app.handle(event, &accessible) {
                     app.cancel_slider_drag();
                     if app.options.smoke {
                         return Err(error);
@@ -1505,7 +1745,6 @@ pub fn run() -> Result<()> {
     unsafe {
         let _ = KillTimer(Some(window.0), PLAYBACK_TIMER);
         let _ = KillTimer(Some(window.0), SMOKE_TIMER);
-        let _ = KillTimer(Some(window.0), BROWSER_TIMER);
     }
     let _ = app.player.pause();
     if !app.options.smoke
@@ -1522,7 +1761,9 @@ pub fn run() -> Result<()> {
 }
 
 pub fn report_error(message: &str) {
-    if std::env::args().any(|arg| arg.starts_with("--smoke-")) {
+    if std::env::args()
+        .any(|arg| arg == "--smoke-test" || arg == "--smoke-ui" || arg == "--smoke-native")
+    {
         let args: Vec<_> = std::env::args_os().collect();
         if let Some(index) = args.iter().position(|arg| arg == "--report")
             && let Some(path) = args.get(index + 1)

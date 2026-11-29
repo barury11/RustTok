@@ -22,9 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 use windows::core::{Error, Interface, Result, w};
 use windows_numerics::Vector2;
 
-use crate::{
-    online::{OnlinePage, OnlineStatus},
-    ui::{Layout, Rect, UiAction, UiSnapshot, format_time},
+use crate::ui::{
+    Layout, NativePanel, NativeSection, Rect, UiAction, UiSnapshot, format_count, format_time,
 };
 
 const BACKGROUND: u32 = 0x101114;
@@ -45,7 +44,6 @@ enum Font {
     Body,
     Medium,
     Heading,
-    Display,
     Brand,
 }
 
@@ -73,63 +71,10 @@ enum Icon {
     Muted,
     Help,
     Globe,
-    Back,
-    Forward,
     Reload,
     Search,
-    People,
-    Live,
     Message,
-    Upload,
     Profile,
-}
-
-fn online_icon(page: OnlinePage) -> Icon {
-    match page {
-        OnlinePage::ForYou => Icon::Play,
-        OnlinePage::Following => Icon::People,
-        OnlinePage::Explore => Icon::Globe,
-        OnlinePage::Live => Icon::Live,
-        OnlinePage::Messages => Icon::Message,
-        OnlinePage::Studio => Icon::Upload,
-        OnlinePage::Login => Icon::Profile,
-    }
-}
-
-fn is_online_search(view: &crate::online::OnlineView) -> bool {
-    url::Url::parse(&view.url).is_ok_and(|url| {
-        url.scheme() == "https"
-            && url.host_str() == Some("www.tiktok.com")
-            && url.path() == "/search"
-    })
-}
-
-/// Keep the actual origin separate from page-controlled path text. Very long
-/// origins retain their suffix, so an attacker-controlled subdomain cannot hide
-/// the destination domain behind the native address field's trailing ellipsis.
-fn address_lines(address: &str) -> (String, String) {
-    let Ok(url) = url::Url::parse(address) else {
-        return (address.to_owned(), String::new());
-    };
-    if url.scheme() != "https" || url.host_str().is_none() {
-        return (address.to_owned(), String::new());
-    }
-    let origin = url.origin().ascii_serialization();
-    let displayed_origin = if origin.len() > 48 {
-        // URL's ASCII origin contains an IDNA-encoded host, so these byte
-        // boundaries also preserve UTF-8. Never let a path influence this line.
-        format!("{}…{}", &origin[..16], &origin[origin.len() - 30..])
-    } else {
-        origin
-    };
-    let mut path = url.path().to_owned();
-    if url.query().is_some() {
-        path.push_str("?…");
-    }
-    if url.fragment().is_some() {
-        path.push_str("#…");
-    }
-    (displayed_origin, path)
 }
 
 struct FrameLatencyHandle(HANDLE);
@@ -284,7 +229,6 @@ impl Renderer {
                 (Font::Body, 13.0, DWRITE_FONT_WEIGHT_NORMAL),
                 (Font::Medium, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
                 (Font::Heading, 22.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
-                (Font::Display, 28.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
                 (Font::Brand, 23.0, DWRITE_FONT_WEIGHT_BOLD),
             ] {
                 let format = text_factory.CreateTextFormat(
@@ -434,8 +378,7 @@ impl Renderer {
         let layout = self.layout();
         // TransferVideoFrame can paint its border over the entire destination
         // surface. Drawing any surrounding UI before this call would erase it.
-        if view.online.is_none()
-            && view.has_video
+        if view.has_video
             && let Some(buffer) = &self.back_buffer
         {
             draw_video(buffer, self.video_rect())?;
@@ -443,7 +386,7 @@ impl Renderer {
         // SAFETY: MF transfer has completed before D2D reuses the same surface.
         unsafe {
             self.d2d.BeginDraw();
-            if view.online.is_some() || !view.has_video {
+            if !view.has_video {
                 self.d2d.Clear(Some(&color(BACKGROUND, 1.0)));
             }
         }
@@ -550,7 +493,7 @@ impl Renderer {
     }
 
     fn draw_background(&self, l: &Layout, view: &UiSnapshot) {
-        if view.online.is_none() && view.has_video {
+        if view.has_video {
             // Exclude precisely the physical rectangle passed to MF, including
             // at fractional monitor scales. Aliased edges do not blend a dark
             // background over the outermost decoded pixels.
@@ -597,61 +540,49 @@ impl Renderer {
 
     fn draw_foreground(&mut self, l: &Layout, view: &UiSnapshot) -> Result<()> {
         self.draw_sidebar(l, view)?;
-        if view.online.is_some() {
-            self.draw_online(l, view)?;
-            return self.draw_status(l, view);
-        }
-        let left = l.sidebar.right + 28.0;
-        let right = l.width - 28.0;
-        let heading = if view.title.is_empty() {
-            "Odtwarzacz"
-        } else {
-            &view.title
-        };
         self.text(
-            heading,
-            Rect::new(left, 22.0, right - 100.0, 55.0),
+            &view.native.heading,
+            Rect::new(l.player_area.left, 20.0, l.refresh.left - 18.0, 54.0),
             Font::Heading,
             TEXT,
             false,
             false,
         )?;
-        let subtitle = if (view.has_video || view.is_loading) && !view.author.is_empty() {
-            &view.author
-        } else {
-            "Jeden film. Pełna uwaga."
-        };
         self.text(
-            subtitle,
-            Rect::new(left, 58.0, right - 100.0, 80.0),
+            &view.native.subtitle,
+            Rect::new(l.player_area.left, 56.0, l.refresh.left - 18.0, 82.0),
             Font::Body,
             SECONDARY,
             false,
             false,
         )?;
-        self.round(
-            Rect::new(right - 82.0, 30.0, right, 55.0),
-            12.5,
-            0x173131,
-            1.0,
-        );
-        self.circle(right - 67.0, 42.5, 3.0, CYAN, 1.0);
-        self.text(
-            "NATIVE",
-            Rect::new(right - 56.0, 30.0, right - 8.0, 55.0),
-            Font::Tiny,
-            CYAN,
+        if view.native.can_refresh {
+            self.icon_button(l.refresh, UiAction::RefreshFeed, Icon::Reload, false, view);
+        } else {
+            self.round(l.refresh, 10.0, PANEL, 1.0);
+            self.icon(Icon::Reload, l.refresh.inset(11.0), MUTED);
+        }
+        self.text_button(
+            l.capabilities,
+            UiAction::ShowCapabilities,
+            "Możliwości",
             false,
-            false,
+            view,
         )?;
-
         if view.has_video {
             self.draw_player(l, view)?;
         } else if view.is_loading {
             self.draw_loading(l)?;
+            if view.native.has_post {
+                self.draw_post_navigation(l, view)?;
+            }
+        } else if view.native.has_post {
+            self.draw_unavailable(l, view)?;
+            self.draw_post_navigation(l, view)?;
         } else {
             self.draw_empty(l, view)?;
         }
+        self.draw_details(l, view)?;
         self.draw_status(l, view)
     }
 
@@ -660,18 +591,7 @@ impl Renderer {
             17.0,
             l.height - 18.0,
             3.0,
-            if self.software
-                || view.online.as_ref().is_some_and(|online| {
-                    matches!(
-                        online.status,
-                        OnlineStatus::Failed | OnlineStatus::RuntimeMissing
-                    )
-                })
-            {
-                CORAL
-            } else {
-                CYAN
-            },
+            if self.software { CORAL } else { CYAN },
             1.0,
         );
         self.text(
@@ -683,9 +603,7 @@ impl Renderer {
             false,
         )?;
         self.text(
-            if view.online.is_some() {
-                "Sesja w RustTok"
-            } else if self.software {
+            if self.software {
                 "Tryb zgodności grafiki"
             } else {
                 "Natywne odtwarzanie"
@@ -700,8 +618,7 @@ impl Renderer {
             MUTED,
             false,
             false,
-        )?;
-        Ok(())
+        )
     }
 
     fn draw_sidebar(&mut self, l: &Layout, view: &UiSnapshot) -> Result<()> {
@@ -718,11 +635,7 @@ impl Renderer {
                 false,
             )?;
             self.text(
-                if view.online.is_some() {
-                    "TIKTOK. TWOJE MIEJSCE."
-                } else {
-                    "MAŁO ZASOBÓW. WIĘCEJ FILMÓW."
-                },
+                "TIKTOK, PO TWOJEMU",
                 Rect::new(24.0, 65.0, 214.0, 84.0),
                 Font::Tiny,
                 MUTED,
@@ -730,108 +643,74 @@ impl Renderer {
                 false,
             )?;
         }
-        if let Some(online) = &view.online {
-            let searching = is_online_search(online);
-            for (rect, action) in &l.online_nav {
-                let (icon, label) = match action {
-                    UiAction::OpenOnline(page) => (online_icon(*page), page.label()),
-                    UiAction::OnlineSearch => (Icon::Search, "Szukaj"),
-                    _ => continue,
-                };
-                self.nav_button(
-                    *rect,
-                    *action,
-                    icon,
-                    label,
-                    if searching {
-                        *action == UiAction::OnlineSearch
-                    } else {
-                        *action == UiAction::OpenOnline(online.page)
-                    },
-                    l.compact,
-                    view,
-                )?;
-            }
-            if !l.compact && l.online_local.top > 574.0 {
-                self.text(
-                    "Profil, zapisane i ustawienia znajdziesz w menu strony TikTok.",
-                    Rect::new(25.0, 492.0, 202.0, 554.0),
-                    Font::Small,
-                    MUTED,
-                    false,
-                    true,
-                )?;
-            }
-            self.nav_button(
-                l.online_local,
-                UiAction::ShowLocal,
+        for (rect, action, icon, label, section) in [
+            (
+                l.discover,
+                UiAction::Discover,
+                Icon::Globe,
+                "Odkrywaj",
+                NativeSection::Discover,
+            ),
+            (
+                l.search,
+                UiAction::Search,
+                Icon::Search,
+                "Szukaj",
+                NativeSection::Search,
+            ),
+            (
+                l.profile,
+                UiAction::OpenProfile,
+                Icon::Profile,
+                "Profil",
+                NativeSection::Profile,
+            ),
+            (
+                l.all,
+                UiAction::ShowLibrary,
                 Icon::Library,
-                "Odtwarzacz lokalny",
-                false,
+                "Biblioteka",
+                NativeSection::Library,
+            ),
+            (
+                l.bookmarks,
+                UiAction::ShowBookmarks,
+                Icon::Bookmark,
+                "Zapisane",
+                NativeSection::Bookmarks,
+            ),
+        ] {
+            self.nav_button(
+                rect,
+                action,
+                icon,
+                label,
+                view.native.section == section,
                 l.compact,
                 view,
             )?;
-            self.icon_button(l.help, UiAction::ShowHelp, Icon::Help, false, view);
-            if !l.compact {
-                self.text(
-                    "Oficjalna strona TikTok",
-                    Rect::new(24.0, l.height - 66.0, 178.0, l.height - 40.0),
-                    Font::Tiny,
-                    MUTED,
-                    false,
-                    false,
-                )?;
-            }
-            return Ok(());
         }
-        self.nav_button(
-            l.all,
-            UiAction::ShowAll,
-            Icon::Library,
-            "Wszystkie filmy",
-            !view.bookmarks_only,
-            l.compact,
-            view,
-        )?;
-        self.nav_button(
-            l.bookmarks,
-            UiAction::ShowBookmarks,
-            Icon::Bookmark,
-            "Zapisane",
-            view.bookmarks_only,
-            l.compact,
-            view,
-        )?;
-        self.nav_button(
-            l.online_entry,
-            UiAction::OpenOnline(OnlinePage::ForYou),
-            Icon::Globe,
-            "TikTok online",
-            false,
-            l.compact,
-            view,
-        )?;
-        if !l.compact {
+        if !l.compact && l.open_file.top > 374.0 {
             self.text(
-                "TWOJA KOLEKCJA",
-                Rect::new(24.0, 265.0, 170.0, 289.0),
+                "FILMY",
+                Rect::new(24.0, 336.0, 170.0, 360.0),
                 Font::Tiny,
                 MUTED,
                 false,
                 false,
             )?;
             self.text(
-                &view.total_items.max(view.entries.len()).to_string(),
-                Rect::new(177.0, 265.0, 204.0, 289.0),
+                &view.total_items.to_string(),
+                Rect::new(177.0, 336.0, 204.0, 360.0),
                 Font::Tiny,
                 MUTED,
                 true,
                 false,
             )?;
-            if view.entries.is_empty() {
+            if view.entries.is_empty() && l.open_file.top > 426.0 {
                 self.text(
-                    "Dodane filmy pojawią\nsię w tym miejscu.",
-                    Rect::new(25.0, 314.0, 202.0, (l.open_file.top - 16.0).min(368.0)),
+                    "Tutaj pojawią się filmy\nz tego widoku.",
+                    Rect::new(25.0, 374.0, 202.0, 416.0),
                     Font::Small,
                     MUTED,
                     false,
@@ -839,81 +718,80 @@ impl Renderer {
                 )?;
             }
             for (index, row) in l.rows.iter().enumerate() {
-                if let Some(entry) = view.entries.get(index) {
-                    let action = UiAction::Select(index);
-                    let active = view.current_index == Some(index);
-                    let hover = view.hovered == Some(action);
-                    if active || hover {
-                        self.round(*row, 8.0, if active { 0x253030 } else { PANEL }, 1.0);
-                    }
-                    let thumb = Rect::new(
-                        row.left + 7.0,
-                        row.top + 7.0,
-                        row.left + 34.0,
-                        row.bottom - 7.0,
-                    );
-                    self.round(thumb, 5.0, if active { 0x2f5554 } else { 0x292c34 }, 1.0);
-                    self.icon(
-                        Icon::Play,
-                        thumb.inset(5.0),
-                        if active { CYAN } else { SECONDARY },
-                    );
-                    if entry.bookmarked {
-                        self.circle(thumb.right - 3.0, thumb.top + 3.0, 3.0, CORAL, 1.0);
-                    }
-                    self.text(
-                        &entry.title,
-                        Rect::new(
-                            row.left + 44.0,
-                            row.top + 5.0,
-                            row.right - 8.0,
-                            row.top + 29.0,
-                        ),
-                        Font::Medium,
-                        if active { TEXT } else { SECONDARY },
-                        false,
-                        false,
-                    )?;
-                    let author = if entry.author.is_empty() {
+                let Some(entry) = view.entries.get(index) else {
+                    break;
+                };
+                let action = UiAction::Select(index);
+                let active = view.current_index == Some(index);
+                if active || view.hovered == Some(action) {
+                    self.round(*row, 8.0, if active { 0x253030 } else { PANEL }, 1.0);
+                }
+                let thumb = Rect::new(
+                    row.left + 7.0,
+                    row.top + 7.0,
+                    row.left + 34.0,
+                    row.bottom - 7.0,
+                );
+                self.round(thumb, 5.0, if active { 0x2f5554 } else { 0x292c34 }, 1.0);
+                self.icon(
+                    Icon::Play,
+                    thumb.inset(5.0),
+                    if active { CYAN } else { SECONDARY },
+                );
+                if entry.bookmarked {
+                    self.circle(thumb.right - 3.0, thumb.top + 3.0, 3.0, CORAL, 1.0);
+                }
+                self.text(
+                    &entry.title,
+                    Rect::new(
+                        row.left + 44.0,
+                        row.top + 5.0,
+                        row.right - 8.0,
+                        row.top + 29.0,
+                    ),
+                    Font::Medium,
+                    if active { TEXT } else { SECONDARY },
+                    false,
+                    false,
+                )?;
+                self.text(
+                    if entry.author.is_empty() {
                         "Film lokalny"
                     } else {
                         &entry.author
-                    };
-                    self.text(
-                        author,
-                        Rect::new(
-                            row.left + 44.0,
-                            row.top + 28.0,
-                            row.right - 8.0,
-                            row.bottom - 4.0,
-                        ),
-                        Font::Small,
-                        MUTED,
-                        false,
-                        false,
-                    )?;
-                    self.focus(*row, action, view);
-                }
+                    },
+                    Rect::new(
+                        row.left + 44.0,
+                        row.top + 28.0,
+                        row.right - 8.0,
+                        row.bottom - 4.0,
+                    ),
+                    Font::Small,
+                    MUTED,
+                    false,
+                    false,
+                )?;
+                self.focus(*row, action, view);
             }
-            let visible_rows = view.entries.len().min(l.rows.len());
-            if view.total_items > visible_rows && visible_rows > 0 {
-                let first = l.rows.first().expect("visible row count checked");
-                let last = &l.rows[visible_rows - 1];
+            let count = view.entries.len().min(l.rows.len());
+            if view.total_items > count && count > 0 {
+                let first = l.rows.first().expect("visible rows checked");
+                let last = &l.rows[count - 1];
                 let track = Rect::new(
                     l.sidebar.right - 9.0,
                     first.top,
                     l.sidebar.right - 6.0,
                     last.bottom,
                 );
-                let thumb_height = (track.height() * visible_rows as f32 / view.total_items as f32)
+                let height = (track.height() * count as f32 / view.total_items as f32)
                     .max(24.0)
                     .min(track.height());
-                let max_start = view.total_items - visible_rows;
+                let max_start = view.total_items - count;
                 let offset = view.list_offset.min(max_start) as f32 / max_start as f32;
-                let thumb_top = track.top + (track.height() - thumb_height) * offset;
+                let top = track.top + (track.height() - height) * offset;
                 self.round(track, 1.5, PANEL, 1.0);
                 self.round(
-                    Rect::new(track.left, thumb_top, track.right, thumb_top + thumb_height),
+                    Rect::new(track.left, top, track.right, top + height),
                     1.5,
                     MUTED,
                     1.0,
@@ -952,353 +830,381 @@ impl Renderer {
         Ok(())
     }
 
-    fn draw_online(&mut self, l: &Layout, view: &UiSnapshot) -> Result<()> {
-        let Some(online) = &view.online else {
+    fn draw_details(&mut self, l: &Layout, view: &UiSnapshot) -> Result<()> {
+        let Some(panel) = l.details else {
             return Ok(());
         };
-        let left = l.online_content.left;
-        let right = l.online_content.right;
-        self.text(
-            if is_online_search(online) {
-                "Szukaj"
-            } else {
-                online.page.label()
-            },
-            Rect::new(left + 4.0, 17.0, l.online_external.left - 16.0, 53.0),
-            Font::Heading,
-            TEXT,
-            false,
-            false,
-        )?;
-        self.text(
-            "Twoje konto i funkcje TikToka",
-            Rect::new(left + 4.0, 52.0, l.online_external.left - 16.0, 74.0),
-            Font::Small,
-            SECONDARY,
-            false,
-            false,
-        )?;
-        self.text_button(
-            l.online_external,
-            UiAction::OnlineExternal,
-            "Otwórz w przeglądarce",
-            false,
-            view,
-        )?;
-        for (rect, action, icon, enabled) in [
-            (
-                l.online_back,
-                UiAction::OnlineBack,
-                Icon::Back,
-                online.can_go_back,
-            ),
-            (
-                l.online_forward,
-                UiAction::OnlineForward,
-                Icon::Forward,
-                online.can_go_forward,
-            ),
-            (l.online_reload, UiAction::OnlineReload, Icon::Reload, true),
-        ] {
-            if enabled && online.status == OnlineStatus::Ready {
-                self.icon_button(rect, action, icon, false, view);
-            } else {
-                self.round(rect, 10.0, PANEL, 1.0);
-                self.icon(icon, rect.inset(10.0), MUTED);
-            }
+        self.round(panel, 12.0, PANEL, 1.0);
+        let author = if view.author.is_empty() {
+            "Informacje o filmie"
+        } else {
+            &view.author
+        };
+        if view.native.has_post && view.hovered == Some(UiAction::OpenProfile) {
+            self.round(l.detail_author, 6.0, PANEL_HOVER, 1.0);
         }
-        self.round(l.online_address, 8.0, PANEL, 1.0);
         self.icon(
-            Icon::Globe,
+            Icon::Profile,
             Rect::new(
-                l.online_address.left + 12.0,
-                l.online_address.top + 10.0,
-                l.online_address.left + 28.0,
-                l.online_address.bottom - 10.0,
+                panel.left + 18.0,
+                panel.top + 17.0,
+                panel.left + 38.0,
+                panel.top + 37.0,
             ),
-            SECONDARY,
+            CYAN,
         );
-        let (origin, path) = address_lines(&online.url);
         self.text(
-            &origin,
+            author,
             Rect::new(
-                l.online_address.left + 38.0,
-                l.online_address.top + 2.0,
-                l.online_address.right - 12.0,
-                l.online_address.top + 19.0,
+                panel.left + 48.0,
+                panel.top + 12.0,
+                panel.right - 16.0,
+                panel.top + 44.0,
             ),
-            Font::Small,
+            Font::Medium,
             TEXT,
             false,
             false,
         )?;
-        self.text(
-            &path,
-            Rect::new(
-                l.online_address.left + 38.0,
-                l.online_address.top + 18.0,
-                l.online_address.right - 12.0,
-                l.online_address.bottom - 1.0,
+        for (index, (action, label, state)) in [
+            (UiAction::ShowDetails, "Opis", NativePanel::Details),
+            (UiAction::ShowComments, "Komentarze", NativePanel::Comments),
+            (
+                UiAction::ShowCapabilities,
+                "Funkcje",
+                NativePanel::Capabilities,
             ),
-            Font::Tiny,
-            MUTED,
-            false,
-            false,
-        )?;
-        self.fill(l.online_content, PANEL, 1.0);
-        if online.status == OnlineStatus::Ready {
-            self.focus(l.online_content, UiAction::OnlineFocus, view);
-            if online.is_loading {
-                // A static activity line needs no animation timer while the
-                // browser process is responsible for its own page rendering.
-                self.fill(
-                    Rect::new(
-                        left,
-                        l.online_content.top - 5.0,
-                        right,
-                        l.online_content.top - 3.0,
-                    ),
-                    CYAN,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rect = l.detail_tabs[index];
+            let enabled = action != UiAction::ShowComments || view.native.has_post;
+            let selected = view.native.panel == state;
+            if enabled && (selected || view.hovered == Some(action)) {
+                self.round(
+                    rect,
+                    5.0,
+                    if selected { 0x243331 } else { PANEL_HOVER },
                     1.0,
                 );
             }
-            return Ok(());
+            self.text(
+                label,
+                rect,
+                Font::Small,
+                if !enabled {
+                    MUTED
+                } else if selected {
+                    CYAN
+                } else {
+                    SECONDARY
+                },
+                true,
+                false,
+            )?;
+            if enabled && action != UiAction::ShowCapabilities {
+                self.focus(rect, action, view);
+            }
         }
-        let center = (left + right) * 0.5;
-        let top = l.online_retry.top - 198.0;
-        let failed = matches!(
-            online.status,
-            OnlineStatus::Failed | OnlineStatus::RuntimeMissing
-        );
-        self.round(
-            Rect::new(center - 28.0, top, center + 28.0, top + 48.0),
-            14.0,
-            if failed { 0x38232d } else { 0x243331 },
+        let stat_width = (panel.width() - 32.0) * 0.5;
+        for (index, (label, value)) in [
+            ("Polubienia", view.native.likes),
+            ("Wyświetlenia", view.native.views),
+            ("Komentarze", view.native.comments),
+            ("Zapisy", view.native.saves),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let left = panel.left + 16.0 + (index % 2) as f32 * stat_width;
+            let top = panel.top + 98.0 + (index / 2) as f32 * 34.0;
+            self.text(
+                label,
+                Rect::new(left, top, left + stat_width - 8.0, top + 14.0),
+                Font::Tiny,
+                MUTED,
+                false,
+                false,
+            )?;
+            self.text(
+                &format_count(value),
+                Rect::new(left, top + 13.0, left + stat_width - 8.0, top + 32.0),
+                Font::Medium,
+                if value.is_some() { TEXT } else { MUTED },
+                false,
+                false,
+            )?;
+        }
+        self.line(
+            panel.left + 16.0,
+            panel.top + 172.0,
+            panel.right - 16.0,
+            panel.top + 172.0,
+            LINE,
             1.0,
         );
+        let title = if view.native.detail_title.is_empty() {
+            match view.native.panel {
+                NativePanel::Details => "Opis filmu",
+                NativePanel::Comments => "Komentarze",
+                NativePanel::Capabilities => "Możliwości źródła",
+            }
+        } else {
+            &view.native.detail_title
+        };
         self.icon(
-            Icon::Globe,
-            Rect::new(center - 14.0, top + 10.0, center + 14.0, top + 38.0),
-            if failed { CORAL } else { CYAN },
+            match view.native.panel {
+                NativePanel::Comments => Icon::Message,
+                NativePanel::Details => Icon::Link,
+                NativePanel::Capabilities => Icon::Help,
+            },
+            Rect::new(
+                panel.left + 17.0,
+                panel.top + 181.0,
+                panel.left + 31.0,
+                panel.top + 195.0,
+            ),
+            SECONDARY,
         );
         self.text(
-            match online.status {
-                OnlineStatus::Starting => "Uruchamiam TikToka",
-                OnlineStatus::RuntimeMissing => "Potrzebny jest WebView2",
-                OnlineStatus::Failed => "Nie udało się otworzyć strony",
-                OnlineStatus::Ready => unreachable!(),
-            },
-            Rect::new(left + 24.0, top + 62.0, right - 24.0, top + 102.0),
-            Font::Heading,
+            title,
+            Rect::new(
+                panel.left + 40.0,
+                panel.top + 177.0,
+                panel.right - 16.0,
+                panel.top + 198.0,
+            ),
+            Font::Small,
+            SECONDARY,
+            false,
+            false,
+        )?;
+        let offset = l.detail_offset(view);
+        for (row, line) in l
+            .detail_rows
+            .iter()
+            .zip(view.native.detail_lines.iter().skip(offset))
+        {
+            self.text(line, *row, Font::Body, SECONDARY, false, true)?;
+        }
+        if view.native.detail_lines.is_empty()
+            && let Some(row) = l.detail_rows.first()
+        {
+            self.text(
+                "Brak dostępnych danych.",
+                *row,
+                Font::Body,
+                MUTED,
+                false,
+                true,
+            )?;
+        }
+        for (rect, action, icon, enabled) in [
+            (l.details_up, UiAction::DetailsUp, Icon::Up, offset > 0),
+            (
+                l.details_down,
+                UiAction::DetailsDown,
+                Icon::Down,
+                offset + l.detail_rows.len() < view.native.detail_lines.len(),
+            ),
+        ] {
+            if enabled {
+                self.icon_button(rect, action, icon, false, view);
+            } else {
+                self.icon(icon, rect.inset(8.0), MUTED);
+            }
+        }
+        if view.native.panel == NativePanel::Comments && view.native.can_more_comments {
+            self.text_button(
+                l.copy_link,
+                UiAction::MoreComments,
+                "Więcej komentarzy",
+                false,
+                view,
+            )?;
+        } else if view.native.can_copy_link {
+            self.text_button(l.copy_link, UiAction::CopyLink, "Kopiuj link", false, view)?;
+        } else {
+            self.text("Brak linku", l.copy_link, Font::Small, MUTED, true, false)?;
+        }
+        Ok(())
+    }
+
+    fn draw_unavailable(&mut self, l: &Layout, _view: &UiSnapshot) -> Result<()> {
+        self.round(l.video, 10.0, PANEL, 1.0);
+        self.outline_round(l.video, 10.0, LINE, 1.0);
+        let cx = (l.video.left + l.video.right) * 0.5;
+        let cy = (l.video.top + l.video.bottom) * 0.5;
+        self.icon(
+            Icon::Link,
+            Rect::new(cx - 16.0, cy - 58.0, cx + 16.0, cy - 26.0),
+            SECONDARY,
+        );
+        self.text(
+            "Film niedostępny",
+            Rect::new(
+                l.video.left + 12.0,
+                cy - 10.0,
+                l.video.right - 12.0,
+                cy + 34.0,
+            ),
+            Font::Medium,
             TEXT,
+            true,
+            true,
+        )?;
+        self.text(
+            "Dane filmu pozostają dostępne",
+            Rect::new(
+                l.video.left + 12.0,
+                cy + 36.0,
+                l.video.right - 12.0,
+                cy + 84.0,
+            ),
+            Font::Small,
+            MUTED,
+            true,
+            true,
+        )
+    }
+
+    fn draw_post_navigation(&mut self, l: &Layout, view: &UiSnapshot) -> Result<()> {
+        self.icon_button(l.previous, UiAction::Previous, Icon::Up, false, view);
+        self.icon_button(l.next, UiAction::Next, Icon::Down, false, view);
+        self.icon_button(
+            l.bookmark,
+            UiAction::ToggleBookmark,
+            Icon::Bookmark,
+            view.bookmarked,
+            view,
+        );
+        self.text(
+            "↑ / ↓",
+            Rect::new(
+                l.previous.left - 6.0,
+                l.next.bottom + 5.0,
+                l.next.right + 6.0,
+                l.next.bottom + 24.0,
+            ),
+            Font::Tiny,
+            MUTED,
             true,
             false,
         )?;
-        let message = if !online.message.is_empty() {
-            online.message.as_str()
-        } else {
-            match online.status {
-                OnlineStatus::Starting => "Pierwsze uruchomienie może potrwać chwilę.",
-                OnlineStatus::RuntimeMissing => {
-                    "Zainstaluj silnik Microsoft Edge WebView2 lub otwórz TikToka w swojej przeglądarce."
-                }
-                OnlineStatus::Failed => "Spróbuj ponownie lub kontynuuj w swojej przeglądarce.",
-                OnlineStatus::Ready => "",
-            }
-        };
         self.text(
-            message,
-            Rect::new(left + 36.0, top + 110.0, right - 36.0, top + 180.0),
-            Font::Body,
-            SECONDARY,
+            if view.bookmarked {
+                "Zapisano"
+            } else {
+                "Zapisz lokalnie"
+            },
+            Rect::new(
+                l.bookmark.left - 14.0,
+                l.bookmark.bottom + 6.0,
+                l.bookmark.right + 14.0,
+                l.bookmark.bottom + 25.0,
+            ),
+            Font::Tiny,
+            if view.bookmarked { CORAL } else { MUTED },
             true,
-            true,
-        )?;
-        if failed {
-            self.text_button(
-                l.online_retry,
-                UiAction::OnlineRetry,
-                "Spróbuj ponownie",
-                true,
-                view,
-            )?;
-            self.text_button(
-                l.online_error_external,
-                UiAction::OnlineExternal,
-                "Otwórz w przeglądarce",
-                false,
-                view,
-            )?;
-        }
-        if online.status == OnlineStatus::RuntimeMissing {
-            self.text_button(
-                l.online_install_runtime,
-                UiAction::OnlineInstallRuntime,
-                "Pobierz WebView2 od Microsoftu",
-                false,
-                view,
-            )?;
-        }
-        Ok(())
+            false,
+        )
     }
 
     fn draw_loading(&mut self, l: &Layout) -> Result<()> {
-        let center = (l.sidebar.right + l.width) * 0.5;
-        let middle = l.video.top + l.video.height() * 0.5;
-        let card = Rect::new(center - 38.0, middle - 126.0, center + 38.0, middle - 16.0);
-        self.round(card, 12.0, PANEL, 1.0);
-        self.outline_round(card, 12.0, LINE, 1.0);
-        self.round(
-            Rect::new(
-                card.left + 13.0,
-                card.top + 14.0,
-                card.right - 13.0,
-                card.top + 58.0,
-            ),
-            6.0,
-            0x243b3c,
-            1.0,
+        self.round(l.video, 10.0, PANEL, 1.0);
+        let cx = (l.video.left + l.video.right) * 0.5;
+        let cy = (l.video.top + l.video.bottom) * 0.5;
+        self.icon(
+            Icon::Play,
+            Rect::new(cx - 14.0, cy - 38.0, cx + 14.0, cy - 10.0),
+            CYAN,
         );
-        self.round(
-            Rect::new(
-                card.left + 13.0,
-                card.bottom - 33.0,
-                card.right - 13.0,
-                card.bottom - 29.0,
-            ),
-            2.0,
-            LINE,
-            1.0,
-        );
-        self.round(
-            Rect::new(
-                card.left + 13.0,
-                card.bottom - 21.0,
-                card.right - 27.0,
-                card.bottom - 17.0,
-            ),
-            2.0,
-            LINE,
-            1.0,
-        );
-        for (offset, alpha) in [(-12.0, 0.4), (0.0, 0.7), (12.0, 1.0)] {
-            self.circle(center + offset, middle + 17.0, 3.0, CYAN, alpha);
-        }
         self.text(
             "Wczytywanie…",
             Rect::new(
-                l.sidebar.right + 20.0,
-                middle + 38.0,
-                l.width - 20.0,
-                middle + 76.0,
+                l.video.left + 12.0,
+                cy + 10.0,
+                l.video.right - 12.0,
+                cy + 46.0,
             ),
-            Font::Heading,
-            TEXT,
-            true,
-            false,
-        )?;
-        self.text(
-            "Przygotowujemy film do odtwarzania.",
-            Rect::new(
-                l.sidebar.right + 20.0,
-                middle + 82.0,
-                l.width - 20.0,
-                middle + 110.0,
-            ),
-            Font::Body,
+            Font::Medium,
             SECONDARY,
             true,
-            false,
-        )?;
-        Ok(())
+            true,
+        )
     }
 
     fn draw_empty(&mut self, l: &Layout, view: &UiSnapshot) -> Result<()> {
-        let center = (l.sidebar.right + l.width) * 0.5;
+        let center = (l.player_area.left + l.player_area.right) * 0.5;
         let middle = l.video.top + l.video.height() * 0.5;
-        let card = Rect::new(center - 38.0, middle - 152.0, center + 38.0, middle - 42.0);
+        let card = Rect::new(center - 30.0, middle - 130.0, center + 30.0, middle - 42.0);
         self.round(
             Rect::new(
-                card.left + 14.0,
-                card.top + 8.0,
-                card.right + 14.0,
-                card.bottom + 8.0,
+                card.left + 10.0,
+                card.top + 6.0,
+                card.right + 10.0,
+                card.bottom + 6.0,
             ),
-            12.0,
+            10.0,
             0x35212b,
             1.0,
         );
         self.round(
             Rect::new(
-                card.left - 14.0,
-                card.top - 6.0,
-                card.right - 14.0,
-                card.bottom - 6.0,
+                card.left - 10.0,
+                card.top - 5.0,
+                card.right - 10.0,
+                card.bottom - 5.0,
             ),
-            12.0,
+            10.0,
             0x173b3a,
             1.0,
         );
-        self.round(card, 12.0, PANEL, 1.0);
-        self.outline_round(card, 12.0, LINE, 1.0);
-        self.circle(center, card.top + 43.0, 20.0, 0x293a3c, 1.0);
+        self.round(card, 10.0, PANEL, 1.0);
+        self.outline_round(card, 10.0, LINE, 1.0);
         self.icon(
             Icon::Play,
             Rect::new(
                 center - 12.0,
-                card.top + 30.0,
-                center + 13.0,
-                card.top + 56.0,
+                card.top + 27.0,
+                center + 14.0,
+                card.top + 53.0,
             ),
             CYAN,
         );
-        self.round(
-            Rect::new(
-                card.left + 15.0,
-                card.bottom - 27.0,
-                card.right - 15.0,
-                card.bottom - 23.0,
-            ),
-            2.0,
-            LINE,
-            1.0,
-        );
-        self.round(
-            Rect::new(
-                card.left + 15.0,
-                card.bottom - 16.0,
-                card.right - 28.0,
-                card.bottom - 12.0,
-            ),
-            2.0,
-            LINE,
-            1.0,
-        );
+        let title = if view.native.section == NativeSection::Bookmarks {
+            "Brak zapisanych filmów"
+        } else if view.native.section == NativeSection::Library {
+            "Dodaj pierwszy film"
+        } else {
+            "Brak filmów w tym widoku"
+        };
         self.text(
-            "Twoje filmy. Twoje tempo.",
+            title,
             Rect::new(
-                l.sidebar.right + 20.0,
-                middle - 14.0,
-                l.width - 20.0,
-                middle + 26.0,
+                l.player_area.left,
+                middle - 20.0,
+                l.player_area.right,
+                middle + 16.0,
             ),
-            Font::Display,
+            Font::Heading,
             TEXT,
             true,
             false,
         )?;
         self.text(
-            "Otwórz film lub wklej publiczny link.\nLekki odtwarzacz, bez rozpraszania.",
+            "Wklej link albo otwórz plik z dysku.",
             Rect::new(
-                l.sidebar.right + 20.0,
-                middle + 31.0,
-                l.width - 20.0,
-                middle + 68.0,
+                l.player_area.left,
+                middle + 18.0,
+                l.player_area.right,
+                middle + 48.0,
             ),
-            Font::Body,
+            Font::Small,
             SECONDARY,
             true,
-            true,
+            false,
         )?;
         self.text_button(l.empty_open, UiAction::OpenFile, "Otwórz plik", true, view)?;
         self.text_button(
@@ -1307,19 +1213,6 @@ impl Renderer {
             "Wklej link",
             false,
             view,
-        )?;
-        self.text(
-            "Możesz też przeciągnąć plik do okna",
-            Rect::new(
-                l.sidebar.right + 20.0,
-                middle + 124.0,
-                l.width - 20.0,
-                middle + 150.0,
-            ),
-            Font::Small,
-            MUTED,
-            true,
-            false,
         )?;
         Ok(())
     }
@@ -1363,45 +1256,7 @@ impl Renderer {
                 TEXT,
             );
         }
-        self.icon_button(l.previous, UiAction::Previous, Icon::Up, false, view);
-        self.icon_button(l.next, UiAction::Next, Icon::Down, false, view);
-        self.icon_button(
-            l.bookmark,
-            UiAction::ToggleBookmark,
-            Icon::Bookmark,
-            view.bookmarked,
-            view,
-        );
-        self.text(
-            "↑ / ↓",
-            Rect::new(
-                l.previous.left - 6.0,
-                l.next.bottom + 5.0,
-                l.next.right + 6.0,
-                l.next.bottom + 24.0,
-            ),
-            Font::Tiny,
-            MUTED,
-            true,
-            false,
-        )?;
-        self.text(
-            if view.bookmarked {
-                "Zapisano"
-            } else {
-                "Zapisz"
-            },
-            Rect::new(
-                l.bookmark.left - 10.0,
-                l.bookmark.bottom + 6.0,
-                l.bookmark.right + 10.0,
-                l.bookmark.bottom + 25.0,
-            ),
-            Font::Tiny,
-            if view.bookmarked { CORAL } else { MUTED },
-            true,
-            false,
-        )?;
+        self.draw_post_navigation(l, view)?;
 
         let progress =
             if view.duration.is_finite() && view.duration > 0.0 && view.current_time.is_finite() {
@@ -1884,16 +1739,6 @@ impl Renderer {
                 );
                 line(0.08, 0.5, 0.92, 0.5);
             }
-            Icon::Back | Icon::Forward => {
-                let (tip, tail) = if matches!(icon, Icon::Back) {
-                    (0.18, 0.78)
-                } else {
-                    (0.82, 0.22)
-                };
-                line(tip, 0.5, tail, 0.5);
-                line(0.5, 0.18, tip, 0.5);
-                line(tip, 0.5, 0.5, 0.82);
-            }
             Icon::Reload => {
                 line(0.84, 0.34, 0.65, 0.14);
                 line(0.65, 0.14, 0.3, 0.14);
@@ -1914,35 +1759,6 @@ impl Renderer {
                 );
                 line(0.65, 0.65, 0.94, 0.94);
             }
-            Icon::People => {
-                self.outline_round(
-                    Rect::new(x + w * 0.12, y + h * 0.08, x + w * 0.48, y + h * 0.44),
-                    w * 0.18,
-                    rgb,
-                    1.5,
-                );
-                self.outline_round(
-                    Rect::new(x + w * 0.53, y + h * 0.19, x + w * 0.82, y + h * 0.48),
-                    w * 0.145,
-                    rgb,
-                    1.5,
-                );
-                line(0.04, 0.86, 0.08, 0.64);
-                line(0.08, 0.64, 0.25, 0.55);
-                line(0.25, 0.55, 0.45, 0.55);
-                line(0.45, 0.55, 0.63, 0.69);
-                line(0.63, 0.69, 0.65, 0.86);
-                line(0.65, 0.86, 0.04, 0.86);
-                line(0.67, 0.58, 0.83, 0.6);
-                line(0.83, 0.6, 0.95, 0.83);
-            }
-            Icon::Live => {
-                self.circle(x + w * 0.5, y + h * 0.5, w * 0.1, rgb, 1.0);
-                for (edge, middle) in [(0.08, 0.0), (0.28, 0.2), (0.72, 0.8), (0.92, 1.0)] {
-                    line(edge, 0.18, middle, 0.5);
-                    line(middle, 0.5, edge, 0.82);
-                }
-            }
             Icon::Message => {
                 self.outline_round(
                     Rect::new(x + w * 0.08, y + h * 0.1, x + w * 0.92, y + h * 0.72),
@@ -1954,14 +1770,6 @@ impl Renderer {
                 line(0.22, 0.93, 0.45, 0.72);
                 line(0.26, 0.32, 0.72, 0.32);
                 line(0.26, 0.49, 0.58, 0.49);
-            }
-            Icon::Upload => {
-                line(0.5, 0.08, 0.5, 0.66);
-                line(0.24, 0.33, 0.5, 0.08);
-                line(0.5, 0.08, 0.76, 0.33);
-                line(0.12, 0.59, 0.12, 0.88);
-                line(0.12, 0.88, 0.88, 0.88);
-                line(0.88, 0.88, 0.88, 0.59);
             }
             Icon::Profile => {
                 self.outline_round(
@@ -2010,46 +1818,5 @@ fn d2d_rect(rect: Rect) -> D2D_RECT_F {
         top: rect.top,
         right: rect.right,
         bottom: rect.bottom,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn online_address_separates_origin_from_path_and_preserves_long_host_suffix() {
-        let (origin, path) =
-            address_lines("https://accounts.google.com/o/oauth2/v2/auth?state=secret#result");
-        assert_eq!(origin, "https://accounts.google.com");
-        assert_eq!(path, "/o/oauth2/v2/auth?…#…");
-        assert!(!origin.contains("secret") && !path.contains("secret"));
-        let hostile = format!(
-            "https://www.tiktok.com.{}.example.invalid/login",
-            "a".repeat(63)
-        );
-        let (origin, path) = address_lines(&hostile);
-        assert!(origin.contains('…'));
-        assert!(origin.ends_with(".example.invalid"));
-        assert_eq!(path, "/login");
-        assert_eq!(
-            address_lines("about:blank"),
-            ("about:blank".into(), String::new())
-        );
-    }
-
-    #[test]
-    fn search_navigation_highlight_requires_the_official_origin() {
-        let view = |url: &str| crate::online::OnlineView::starting(OnlinePage::ForYou, url.into());
-        assert!(is_online_search(&view(
-            "https://www.tiktok.com/search?q=rust"
-        )));
-        assert!(!is_online_search(&view(
-            "https://www.tiktok.com.evil.example/search?q=rust"
-        )));
-        assert!(!is_online_search(&view(
-            "https://accounts.google.com/search"
-        )));
-        assert!(!is_online_search(&view("https://www.tiktok.com/foryou")));
     }
 }
