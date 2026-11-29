@@ -1,0 +1,3941 @@
+{
+  "schema_version": 1,
+  "version": "0.4.0",
+  "verified_at_utc": "2026-11-29T11:07:39.602127+00:00",
+  "tested_source_commit": "186859b3a0708677c2d7a07c0f2dbb046cdbf86a",
+  "source_url": "https://github.com/barury11/RustTok/commit/186859b3a0708677c2d7a07c0f2dbb046cdbf86a",
+  "workflow": {
+    "id": 46254981151,
+    "run_number": 26,
+    "head_sha": "186859b3a0708677c2d7a07c0f2dbb046cdbf86a",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "https://github.com/barury11/RustTok/actions/runs/46254981151",
+    "created_at": "2026-11-29T10:59:31Z",
+    "updated_at": "2026-11-29T11:06:28Z",
+    "jobs": [
+      {
+        "id": 141321479556,
+        "name": "Portable tests and formatting",
+        "status": "completed",
+        "conclusion": "success",
+        "run_id": 46254981151,
+        "logs_url": null,
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1
+          },
+          {
+            "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2
+          },
+          {
+            "name": "Install pinned Rust",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3
+          },
+          {
+            "name": "Run cargo fmt --all -- --check",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 4
+          },
+          {
+            "name": "Run cargo clippy --locked --all-targets -- -D warnings",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 5
+          },
+          {
+            "name": "Run cargo test --locked --all-targets",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6
+          },
+          {
+            "name": "Generate locked dependency notices",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 7
+          },
+          {
+            "name": "Share dependency notices with Windows",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 8
+          },
+          {
+            "name": "Generate synthetic streaming fixture",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 9
+          },
+          {
+            "name": "Share test fixture with Windows",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 10
+          },
+          {
+            "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 20
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 21
+          }
+        ]
+      },
+      {
+        "id": 141321764617,
+        "name": "Windows arm64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_id": 46254981151,
+        "logs_url": null,
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1
+          },
+          {
+            "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2
+          },
+          {
+            "name": "Install pinned Rust",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3
+          },
+          {
+            "name": "Check native code",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 4
+          },
+          {
+            "name": "Parse Windows validation scripts",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 5
+          },
+          {
+            "name": "Install Windows media support for runtime tests",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 6
+          },
+          {
+            "name": "Prepare Windows audio output for runtime tests",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 7
+          },
+          {
+            "name": "Native unit tests",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 8
+          },
+          {
+            "name": "Build portable executable",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 9
+          },
+          {
+            "name": "Download synthetic streaming fixture",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 10
+          },
+          {
+            "name": "Native UI and playback smoke",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 11
+          },
+          {
+            "name": "Prove playback before download completes",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 12
+          },
+          {
+            "name": "Native photo soundtrack regression",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 13
+          },
+          {
+            "name": "Native history and resume smoke",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 14
+          },
+          {
+            "name": "Native timed captions and real UI Automation",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 15
+          },
+          {
+            "name": "Observe native public TikTok playback",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 16
+          },
+          {
+            "name": "Observe public native data providers",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 17
+          },
+          {
+            "name": "Native settings and cache menu interaction",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 18
+          },
+          {
+            "name": "Native reply thread interaction",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 19
+          },
+          {
+            "name": "Observe published public caption track",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 20
+          },
+          {
+            "name": "Observe native photo decoding and carousel",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 21
+          },
+          {
+            "name": "Export native captures for review",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 22
+          },
+          {
+            "name": "Download dependency notices",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 23
+          },
+          {
+            "name": "Package executable and instructions",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 24
+          },
+          {
+            "name": "Upload executable",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 25
+          },
+          {
+            "name": "Upload smoke evidence",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 26
+          },
+          {
+            "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 52
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 53
+          }
+        ]
+      },
+      {
+        "id": 141321764713,
+        "name": "Windows x64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_id": 46254981151,
+        "logs_url": null,
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1
+          },
+          {
+            "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2
+          },
+          {
+            "name": "Install pinned Rust",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3
+          },
+          {
+            "name": "Check native code",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 4
+          },
+          {
+            "name": "Parse Windows validation scripts",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 5
+          },
+          {
+            "name": "Install Windows media support for runtime tests",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6
+          },
+          {
+            "name": "Prepare Windows audio output for runtime tests",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 7
+          },
+          {
+            "name": "Native unit tests",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 8
+          },
+          {
+            "name": "Build portable executable",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 9
+          },
+          {
+            "name": "Download synthetic streaming fixture",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 10
+          },
+          {
+            "name": "Native UI and playback smoke",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 11
+          },
+          {
+            "name": "Prove playback before download completes",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 12
+          },
+          {
+            "name": "Native photo soundtrack regression",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 13
+          },
+          {
+            "name": "Native history and resume smoke",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 14
+          },
+          {
+            "name": "Native timed captions and real UI Automation",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 15
+          },
+          {
+            "name": "Observe native public TikTok playback",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 16
+          },
+          {
+            "name": "Observe public native data providers",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 17
+          },
+          {
+            "name": "Native settings and cache menu interaction",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 18
+          },
+          {
+            "name": "Native reply thread interaction",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 19
+          },
+          {
+            "name": "Observe published public caption track",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 20
+          },
+          {
+            "name": "Observe native photo decoding and carousel",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 21
+          },
+          {
+            "name": "Export native captures for review",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 22
+          },
+          {
+            "name": "Download dependency notices",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 23
+          },
+          {
+            "name": "Package executable and instructions",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 24
+          },
+          {
+            "name": "Upload executable",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 25
+          },
+          {
+            "name": "Upload smoke evidence",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 26
+          },
+          {
+            "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 52
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 53
+          }
+        ]
+      }
+    ]
+  },
+  "test_results": {
+    "portable": {
+      "test_summaries": [
+        {
+          "outcome": "ok",
+          "passed": 134,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered_out": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered_out": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered_out": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered_out": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 0,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered_out": 0
+        }
+      ],
+      "unit_tests_passed": 134
+    },
+    "arm64": {
+      "test_summaries": [],
+      "runtime_executed": false
+    },
+    "x64": {
+      "test_summaries": [
+        {
+          "outcome": "ok",
+          "passed": 213,
+          "failed": 0,
+          "ignored": 3,
+          "measured": 0,
+          "filtered_out": 0
+        },
+        {
+          "outcome": "ok",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered_out": 215
+        },
+        {
+          "outcome": "ok",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered_out": 215
+        },
+        {
+          "outcome": "ok",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered_out": 215
+        }
+      ],
+      "unit_tests_passed": 213,
+      "explicit_media_tests_passed": 3,
+      "explicit_media_tests": [
+        "native_media_smoke",
+        "native_progressive_media_smoke",
+        "native_photo_audio_smoke"
+      ]
+    }
+  },
+  "source_checkout_verified_in_logs": {
+    "Portable tests and formatting": true,
+    "Windows arm64": true,
+    "Windows x64": true
+  },
+  "required_individual_success_steps": {
+    "Portable tests and formatting": [
+      "Run cargo fmt --all -- --check",
+      "Run cargo clippy --locked --all-targets -- -D warnings",
+      "Run cargo test --locked --all-targets",
+      "Generate locked dependency notices",
+      "Share dependency notices with Windows",
+      "Generate synthetic streaming fixture",
+      "Share test fixture with Windows"
+    ],
+    "Windows arm64": [
+      "Check native code",
+      "Build portable executable",
+      "Download dependency notices",
+      "Package executable and instructions",
+      "Upload executable"
+    ],
+    "Windows x64": [
+      "Check native code",
+      "Parse Windows validation scripts",
+      "Install Windows media support for runtime tests",
+      "Prepare Windows audio output for runtime tests",
+      "Native unit tests",
+      "Build portable executable",
+      "Download synthetic streaming fixture",
+      "Native UI and playback smoke",
+      "Prove playback before download completes",
+      "Native photo soundtrack regression",
+      "Native history and resume smoke",
+      "Native timed captions and real UI Automation",
+      "Observe native public TikTok playback",
+      "Observe public native data providers",
+      "Native settings and cache menu interaction",
+      "Native reply thread interaction",
+      "Observe published public caption track",
+      "Observe native photo decoding and carousel",
+      "Export native captures for review",
+      "Download dependency notices",
+      "Package executable and instructions",
+      "Upload executable",
+      "Upload smoke evidence"
+    ]
+  },
+  "assembly_inputs_sha256": {
+    "ci-summary.json": "fbec62d93b8c53accf1106d08457e216c1a0a3cb7fd08f1f8086a0707b256526",
+    "runtime-review.json": "92caaec14bf2362fa05b8be129ffbf1d93672dc68c0e234d4d323080fe3bdd8b",
+    "download-verification.json": "437667e1a7a1e3116c0d64622866490e7f69124ce06cc3c31b341eeeefc50777",
+    "manual-review.json": "b8c25bfb0a0a47e740233247e147af56d6a56b0347ee9dbc04a7445e6c652489",
+    "artifacts.json": "7f484d89f04a8d868f37e98ffb2a949e303b5b7b556c1a562d57c0d2a528e831"
+  },
+  "assembly_verification": {
+    "runtime_json_matches_smoke_archive": true,
+    "archives_match_github_digest_run_and_source": true,
+    "manually_reviewed_images_match_archive_bytes": true
+  },
+  "environment": {
+    "windows_runner": "windows-2022",
+    "rust": "1.100.1",
+    "windows_x64_executed": true,
+    "windows_arm64_executed": false,
+    "local_artifact_download_and_verification_available": true
+  },
+  "artifacts": [
+    {
+      "id": 15308220141,
+      "name": "RustTok-dependency-notices",
+      "size_in_bytes": 58647,
+      "url": "https://api.github.com/repos/barury11/RustTok/actions/artifacts/15308220141",
+      "archive_download_url": "https://api.github.com/repos/barury11/RustTok/actions/artifacts/15308220141/zip",
+      "expired": false,
+      "created_at": "2026-11-29T11:00:11Z",
+      "expires_at": "2026-12-29T11:00:10Z",
+      "updated_at": "2026-11-29T11:00:11Z",
+      "digest": "sha256:01b7f343ebb80d65e42e512a0e446e577f66b1d2fd9dcad1667053ddfe33310b",
+      "workflow_run": {
+        "id": 46254981151,
+        "repository_id": 1476048835,
+        "head_repository_id": 1476048835,
+        "head_branch": "feature/native-next",
+        "head_sha": "186859b3a0708677c2d7a07c0f2dbb046cdbf86a"
+      }
+    },
+    {
+      "id": 15307907743,
+      "name": "RustTok-windows-x64",
+      "size_in_bytes": 1008289,
+      "url": "https://api.github.com/repos/barury11/RustTok/actions/artifacts/15307907743",
+      "archive_download_url": "https://api.github.com/repos/barury11/RustTok/actions/artifacts/15307907743/zip",
+      "expired": false,
+      "created_at": "2026-11-29T11:06:22Z",
+      "expires_at": "2026-12-29T11:06:21Z",
+      "updated_at": "2026-11-29T11:06:22Z",
+      "digest": "sha256:a725a6688ab17243aacf222409a8b1933c47965dd899abe35cd165d79a9132c8",
+      "workflow_run": {
+        "id": 46254981151,
+        "repository_id": 1476048835,
+        "head_repository_id": 1476048835,
+        "head_branch": "feature/native-next",
+        "head_sha": "186859b3a0708677c2d7a07c0f2dbb046cdbf86a"
+      }
+    },
+    {
+      "id": 15307836440,
+      "name": "RustTok-windows-arm64",
+      "size_in_bytes": 954852,
+      "url": "https://api.github.com/repos/barury11/RustTok/actions/artifacts/15307836440",
+      "archive_download_url": "https://api.github.com/repos/barury11/RustTok/actions/artifacts/15307836440/zip",
+      "expired": false,
+      "created_at": "2026-11-29T11:03:23Z",
+      "expires_at": "2026-12-29T11:03:22Z",
+      "updated_at": "2026-11-29T11:03:23Z",
+      "digest": "sha256:9067a1b54fb4f4ed5f115adca06da23487cb29f3b217bd36ba601369959b896b",
+      "workflow_run": {
+        "id": 46254981151,
+        "repository_id": 1476048835,
+        "head_repository_id": 1476048835,
+        "head_branch": "feature/native-next",
+        "head_sha": "186859b3a0708677c2d7a07c0f2dbb046cdbf86a"
+      }
+    },
+    {
+      "id": 15307593673,
+      "name": "RustTok-windows-x64-smoke",
+      "size_in_bytes": 3069373,
+      "url": "https://api.github.com/repos/barury11/RustTok/actions/artifacts/15307593673",
+      "archive_download_url": "https://api.github.com/repos/barury11/RustTok/actions/artifacts/15307593673/zip",
+      "expired": false,
+      "created_at": "2026-11-29T11:06:24Z",
+      "expires_at": "2026-12-29T11:06:22Z",
+      "updated_at": "2026-11-29T11:06:24Z",
+      "digest": "sha256:3b6ee1fe0d86b4e0e498fed899f07feb70f554d0e753747c16628f47a2ed8df6",
+      "workflow_run": {
+        "id": 46254981151,
+        "repository_id": 1476048835,
+        "head_repository_id": 1476048835,
+        "head_branch": "feature/native-next",
+        "head_sha": "186859b3a0708677c2d7a07c0f2dbb046cdbf86a"
+      }
+    },
+    {
+      "id": 15307162804,
+      "name": "progressive-test-fixture",
+      "size_in_bytes": 9412798,
+      "url": "https://api.github.com/repos/barury11/RustTok/actions/artifacts/15307162804",
+      "archive_download_url": "https://api.github.com/repos/barury11/RustTok/actions/artifacts/15307162804/zip",
+      "expired": false,
+      "created_at": "2026-11-29T11:00:33Z",
+      "expires_at": "2026-12-04T11:00:31Z",
+      "updated_at": "2026-11-29T11:00:33Z",
+      "digest": "sha256:3330701d26c6f513766e83fb0449c630dd6eef92293da91278d1d53baf0740e9",
+      "workflow_run": {
+        "id": 46254981151,
+        "repository_id": 1476048835,
+        "head_repository_id": 1476048835,
+        "head_branch": "feature/native-next",
+        "head_sha": "186859b3a0708677c2d7a07c0f2dbb046cdbf86a"
+      }
+    }
+  ],
+  "download_verification": {
+    "source_commit": "186859b3a0708677c2d7a07c0f2dbb046cdbf86a",
+    "archives": [
+      {
+        "name": "RustTok-dependency-notices",
+        "id": 15308220141,
+        "bytes": 58647,
+        "sha256": "01b7f343ebb80d65e42e512a0e446e577f66b1d2fd9dcad1667053ddfe33310b",
+        "expires_at": "2026-12-29T11:00:10Z"
+      },
+      {
+        "name": "RustTok-windows-x64",
+        "id": 15307907743,
+        "bytes": 1008289,
+        "sha256": "a725a6688ab17243aacf222409a8b1933c47965dd899abe35cd165d79a9132c8",
+        "expires_at": "2026-12-29T11:06:21Z"
+      },
+      {
+        "name": "RustTok-windows-arm64",
+        "id": 15307836440,
+        "bytes": 954852,
+        "sha256": "9067a1b54fb4f4ed5f115adca06da23487cb29f3b217bd36ba601369959b896b",
+        "expires_at": "2026-12-29T11:03:22Z"
+      },
+      {
+        "name": "RustTok-windows-x64-smoke",
+        "id": 15307593673,
+        "bytes": 3069373,
+        "sha256": "3b6ee1fe0d86b4e0e498fed899f07feb70f554d0e753747c16628f47a2ed8df6",
+        "expires_at": "2026-12-29T11:06:22Z"
+      }
+    ],
+    "packages": {
+      "x64": {
+        "architecture": "x64",
+        "pe_machine": "0x8664",
+        "version": "0.4.0",
+        "source_commit": "186859b3a0708677c2d7a07c0f2dbb046cdbf86a",
+        "native_ui": true,
+        "browser_engine": false,
+        "bytes": 1923584,
+        "sha256": "271cef225f96cbc6bca5190b42698115a586d6d1621b3ec1bf3c353ff7eddac7",
+        "notice_sha256": {
+          "THIRD_PARTY_NOTICES.txt": "e30b1810843cc0ca46c03bf0f1ced551c172afeb676c958858ea83708e7873bc",
+          "RUST-STANDARD-LIBRARY-NOTICES.html": "626556344c12679d7cab2c1aa2ce80de01937b62c2c88c62f0650a469be18799"
+        }
+      },
+      "arm64": {
+        "architecture": "arm64",
+        "pe_machine": "0xAA64",
+        "version": "0.4.0",
+        "source_commit": "186859b3a0708677c2d7a07c0f2dbb046cdbf86a",
+        "native_ui": true,
+        "browser_engine": false,
+        "bytes": 1720832,
+        "sha256": "9560abdaee19e49728a978601f1190f587ae3e197569fbb80ccd37265f600874",
+        "notice_sha256": {
+          "THIRD_PARTY_NOTICES.txt": "e30b1810843cc0ca46c03bf0f1ced551c172afeb676c958858ea83708e7873bc",
+          "RUST-STANDARD-LIBRARY-NOTICES.html": "626556344c12679d7cab2c1aa2ce80de01937b62c2c88c62f0650a469be18799"
+        }
+      }
+    },
+    "checks": [
+      {
+        "check": "RustTok-dependency-notices: downloaded ZIP length",
+        "passed": true
+      },
+      {
+        "check": "RustTok-dependency-notices: GitHub ZIP digest",
+        "passed": true
+      },
+      {
+        "check": "RustTok-dependency-notices: exact source binding",
+        "passed": true
+      },
+      {
+        "check": "RustTok-dependency-notices: bounded expanded size",
+        "passed": true
+      },
+      {
+        "check": "RustTok-dependency-notices: no duplicate files",
+        "passed": true
+      },
+      {
+        "check": "RustTok-dependency-notices: safe member THIRD_PARTY_NOTICES.txt",
+        "passed": true
+      },
+      {
+        "check": "RustTok-dependency-notices: safe member RUST-STANDARD-LIBRARY-NOTICES.html",
+        "passed": true
+      },
+      {
+        "check": "RustTok-dependency-notices: safe member docs/dependency-notices.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: downloaded ZIP length",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: GitHub ZIP digest",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: exact source binding",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: bounded expanded size",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: no duplicate files",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: safe member build-info.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: safe member RUST-STANDARD-LIBRARY-NOTICES.html",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: safe member RustTok.exe",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: safe member README.md",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: safe member SHA256SUMS.txt",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: safe member THIRD_PARTY_NOTICES.txt",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: exact six-file package",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: build manifest source and architecture",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: native build manifest",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: EXE manifest digest and length",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: EXE checksum file",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: DOS header",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: PE signature",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: PE32+ machine",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: exact notice digest THIRD_PARTY_NOTICES.txt",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64: exact notice digest RUST-STANDARD-LIBRARY-NOTICES.html",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: downloaded ZIP length",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: GitHub ZIP digest",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: exact source binding",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: bounded expanded size",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: no duplicate files",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: safe member README.md",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: safe member RUST-STANDARD-LIBRARY-NOTICES.html",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: safe member build-info.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: safe member RustTok.exe",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: safe member SHA256SUMS.txt",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: safe member THIRD_PARTY_NOTICES.txt",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: exact six-file package",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: build manifest source and architecture",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: native build manifest",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: EXE manifest digest and length",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: EXE checksum file",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: DOS header",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: PE signature",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: PE32+ machine",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: exact notice digest THIRD_PARTY_NOTICES.txt",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-arm64: exact notice digest RUST-STANDARD-LIBRARY-NOTICES.html",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: downloaded ZIP length",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: GitHub ZIP digest",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: exact source binding",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: bounded expanded size",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: no duplicate files",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-provider.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-audio.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member audio-environment.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-srt-app.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-srt-uia.stderr.log",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-srt-uia.stdout.log",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-srt.bmp",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-srt-uia.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-srt.png",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-srt.stderr.log",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-srt.stdout.log",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-vtt-app.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-vtt-uia.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-vtt-uia.stdout.log",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-vtt-uia.stderr.log",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-vtt.bmp",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-vtt.png",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-vtt.stdout.log",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captions-vtt.stderr.log",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-captures.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-controls-app.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-controls-stderr.txt",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-controls-uia-stderr.txt",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-controls-uia.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-controls.bmp",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-controls.png",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-controls.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-photo-first.bmp",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-photo.bmp",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-photo-provider.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-photo-process.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-photo.stdout.log",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-photo.stderr.log",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-progressive.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-photo.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-provider.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-resume.bmp",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-resume.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-resume.png",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-resume.stderr.log",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-resume.stdout.log",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-thread-app.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-thread-uia-stderr.txt",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-thread-stderr.txt",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-thread-uia.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-thread.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-thread.bmp",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-thread.png",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-tiktok-process.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-tiktok.bmp",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-tiktok.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member native-tiktok.png",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member playback.bmp",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member playback.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member ui-uia.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member ui-process.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member ui.bmp",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member ui.json",
+        "passed": true
+      },
+      {
+        "check": "RustTok-windows-x64-smoke: safe member ui.png",
+        "passed": true
+      }
+    ],
+    "passed": true
+  },
+  "runtime_evidence_review": {
+    "schema_version": 1,
+    "kind": "independent_native_runtime_evidence_review",
+    "passed": true,
+    "pass_scope": "local VTT/SRT runtime, native quality/cache menu, native public reply-thread UI",
+    "complete_tiktok_verified": false,
+    "manual_visual_review_performed": false,
+    "check_count": 114,
+    "required_check_count": 108,
+    "failed_required_checks": [],
+    "checks": [
+      {
+        "name": "caption_manifest.input_native-captions.json",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "caption_manifest.both_local_formats_declared_and_passed",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.one_matching_scenario",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.input_native-captions-vtt-app.json",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.input_native-captions-vtt-uia.json",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.wrapper_success_and_matching_files",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.application_identity_and_success",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.native_and_complete_observation",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.final_native_media_state",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.no_native_media_error",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.bounded_snapshot_sequence",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.monotonic_present_and_load_counters",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.local_single_source_and_duration",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.separate_uia_caption_driver",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.action_ownership_and_patterns",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.six_actual_seek_actions",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.playback_and_real_caption_shortcuts",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.ordered_complete_steps",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.uia_cues_match_real_slider_positions",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.off_on_and_pause_observed",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.backend_observed_six_seek_results",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.backend_cue_intervals_and_fingerprints",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.unique_actual_resume_snapshot",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.real_resume_clock_frames_and_source",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.final_native_caption_text_and_interval",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.wrapper_runtime_matches_independent_sources",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.actual_capture_bmp",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_vtt.capture_matches_recorded_bytes_dimensions_sha256",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.one_matching_scenario",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.input_native-captions-srt-app.json",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.input_native-captions-srt-uia.json",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.wrapper_success_and_matching_files",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.application_identity_and_success",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.native_and_complete_observation",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.final_native_media_state",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.no_native_media_error",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.bounded_snapshot_sequence",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.monotonic_present_and_load_counters",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.local_single_source_and_duration",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.separate_uia_caption_driver",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.action_ownership_and_patterns",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.six_actual_seek_actions",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.playback_and_real_caption_shortcuts",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.ordered_complete_steps",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.uia_cues_match_real_slider_positions",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.off_on_and_pause_observed",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.backend_observed_six_seek_results",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.backend_cue_intervals_and_fingerprints",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.unique_actual_resume_snapshot",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.real_resume_clock_frames_and_source",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.final_native_caption_text_and_interval",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.wrapper_runtime_matches_independent_sources",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.actual_capture_bmp",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "captions_srt.capture_matches_recorded_bytes_dimensions_sha256",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.input_native-controls.json",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.input_native-controls-app.json",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.input_native-controls-uia.json",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.wrapper_success_and_identity",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.application_identity_and_success",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.native_and_complete_observation",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.final_native_media_state",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.no_native_media_error",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.bounded_snapshot_sequence",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.monotonic_present_and_load_counters",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.requested_post_throughout_observation",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.independent_uia_success",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.all_actions_native_owned_patterns",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.external_deadline_observed",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.menu_accessibility_api_provenance",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.actual_quality_and_cache_menu_actions",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.two_settings_invocations_in_both_reports",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.published_variant_and_real_source_change",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.exact_source_load_count",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.one_first_frame_for_selected_source",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.quality_resumed_position_and_new_frames",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.decoder_matches_published_encoding",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.cache_file_checks_and_completed_deletion",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.cache_guard_released_and_playback_continues",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.summary_agrees_with_source_reports",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "controls.actual_capture_bmp",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.input_native-thread.json",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.input_native-thread-app.json",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.input_native-thread-uia.json",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.wrapper_success_and_identity",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.application_identity_and_success",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.native_and_complete_observation",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.final_native_media_state",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.no_native_media_error",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.bounded_snapshot_sequence",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.monotonic_present_and_load_counters",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.requested_post_throughout_observation",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.independent_uia_success",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.all_actions_native_owned_patterns",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.external_deadline_observed",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.fixed_post_parent_and_uia_bindings",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.one_action_ShowComments",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.one_action_MoreReplies",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.one_action_BackToComments",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.one_semantically_bound_parent_open",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.rendered_row_maps_to_actual_parent",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.all_thread_snapshots_bound_to_same_parent",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.two_real_deduplicated_reply_pages",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.server_cursor_progression_and_requested_cursor",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.exact_nonempty_viewport_restoration",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.actual_reply_author_in_owned_viewport",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.video_continues_without_source_reload",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.summary_matches_thread_records",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "thread.actual_capture_bmp",
+        "passed": true,
+        "required": true
+      },
+      {
+        "name": "public_observations.input_native-captions-provider.json",
+        "passed": true,
+        "required": false
+      },
+      {
+        "name": "public_observations.public_caption_contract",
+        "passed": true,
+        "required": false
+      },
+      {
+        "name": "public_observations.public_caption_available_and_parsed",
+        "passed": true,
+        "required": false
+      },
+      {
+        "name": "public_observations.input_native-provider.json",
+        "passed": true,
+        "required": false
+      },
+      {
+        "name": "public_observations.one_search_observation",
+        "passed": true,
+        "required": false
+      },
+      {
+        "name": "public_observations.search_real_nonempty_results",
+        "passed": false,
+        "required": false
+      }
+    ],
+    "scenarios": {
+      "captions_vtt": {
+        "passed": true,
+        "observations": {
+          "process_id": 5864,
+          "cue_count": 4,
+          "duration_seconds": 45.0,
+          "resume_from_seconds": 16.0200003,
+          "final_seconds": 17.0799986,
+          "clock_advance_seconds": 1.0599983000000002,
+          "new_frames_after_resume": 32.0,
+          "source_loads": 1,
+          "final_active_intervals_ms": [
+            [
+              15000,
+              30000
+            ]
+          ],
+          "final_text_bytes": 64,
+          "final_text_fingerprint": "906d8407cdd3c363",
+          "capture": {
+            "filename": "native-captions-vtt.bmp",
+            "present_and_valid_bmp": true,
+            "manual_visual_review_performed": false,
+            "bytes": 2778102,
+            "width": 1008,
+            "height": 689,
+            "sha256": "1fc5d0450b14745be7c2cdc3eeb527f8e8500e2acf9ab1e4d611717693aca70e"
+          }
+        }
+      },
+      "captions_srt": {
+        "passed": true,
+        "observations": {
+          "process_id": 552,
+          "cue_count": 4,
+          "duration_seconds": 45.0,
+          "resume_from_seconds": 16.0200003,
+          "final_seconds": 17.0799986,
+          "clock_advance_seconds": 1.0599983000000002,
+          "new_frames_after_resume": 31.0,
+          "source_loads": 1,
+          "final_active_intervals_ms": [
+            [
+              15000,
+              30000
+            ]
+          ],
+          "final_text_bytes": 64,
+          "final_text_fingerprint": "906d8407cdd3c363",
+          "capture": {
+            "filename": "native-captions-srt.bmp",
+            "present_and_valid_bmp": true,
+            "manual_visual_review_performed": false,
+            "bytes": 2778102,
+            "width": 1008,
+            "height": 689,
+            "sha256": "1629791bb41fb62941193f53dd2a5d0e03710736b6723c40829cae90182d6aa5"
+          }
+        }
+      },
+      "controls": {
+        "passed": true,
+        "observations": {
+          "process_id": 7688,
+          "wrapper_reported_passed": true,
+          "uia_reported_passed": true,
+          "menu_action_count": 3,
+          "settings_snapshot_count": 2,
+          "selected_quality": "variant",
+          "menu_accessibility_apis": [
+            "UIA"
+          ],
+          "used_msaa_menu_fallback": false,
+          "source_loads_before": 1,
+          "source_loads_after": 2,
+          "resume_target_seconds": 0.7633332,
+          "final_seconds": 1.5087708,
+          "new_frames": 19.0,
+          "decoder_dimensions": [
+            576,
+            1024
+          ],
+          "cache_removed_files": 1,
+          "cache_removed_bytes": 39,
+          "cache_file_checks_basis": "external_accessibility_driver_file_checks_plus_native_deletion_report; live_cache_not_in_artifact",
+          "capture": {
+            "filename": "native-controls.bmp",
+            "present_and_valid_bmp": true,
+            "manual_visual_review_performed": false,
+            "bytes": 2778102,
+            "width": 1008,
+            "height": 689,
+            "sha256": "de72b59e55a5b4f77170797e7f44bc2b308ee2c4aa23c947e730e2605157001d"
+          }
+        }
+      },
+      "thread": {
+        "passed": true,
+        "observations": {
+          "process_id": 6488,
+          "post_id": "6718335390845095173",
+          "parent_id": "6718335906996502534",
+          "first_reply_count": 20,
+          "final_reply_count": 40,
+          "new_reply_ids": 20,
+          "first_cursor": "20",
+          "final_cursor": "40",
+          "final_reply_ids_sha256": "88db2c404defcccbf670b5a5ace4e7ebeeaebcb7b1945964b5d37145244cc999",
+          "restored_detail_offset": 3,
+          "viewport_sha256": "59b94eb7d930d9b5ce31afab18391e2699f6c5d5ffc2e62246efb7036af4a562",
+          "source_loads": 1,
+          "final_seconds": 2.5983752,
+          "presented_frames": 73,
+          "capture": {
+            "filename": "native-thread.bmp",
+            "present_and_valid_bmp": true,
+            "manual_visual_review_performed": false,
+            "bytes": 2778102,
+            "width": 1008,
+            "height": 689,
+            "sha256": "1b6212ad539d2bc735db7f525d3ff4aa713bde82a9a6bb428e8cc46765b9c03d"
+          }
+        }
+      }
+    },
+    "public_caption": {
+      "observation_present": true,
+      "report_contract_valid": true,
+      "availability_verified": true,
+      "reported_passed": true,
+      "status": "passed",
+      "post_id": "7047596209028074758",
+      "error_kind": null,
+      "http_status": null,
+      "format": "webvtt",
+      "language": "eng-US",
+      "body_bytes": 691,
+      "cue_count": 12,
+      "duration_seconds": 21.309,
+      "elapsed_ms": 703,
+      "ui_verified": false
+    },
+    "search": {
+      "observation_present": true,
+      "results_verified": false,
+      "reported_passed": false,
+      "parsed": false,
+      "status": "unavailable",
+      "error_kind": "access_denied",
+      "http_status": 403,
+      "latency_ms": 98,
+      "video_count": null,
+      "unavailable_is_not_a_successful_empty_result": true
+    },
+    "source_json": {
+      "native-captions.json": {
+        "sha256": "60b4dcda640e9914512d0d14eafbf28b4acd475a0caff809bbc6fb6714874f85",
+        "bytes": 9054,
+        "readable_json": true
+      },
+      "native-captions-vtt-app.json": {
+        "sha256": "b46ca8ef094043f46164aad35476ec79aa00b7a9122dbb8c3a3871c5c10e5fbe",
+        "bytes": 43782,
+        "readable_json": true
+      },
+      "native-captions-vtt-uia.json": {
+        "sha256": "490c7a3808ec7d4fdc7dbd18e5bdaad2faaf9898925ff4157d66d33f2775574f",
+        "bytes": 13801,
+        "readable_json": true
+      },
+      "native-captions-srt-app.json": {
+        "sha256": "ead39345c53cfa798b8ae9e6326e3e7915500e20ddd8761178ea897984d04150",
+        "bytes": 43627,
+        "readable_json": true
+      },
+      "native-captions-srt-uia.json": {
+        "sha256": "6e13b93ac2f0c6d3c169fab5d052a6b6ece96656801d1d3cc8191aa5c5c6bc24",
+        "bytes": 13772,
+        "readable_json": true
+      },
+      "native-controls.json": {
+        "sha256": "96f0e1cb80fdaf72e254880acacec5803c1b18d0d82e4010df17ede9593f71cc",
+        "bytes": 1132,
+        "readable_json": true
+      },
+      "native-controls-app.json": {
+        "sha256": "d44a6fa9899b8c71bc1f26bd284c3a728c6a12d896685ac59b4c92c93391a19b",
+        "bytes": 30355,
+        "readable_json": true
+      },
+      "native-controls-uia.json": {
+        "sha256": "3cd1fb7c1c807db13966f1db7b4d9d277275c0c9ef7865a04ec0cd5c52774ec5",
+        "bytes": 53904,
+        "readable_json": true
+      },
+      "native-thread.json": {
+        "sha256": "31326583b8a3639034e46655d1393d2a1db24bb71a6b647fd839b16b6443f22b",
+        "bytes": 809,
+        "readable_json": true
+      },
+      "native-thread-app.json": {
+        "sha256": "5f91430b2b43fab5278d416cd8eb0502f7d74e5ebec258b09cd114867866431d",
+        "bytes": 87166,
+        "readable_json": true
+      },
+      "native-thread-uia.json": {
+        "sha256": "b3188fdd747542eecbd194125af7d8adf10b69ababd66c1933c61ad773de7a1e",
+        "bytes": 35409,
+        "readable_json": true
+      },
+      "native-captions-provider.json": {
+        "sha256": "f0b4a64bcc1d7f1120522d8dc8ff40eca386af7ea07e09fed57a4703d9c8e9fd",
+        "bytes": 1276,
+        "readable_json": true
+      },
+      "native-provider.json": {
+        "sha256": "4d8ddb2dc9de97568c2509f486060ced6a262f545a93b6fab5b72faed6430d7f",
+        "bytes": 5228,
+        "readable_json": true
+      }
+    },
+    "verifier_sha256": "bb80b36485bf43b1031267107dbc9b7e56857b3efd9365d919e484bea7e11472",
+    "limitations": [
+      "CI run/source/archive provenance must be checked separately by the caller.",
+      "Caption fixture input hashes are recorded by the Windows wrapper; source fixtures are not in this smoke artifact.",
+      "Public caption text is intentionally absent; this review cross-checks the native probe's metrics, not a second download.",
+      "Cache filesystem effects use the external accessibility helper's observations and the native completion report; the live cache is not rehashed here.",
+      "Valid BMP bytes and hashes do not replace human visual review.",
+      "Public availability and search checks are separate from the required UI-scenario pass scope."
+    ]
+  },
+  "capture_review": {
+    "source_commit": "186859b3a0708677c2d7a07c0f2dbb046cdbf86a",
+    "run_id": 46254981151,
+    "reviewer": "assistant",
+    "reviewed_at_utc": "2026-11-29T11:07:39.412024+00:00",
+    "reviewed_images": [
+      {
+        "file": "native-captions-vtt.png",
+        "bytes": 102500,
+        "sha256": "5526a782adfbd7a05b1d61b5675896624bbfeb4f444856fd71b0809d08e5eb57",
+        "dimensions": [
+          1008,
+          689
+        ],
+        "observation": "Directly viewed: real native window, synthetic color-bar video, centered four-line caption text on a dark rounded overlay fully inside the video; paused around 17/45 s. No clipped caption text or overlap with playback controls observed."
+      },
+      {
+        "file": "native-captions-srt.png",
+        "bytes": 102739,
+        "sha256": "49f6f5bde175fb08501f866b90bd3d7ab31cfdc601a2347f8347cbbc20495a5a",
+        "dimensions": [
+          1008,
+          689
+        ],
+        "observation": "Directly viewed: the same final synthetic caption content appears legibly in four lines over the video; native playback controls, library and details panels remain visible. This is a local SRT fixture, not a public TikTok caption."
+      },
+      {
+        "file": "native-controls.png",
+        "bytes": 365043,
+        "sha256": "b176f2d0bdeb5a422d0385784510bee2c365c944fcb3b7de3922ec3e8b89edd3",
+        "dimensions": [
+          1008,
+          689
+        ],
+        "observation": "Directly viewed: public video frame in the native renderer, settings control focused, playback active and status line reporting one cache media file removed. The popup is closed in this final frame; the action sequence is established by the separate accessibility and app reports."
+      },
+      {
+        "file": "native-thread.png",
+        "bytes": 290916,
+        "sha256": "bf8635f75ac5d2f82ef2214ca3ce81122654edeea333b2f8bbf7d6bd31f13d35",
+        "dimensions": [
+          1008,
+          689
+        ],
+        "observation": "Directly viewed: public video with the native Comments panel restored, reply control visible and status reporting 40 loaded replies. This final frame is after returning from the thread; pagination and restored offset are verified by the separate reports."
+      }
+    ],
+    "pixel_comparison": [
+      {
+        "png_file": "native-captions-vtt.png",
+        "bmp_file": "native-captions-vtt.bmp",
+        "png_sha256": "5526a782adfbd7a05b1d61b5675896624bbfeb4f444856fd71b0809d08e5eb57",
+        "bmp_sha256": "1fc5d0450b14745be7c2cdc3eeb527f8e8500e2acf9ab1e4d611717693aca70e",
+        "dimensions": [
+          1008,
+          689
+        ],
+        "passed": true
+      },
+      {
+        "png_file": "native-captions-srt.png",
+        "bmp_file": "native-captions-srt.bmp",
+        "png_sha256": "49f6f5bde175fb08501f866b90bd3d7ab31cfdc601a2347f8347cbbc20495a5a",
+        "bmp_sha256": "1629791bb41fb62941193f53dd2a5d0e03710736b6723c40829cae90182d6aa5",
+        "dimensions": [
+          1008,
+          689
+        ],
+        "passed": true
+      },
+      {
+        "png_file": "native-controls.png",
+        "bmp_file": "native-controls.bmp",
+        "png_sha256": "b176f2d0bdeb5a422d0385784510bee2c365c944fcb3b7de3922ec3e8b89edd3",
+        "bmp_sha256": "de72b59e55a5b4f77170797e7f44bc2b308ee2c4aa23c947e730e2605157001d",
+        "dimensions": [
+          1008,
+          689
+        ],
+        "passed": true
+      },
+      {
+        "png_file": "native-thread.png",
+        "bmp_file": "native-thread.bmp",
+        "png_sha256": "bf8635f75ac5d2f82ef2214ca3ce81122654edeea333b2f8bbf7d6bd31f13d35",
+        "bmp_sha256": "1b6212ad539d2bc735db7f525d3ff4aa713bde82a9a6bb428e8cc46765b9c03d",
+        "dimensions": [
+          1008,
+          689
+        ],
+        "passed": true
+      },
+      {
+        "png_file": "ui.png",
+        "bmp_file": "ui.bmp",
+        "png_sha256": "5386710e0411fe831bb35808e03479a181d2665ea7ba9a2e2a6a24dbe0c8b8a3",
+        "bmp_sha256": "e735e9c4d5492c3f029027fcef592c9679328d46935634ed8e6774f75969afc1",
+        "dimensions": [
+          1008,
+          689
+        ],
+        "passed": true
+      },
+      {
+        "png_file": "native-resume.png",
+        "bmp_file": "native-resume.bmp",
+        "png_sha256": "b77bc54e11475dab52476cfe68a61ff874d68c491223c480d87bcb89c4a6a826",
+        "bmp_sha256": "4c555a554c6c7a311bff76eb3d047e12bbd6f5ae5330cb17bf7a40ef44edd1ba",
+        "dimensions": [
+          1008,
+          689
+        ],
+        "passed": true
+      },
+      {
+        "png_file": "native-tiktok.png",
+        "bmp_file": "native-tiktok.bmp",
+        "png_sha256": "c587c49e18364306c11ecadeef3b6c861bdc913d505d5896c3644e701511e7d1",
+        "bmp_sha256": "417000d3a08f03949f771bb74f3cf96e11320e46028f8e16b468abb80ea24f73",
+        "dimensions": [
+          1008,
+          689
+        ],
+        "passed": true
+      }
+    ],
+    "passed": true,
+    "not_directly_viewed_files": [
+      "native-captions-srt.bmp",
+      "native-captions-vtt.bmp",
+      "native-controls.bmp",
+      "native-photo-first.bmp",
+      "native-photo.bmp",
+      "native-resume.bmp",
+      "native-resume.png",
+      "native-thread.bmp",
+      "native-tiktok.bmp",
+      "native-tiktok.png",
+      "playback.bmp",
+      "ui.bmp",
+      "ui.png"
+    ],
+    "manual_visual_review_performed": true,
+    "all_capture_files_directly_viewed": false,
+    "pixel_comparison_scope": "Caller-performed pixel comparisons bound to exact archive bytes; builder does not infer visual review."
+  },
+  "observations": {
+    "ui": {
+      "account_features_verified": false,
+      "architecture": "x86_64",
+      "browser_engine": false,
+      "current_video_id": null,
+      "first_frame_before_download_complete": null,
+      "first_frame_downloaded_bytes": null,
+      "first_frame_media_source_kind": null,
+      "first_frame_stream_fallback_used": null,
+      "first_frame_total_bytes": null,
+      "first_frame_video_id": null,
+      "fullscreen_dpi_after": 96,
+      "fullscreen_dpi_before": null,
+      "fullscreen_maximized_restore_verified": false,
+      "fullscreen_monitor_rect": null,
+      "fullscreen_new_frames_presented": 0,
+      "fullscreen_phase": 0,
+      "fullscreen_seconds_samples": [],
+      "fullscreen_source_load_count_after": 0,
+      "fullscreen_source_load_count_before": null,
+      "fullscreen_source_unchanged": false,
+      "fullscreen_verified": false,
+      "fullscreen_window_rect_after": [
+        0,
+        0,
+        1024,
+        728
+      ],
+      "fullscreen_window_rect_before": null,
+      "fullscreen_windowed_restore_verified": false,
+      "graphics_backend": "D3D11 hardware device",
+      "hardware_decode_verified": false,
+      "history_entry_count": 0,
+      "history_initially_empty": null,
+      "kind": "ui",
+      "media_source_kind": "none",
+      "native_https": false,
+      "native_ui": true,
+      "passed": true,
+      "photo_audio_audibility_verified": false,
+      "photo_audio_continuity_verified": false,
+      "photo_audio_has_audio": false,
+      "photo_audio_has_video": false,
+      "photo_audio_load_count": 0,
+      "photo_audio_muted": false,
+      "photo_audio_seconds_after_navigation": null,
+      "photo_audio_seconds_after_second_image": null,
+      "photo_audio_seconds_before_navigation": null,
+      "photo_audio_verified": false,
+      "photo_count": null,
+      "photo_index": null,
+      "photo_indices_presented": [],
+      "photo_navigation_verified": false,
+      "photo_pixel_fingerprints": [],
+      "playback_from_cache": false,
+      "playback_seconds": 0.0,
+      "playback_timer_interval_ms": null,
+      "process_id": 5976,
+      "public_video_count": 0,
+      "quality_switch_actual_source_in_selected_variant": false,
+      "quality_switch_available": false,
+      "quality_switch_bitrate_bps": null,
+      "quality_switch_decoder_height": null,
+      "quality_switch_decoder_width": null,
+      "quality_switch_fallback_used": false,
+      "quality_switch_final_post_id": null,
+      "quality_switch_final_seconds": null,
+      "quality_switch_first_present_seconds": null,
+      "quality_switch_height": null,
+      "quality_switch_initial_post_id": null,
+      "quality_switch_new_frames": 0,
+      "quality_switch_resume_target": null,
+      "quality_switch_seconds_before": null,
+      "quality_switch_source_load_count_after": 0,
+      "quality_switch_source_load_count_before": null,
+      "quality_switch_source_url_changed": false,
+      "quality_switch_status": "not_tested",
+      "quality_switch_verified": false,
+      "quality_switch_width": null,
+      "rendered_frames": 1,
+      "resume_dpapi_round_trip_verified": false,
+      "resume_duration_seconds": null,
+      "resume_final_seconds": null,
+      "resume_first_present_seconds": null,
+      "resume_frames_presented": 0,
+      "resume_saved_seconds": null,
+      "resume_seek_completed": false,
+      "resume_target_seconds": null,
+      "resume_verified": false,
+      "schema_version": 1,
+      "stage": "complete",
+      "startup_to_first_present_ms": 566.1809,
+      "startup_to_first_video_frame_ms": null,
+      "stream_fallback_used": false,
+      "video_frames_transferred": 0
+    },
+    "ui-process": {
+      "schema_version": 1,
+      "kind": "native-idle-ui-process-sample",
+      "passed": true,
+      "process_id": 5976,
+      "observer_process_id": 8156,
+      "uia_helper_process_id": 6344,
+      "observed_at_utc": "2026-11-29T11:05:01.6843053Z",
+      "context": "Ready empty UI; read-only UIA probe runs concurrently. CI observation, not a steady-state benchmark.",
+      "private_bytes": 20439040,
+      "working_set_bytes": 42037248,
+      "peak_working_set_bytes": 43466752,
+      "thread_count": 15,
+      "sample_wall_ms": 1091.353,
+      "cpu_delta_ms": 0.0,
+      "cpu_percent_of_one_core": 0.0,
+      "logical_processor_count": 4,
+      "children": [],
+      "child_process_count": 0,
+      "helper_excluded_from_client_metrics": true,
+      "error": null
+    },
+    "ui-uia": {
+      "schema_version": 2,
+      "kind": "native-ui-automation",
+      "passed": true,
+      "process_id": 5976,
+      "read_only": true,
+      "account_features_verified": false,
+      "attempts": 1,
+      "elapsed_ms": 1069.603,
+      "root": {
+        "name": "RustTok",
+        "automation_id": "rusttok-0",
+        "framework": "RustTok",
+        "class_name": "RustTokNativeControl",
+        "control_type": "ControlType.Pane",
+        "process_id": 5976,
+        "native_window_handle": 393286,
+        "enabled": true,
+        "offscreen": false,
+        "bounds": {
+          "x": 8,
+          "y": 31,
+          "width": 1008,
+          "height": 689
+        }
+      },
+      "controls": [
+        {
+          "name": "Odkrywaj filmy",
+          "automation_id": "rusttok-100",
+          "framework": "RustTok",
+          "class_name": "RustTokNativeControl",
+          "control_type": "ControlType.Button",
+          "process_id": 5976,
+          "native_window_handle": 0,
+          "enabled": true,
+          "offscreen": false,
+          "bounds": {
+            "x": 24,
+            "y": 131,
+            "width": 196,
+            "height": 36
+          }
+        },
+        {
+          "name": "Biblioteka",
+          "automation_id": "rusttok-104",
+          "framework": "RustTok",
+          "class_name": "RustTokNativeControl",
+          "control_type": "ControlType.Button",
+          "process_id": 5976,
+          "native_window_handle": 0,
+          "enabled": true,
+          "offscreen": false,
+          "bounds": {
+            "x": 24,
+            "y": 251,
+            "width": 196,
+            "height": 36
+          }
+        },
+        {
+          "name": "Importuj link",
+          "automation_id": "rusttok-4",
+          "framework": "RustTok",
+          "class_name": "RustTokNativeControl",
+          "control_type": "ControlType.Button",
+          "process_id": 5976,
+          "native_window_handle": 0,
+          "enabled": true,
+          "offscreen": false,
+          "bounds": {
+            "x": 24,
+            "y": 606,
+            "width": 196,
+            "height": 42
+          }
+        }
+      ],
+      "descendant_count": 19,
+      "browser_provider_count": 0,
+      "error": null
+    },
+    "playback": {
+      "account_features_verified": false,
+      "architecture": "x86_64",
+      "browser_engine": false,
+      "current_video_id": "local-67fbb7cfc5c8ef03",
+      "first_frame_before_download_complete": null,
+      "first_frame_downloaded_bytes": null,
+      "first_frame_media_source_kind": "direct_media",
+      "first_frame_stream_fallback_used": false,
+      "first_frame_total_bytes": null,
+      "first_frame_video_id": "local-67fbb7cfc5c8ef03",
+      "fullscreen_dpi_after": 96,
+      "fullscreen_dpi_before": null,
+      "fullscreen_maximized_restore_verified": false,
+      "fullscreen_monitor_rect": null,
+      "fullscreen_new_frames_presented": 0,
+      "fullscreen_phase": 0,
+      "fullscreen_seconds_samples": [],
+      "fullscreen_source_load_count_after": 1,
+      "fullscreen_source_load_count_before": null,
+      "fullscreen_source_unchanged": false,
+      "fullscreen_verified": false,
+      "fullscreen_window_rect_after": [
+        0,
+        0,
+        1024,
+        728
+      ],
+      "fullscreen_window_rect_before": null,
+      "fullscreen_windowed_restore_verified": false,
+      "graphics_backend": "D3D11 hardware device",
+      "hardware_decode_verified": false,
+      "history_entry_count": 1,
+      "history_initially_empty": null,
+      "kind": "playback",
+      "media_source_kind": "direct_media",
+      "native_https": false,
+      "native_ui": true,
+      "passed": true,
+      "photo_audio_audibility_verified": false,
+      "photo_audio_continuity_verified": false,
+      "photo_audio_has_audio": false,
+      "photo_audio_has_video": false,
+      "photo_audio_load_count": 0,
+      "photo_audio_muted": false,
+      "photo_audio_seconds_after_navigation": null,
+      "photo_audio_seconds_after_second_image": null,
+      "photo_audio_seconds_before_navigation": null,
+      "photo_audio_verified": false,
+      "photo_count": null,
+      "photo_index": null,
+      "photo_indices_presented": [],
+      "photo_navigation_verified": false,
+      "photo_pixel_fingerprints": [],
+      "playback_from_cache": false,
+      "playback_seconds": 0.2555206,
+      "playback_timer_interval_ms": 16,
+      "process_id": 8152,
+      "public_video_count": 1,
+      "quality_switch_actual_source_in_selected_variant": false,
+      "quality_switch_available": false,
+      "quality_switch_bitrate_bps": null,
+      "quality_switch_decoder_height": null,
+      "quality_switch_decoder_width": null,
+      "quality_switch_fallback_used": false,
+      "quality_switch_final_post_id": null,
+      "quality_switch_final_seconds": null,
+      "quality_switch_first_present_seconds": null,
+      "quality_switch_height": null,
+      "quality_switch_initial_post_id": null,
+      "quality_switch_new_frames": 0,
+      "quality_switch_resume_target": null,
+      "quality_switch_seconds_before": null,
+      "quality_switch_source_load_count_after": 1,
+      "quality_switch_source_load_count_before": null,
+      "quality_switch_source_url_changed": false,
+      "quality_switch_status": "not_tested",
+      "quality_switch_verified": false,
+      "quality_switch_width": null,
+      "rendered_frames": 28,
+      "resume_dpapi_round_trip_verified": false,
+      "resume_duration_seconds": null,
+      "resume_final_seconds": null,
+      "resume_first_present_seconds": null,
+      "resume_frames_presented": 0,
+      "resume_saved_seconds": null,
+      "resume_seek_completed": false,
+      "resume_target_seconds": null,
+      "resume_verified": false,
+      "schema_version": 1,
+      "stage": "complete",
+      "startup_to_first_present_ms": 44.5728,
+      "startup_to_first_video_frame_ms": 1074.1571999999999,
+      "stream_fallback_used": false,
+      "video_frames_transferred": 20
+    },
+    "native-resume": {
+      "account_features_verified": false,
+      "architecture": "x86_64",
+      "browser_engine": false,
+      "current_video_id": "local-d8498a5c33ef2234",
+      "first_frame_before_download_complete": null,
+      "first_frame_downloaded_bytes": null,
+      "first_frame_media_source_kind": "direct_media",
+      "first_frame_stream_fallback_used": false,
+      "first_frame_total_bytes": null,
+      "first_frame_video_id": "local-d8498a5c33ef2234",
+      "fullscreen_dpi_after": 96,
+      "fullscreen_dpi_before": 96,
+      "fullscreen_maximized_restore_verified": true,
+      "fullscreen_monitor_rect": [
+        0,
+        0,
+        1024,
+        768
+      ],
+      "fullscreen_new_frames_presented": 26,
+      "fullscreen_phase": 6,
+      "fullscreen_seconds_samples": [
+        1.5687894,
+        1.7400808,
+        1.9133097,
+        2.0678095,
+        2.2399342,
+        2.4123923
+      ],
+      "fullscreen_source_load_count_after": 2,
+      "fullscreen_source_load_count_before": 2,
+      "fullscreen_source_unchanged": true,
+      "fullscreen_verified": true,
+      "fullscreen_window_rect_after": [
+        0,
+        0,
+        1024,
+        728
+      ],
+      "fullscreen_window_rect_before": [
+        0,
+        0,
+        1024,
+        728
+      ],
+      "fullscreen_windowed_restore_verified": true,
+      "graphics_backend": "D3D11 hardware device",
+      "hardware_decode_verified": false,
+      "history_entry_count": 1,
+      "history_initially_empty": true,
+      "kind": "local_resume",
+      "media_source_kind": "direct_media",
+      "native_https": false,
+      "native_ui": true,
+      "passed": true,
+      "photo_audio_audibility_verified": false,
+      "photo_audio_continuity_verified": false,
+      "photo_audio_has_audio": false,
+      "photo_audio_has_video": false,
+      "photo_audio_load_count": 0,
+      "photo_audio_muted": false,
+      "photo_audio_seconds_after_navigation": null,
+      "photo_audio_seconds_after_second_image": null,
+      "photo_audio_seconds_before_navigation": null,
+      "photo_audio_verified": false,
+      "photo_count": null,
+      "photo_index": null,
+      "photo_indices_presented": [],
+      "photo_navigation_verified": false,
+      "photo_pixel_fingerprints": [],
+      "playback_from_cache": false,
+      "playback_seconds": 2.4297256,
+      "playback_timer_interval_ms": 16,
+      "process_id": 4584,
+      "public_video_count": 1,
+      "quality_switch_actual_source_in_selected_variant": false,
+      "quality_switch_available": false,
+      "quality_switch_bitrate_bps": null,
+      "quality_switch_decoder_height": null,
+      "quality_switch_decoder_width": null,
+      "quality_switch_fallback_used": false,
+      "quality_switch_final_post_id": null,
+      "quality_switch_final_seconds": null,
+      "quality_switch_first_present_seconds": null,
+      "quality_switch_height": null,
+      "quality_switch_initial_post_id": null,
+      "quality_switch_new_frames": 0,
+      "quality_switch_resume_target": 1.0187485,
+      "quality_switch_seconds_before": null,
+      "quality_switch_source_load_count_after": 2,
+      "quality_switch_source_load_count_before": null,
+      "quality_switch_source_url_changed": false,
+      "quality_switch_status": "not_tested",
+      "quality_switch_verified": false,
+      "quality_switch_width": null,
+      "rendered_frames": 139,
+      "resume_dpapi_round_trip_verified": true,
+      "resume_duration_seconds": 45.0,
+      "resume_final_seconds": 2.4297256,
+      "resume_first_present_seconds": 1.0370402,
+      "resume_frames_presented": 63,
+      "resume_saved_seconds": 1.0187485,
+      "resume_seek_completed": true,
+      "resume_target_seconds": 1.0187485,
+      "resume_verified": true,
+      "schema_version": 1,
+      "stage": "complete",
+      "startup_to_first_present_ms": 51.047200000000004,
+      "startup_to_first_video_frame_ms": 175.6506,
+      "stream_fallback_used": false,
+      "video_frames_transferred": 110
+    },
+    "native-tiktok": {
+      "account_features_verified": false,
+      "architecture": "x86_64",
+      "browser_engine": false,
+      "current_video_id": "6718335390845095173",
+      "first_frame_before_download_complete": false,
+      "first_frame_downloaded_bytes": 1307586,
+      "first_frame_media_source_kind": "progressive_stream",
+      "first_frame_stream_fallback_used": false,
+      "first_frame_total_bytes": 1307586,
+      "first_frame_video_id": "6718335390845095173",
+      "fullscreen_dpi_after": 96,
+      "fullscreen_dpi_before": null,
+      "fullscreen_maximized_restore_verified": false,
+      "fullscreen_monitor_rect": null,
+      "fullscreen_new_frames_presented": 0,
+      "fullscreen_phase": 0,
+      "fullscreen_seconds_samples": [],
+      "fullscreen_source_load_count_after": 2,
+      "fullscreen_source_load_count_before": null,
+      "fullscreen_source_unchanged": false,
+      "fullscreen_verified": false,
+      "fullscreen_window_rect_after": [
+        0,
+        0,
+        1024,
+        728
+      ],
+      "fullscreen_window_rect_before": null,
+      "fullscreen_windowed_restore_verified": false,
+      "graphics_backend": "D3D11 hardware device",
+      "hardware_decode_verified": false,
+      "history_entry_count": 1,
+      "history_initially_empty": null,
+      "kind": "native_tiktok",
+      "media_source_kind": "progressive_stream",
+      "native_https": true,
+      "native_ui": true,
+      "passed": true,
+      "photo_audio_audibility_verified": false,
+      "photo_audio_continuity_verified": false,
+      "photo_audio_has_audio": false,
+      "photo_audio_has_video": false,
+      "photo_audio_load_count": 0,
+      "photo_audio_muted": false,
+      "photo_audio_seconds_after_navigation": null,
+      "photo_audio_seconds_after_second_image": null,
+      "photo_audio_seconds_before_navigation": null,
+      "photo_audio_verified": false,
+      "photo_count": null,
+      "photo_index": null,
+      "photo_indices_presented": [],
+      "photo_navigation_verified": false,
+      "photo_pixel_fingerprints": [],
+      "playback_from_cache": false,
+      "playback_seconds": 2.5694377,
+      "playback_timer_interval_ms": 16,
+      "process_id": 1836,
+      "public_video_count": 1,
+      "quality_switch_actual_source_in_selected_variant": true,
+      "quality_switch_available": true,
+      "quality_switch_bitrate_bps": 1376802,
+      "quality_switch_decoder_height": 1024,
+      "quality_switch_decoder_width": 576,
+      "quality_switch_fallback_used": false,
+      "quality_switch_final_post_id": "6718335390845095173",
+      "quality_switch_final_seconds": 2.542896,
+      "quality_switch_first_present_seconds": 2.0430418,
+      "quality_switch_height": 1024,
+      "quality_switch_initial_post_id": "6718335390845095173",
+      "quality_switch_new_frames": 16,
+      "quality_switch_resume_target": 2.0236251,
+      "quality_switch_seconds_before": 2.0235626,
+      "quality_switch_source_load_count_after": 2,
+      "quality_switch_source_load_count_before": 1,
+      "quality_switch_source_url_changed": true,
+      "quality_switch_status": "verified",
+      "quality_switch_verified": true,
+      "quality_switch_width": 576,
+      "rendered_frames": 129,
+      "resume_dpapi_round_trip_verified": false,
+      "resume_duration_seconds": null,
+      "resume_final_seconds": null,
+      "resume_first_present_seconds": null,
+      "resume_frames_presented": 0,
+      "resume_saved_seconds": null,
+      "resume_seek_completed": true,
+      "resume_target_seconds": 2.0236251,
+      "resume_verified": false,
+      "schema_version": 1,
+      "stage": "complete",
+      "startup_to_first_present_ms": 45.0443,
+      "startup_to_first_video_frame_ms": 935.1667,
+      "stream_fallback_used": false,
+      "video_frames_transferred": 95
+    },
+    "native-tiktok-process": {
+      "working_set_bytes": 171950080,
+      "peak_working_set_bytes": 173953024,
+      "private_bytes": 149487616,
+      "process_id": 1836,
+      "single_observation": true,
+      "browser_modules": [],
+      "child_processes": [],
+      "account_features_verified": false,
+      "thread_count": 31
+    },
+    "native-photo": {
+      "account_features_verified": false,
+      "architecture": "x86_64",
+      "browser_engine": false,
+      "current_video_id": "7240568259186019630",
+      "first_frame_before_download_complete": null,
+      "first_frame_downloaded_bytes": null,
+      "first_frame_media_source_kind": null,
+      "first_frame_stream_fallback_used": null,
+      "first_frame_total_bytes": null,
+      "first_frame_video_id": null,
+      "fullscreen_dpi_after": 96,
+      "fullscreen_dpi_before": null,
+      "fullscreen_maximized_restore_verified": false,
+      "fullscreen_monitor_rect": null,
+      "fullscreen_new_frames_presented": 0,
+      "fullscreen_phase": 0,
+      "fullscreen_seconds_samples": [],
+      "fullscreen_source_load_count_after": 1,
+      "fullscreen_source_load_count_before": null,
+      "fullscreen_source_unchanged": false,
+      "fullscreen_verified": false,
+      "fullscreen_window_rect_after": [
+        0,
+        0,
+        1024,
+        728
+      ],
+      "fullscreen_window_rect_before": null,
+      "fullscreen_windowed_restore_verified": false,
+      "graphics_backend": "D3D11 hardware device",
+      "hardware_decode_verified": false,
+      "history_entry_count": 1,
+      "history_initially_empty": null,
+      "kind": "native_photo",
+      "media_source_kind": "native_photo",
+      "native_https": true,
+      "native_ui": true,
+      "passed": true,
+      "photo_audio_audibility_verified": false,
+      "photo_audio_continuity_verified": true,
+      "photo_audio_has_audio": true,
+      "photo_audio_has_video": false,
+      "photo_audio_load_count": 1,
+      "photo_audio_muted": true,
+      "photo_audio_seconds_after_navigation": 0.6255001,
+      "photo_audio_seconds_after_second_image": 0.7348751,
+      "photo_audio_seconds_before_navigation": 0.6254584,
+      "photo_audio_verified": true,
+      "photo_count": 16,
+      "photo_index": 1,
+      "photo_indices_presented": [
+        0,
+        1
+      ],
+      "photo_navigation_verified": true,
+      "photo_pixel_fingerprints": [
+        "cc57f8afee94dd65",
+        "1c783325ec2e47bb"
+      ],
+      "playback_from_cache": true,
+      "playback_seconds": 0.7348751,
+      "playback_timer_interval_ms": 250,
+      "process_id": 5812,
+      "public_video_count": 1,
+      "quality_switch_actual_source_in_selected_variant": false,
+      "quality_switch_available": false,
+      "quality_switch_bitrate_bps": null,
+      "quality_switch_decoder_height": null,
+      "quality_switch_decoder_width": null,
+      "quality_switch_fallback_used": false,
+      "quality_switch_final_post_id": null,
+      "quality_switch_final_seconds": null,
+      "quality_switch_first_present_seconds": null,
+      "quality_switch_height": null,
+      "quality_switch_initial_post_id": null,
+      "quality_switch_new_frames": 0,
+      "quality_switch_resume_target": null,
+      "quality_switch_seconds_before": null,
+      "quality_switch_source_load_count_after": 1,
+      "quality_switch_source_load_count_before": null,
+      "quality_switch_source_url_changed": false,
+      "quality_switch_status": "not_tested",
+      "quality_switch_verified": false,
+      "quality_switch_width": null,
+      "rendered_frames": 31,
+      "resume_dpapi_round_trip_verified": false,
+      "resume_duration_seconds": null,
+      "resume_final_seconds": null,
+      "resume_first_present_seconds": null,
+      "resume_frames_presented": 0,
+      "resume_saved_seconds": null,
+      "resume_seek_completed": false,
+      "resume_target_seconds": null,
+      "resume_verified": false,
+      "schema_version": 1,
+      "stage": "complete",
+      "startup_to_first_present_ms": 42.514900000000004,
+      "startup_to_first_video_frame_ms": null,
+      "stream_fallback_used": false,
+      "video_frames_transferred": 0
+    },
+    "native-photo-provider": {
+      "account_actions_performed": false,
+      "audio_playback_verified": false,
+      "browser_used": false,
+      "carousel_navigation_verified": false,
+      "elapsed_ms": 1277,
+      "mode": "native_public_photo_probe",
+      "native_decode_verified": true,
+      "observation": {
+        "decoded_images": [
+          {
+            "attempts_before_success": [],
+            "encoded_bytes": 140738,
+            "height": 1000,
+            "host": "p16-common-sign.tiktokcdn-us.com",
+            "index": 0,
+            "latency_ms": 118,
+            "passed": true,
+            "pixel_bytes": 3000000,
+            "pixel_fingerprint": "cc57f8afee94dd65",
+            "pixel_format": "32bppPBGRA",
+            "stride": 3000,
+            "width": 750
+          },
+          {
+            "attempts_before_success": [],
+            "encoded_bytes": 240717,
+            "height": 1276,
+            "host": "p19-common-sign.tiktokcdn-us.com",
+            "index": 1,
+            "latency_ms": 102,
+            "passed": true,
+            "pixel_bytes": 5512320,
+            "pixel_fingerprint": "1c783325ec2e47bb",
+            "pixel_format": "32bppPBGRA",
+            "stride": 4320,
+            "width": 1080
+          }
+        ],
+        "music_duration_seconds": 29,
+        "music_url_present": true,
+        "passed": true,
+        "photo_count": 16,
+        "post_id": "7240568259186019630",
+        "status": "passed"
+      },
+      "passed": true,
+      "platform": "windows",
+      "sample_post": "https://www.tiktok.com/@chillezy/photo/7240568259186019630",
+      "schema_version": 1,
+      "session": "single_native_guest_session",
+      "source": "live_public_tiktok",
+      "started_unix_ms": 1795950373918,
+      "user_interface_verified": false
+    },
+    "native-photo-process": {
+      "schema_version": 1,
+      "process_id": 5812,
+      "exit_code": 0,
+      "timed_out": false,
+      "elapsed_ms": 3281.5254,
+      "report_exists": true,
+      "first_capture_exists": true,
+      "second_capture_exists": true
+    },
+    "native-provider": {
+      "account_actions_performed": false,
+      "account_features_verified": false,
+      "browser_used": false,
+      "elapsed_ms": 2156,
+      "media_playback_verified": false,
+      "mode": "native_public_service_probe",
+      "passed": true,
+      "platform": "windows",
+      "results": [
+        {
+          "attempted": true,
+          "candidate_counts": [
+            0,
+            3
+          ],
+          "comment_count": 0,
+          "comment_thread_binding_validated": false,
+          "comment_video_binding_validated": false,
+          "critical": true,
+          "cursor": null,
+          "cursor_requested": null,
+          "embedded_reply_count": 0,
+          "feature": "discover",
+          "has_more": null,
+          "latency_ms": 454,
+          "metadata_count": 2,
+          "parsed": true,
+          "passed": true,
+          "profile_present": false,
+          "real_nonempty": true,
+          "status": "passed",
+          "video_count": 2,
+          "video_ids_match_metadata": true
+        },
+        {
+          "attempted": true,
+          "candidate_counts": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "comment_count": 0,
+          "comment_thread_binding_validated": false,
+          "comment_video_binding_validated": false,
+          "critical": true,
+          "cursor": null,
+          "cursor_requested": null,
+          "embedded_reply_count": 0,
+          "feature": "profile",
+          "has_more": null,
+          "latency_ms": 556,
+          "metadata_count": 9,
+          "parsed": true,
+          "passed": true,
+          "profile_present": true,
+          "real_nonempty": true,
+          "status": "passed",
+          "video_count": 9,
+          "video_ids_match_metadata": true
+        },
+        {
+          "attempted": true,
+          "candidate_counts": [],
+          "comment_count": 20,
+          "comment_thread_binding_validated": false,
+          "comment_video_binding_validated": true,
+          "critical": true,
+          "cursor": "20",
+          "cursor_requested": "0",
+          "embedded_reply_count": 1,
+          "feature": "comments",
+          "has_more": true,
+          "latency_ms": 267,
+          "metadata_count": 0,
+          "parsed": true,
+          "passed": true,
+          "profile_present": false,
+          "real_nonempty": true,
+          "status": "passed",
+          "video_count": 0,
+          "video_ids_match_metadata": true
+        },
+        {
+          "attempted": true,
+          "candidate_counts": [],
+          "comment_count": 20,
+          "comment_thread_binding_validated": false,
+          "comment_video_binding_validated": true,
+          "critical": true,
+          "cursor": "40",
+          "cursor_changed": true,
+          "cursor_requested": "20",
+          "embedded_reply_count": 0,
+          "feature": "more_comments",
+          "has_more": true,
+          "latency_ms": 242,
+          "metadata_count": 0,
+          "new_comment_ids": 20,
+          "parsed": true,
+          "passed": true,
+          "profile_present": false,
+          "real_nonempty": true,
+          "status": "passed",
+          "video_count": 0,
+          "video_ids_match_metadata": true
+        },
+        {
+          "attempted": true,
+          "critical": false,
+          "cursor_requested": null,
+          "error": {
+            "http_status": 403,
+            "kind": "access_denied"
+          },
+          "expected_unavailable": true,
+          "feature": "search",
+          "latency_ms": 98,
+          "observation_accepted": true,
+          "parsed": false,
+          "passed": false,
+          "status": "unavailable"
+        },
+        {
+          "attempted": true,
+          "candidate_counts": [],
+          "comment_count": 20,
+          "comment_thread_binding_validated": true,
+          "comment_video_binding_validated": true,
+          "critical": false,
+          "cursor": "20",
+          "cursor_requested": "0",
+          "embedded_reply_count": 0,
+          "embedded_reply_count_before": 0,
+          "feature": "replies",
+          "has_more": true,
+          "latency_ms": 277,
+          "maximum_requests": 2,
+          "metadata_count": 0,
+          "parent_from_current_comments": true,
+          "parent_reply_count": 49,
+          "parsed": true,
+          "passed": true,
+          "profile_present": false,
+          "real_nonempty": true,
+          "reply_pagination_verified": true,
+          "reply_parent_id": "6718335906996502534",
+          "reply_video_id": "6718335390845095173",
+          "request_index": 1,
+          "status": "passed",
+          "video_count": 0,
+          "video_ids_match_metadata": true
+        },
+        {
+          "attempted": true,
+          "candidate_counts": [],
+          "comment_count": 20,
+          "comment_thread_binding_validated": true,
+          "comment_video_binding_validated": true,
+          "critical": false,
+          "cursor": "40",
+          "cursor_changed": true,
+          "cursor_requested": "20",
+          "embedded_reply_count": 0,
+          "feature": "more_replies",
+          "first_page_reply_count": 20,
+          "has_more": true,
+          "latency_ms": 253,
+          "maximum_requests": 2,
+          "metadata_count": 0,
+          "new_reply_ids": 20,
+          "parent_from_current_comments": true,
+          "parsed": true,
+          "passed": true,
+          "profile_present": false,
+          "real_nonempty": true,
+          "reply_pagination_verified": true,
+          "reply_parent_id": "6718335906996502534",
+          "reply_video_id": "6718335390845095173",
+          "request_index": 2,
+          "status": "passed",
+          "video_count": 0,
+          "video_ids_match_metadata": true
+        }
+      ],
+      "sample_video_id": "6718335390845095173",
+      "schema_version": 1,
+      "session": "single_native_guest_session",
+      "started_unix_ms": 1795950347009
+    },
+    "native-progressive": {
+      "bytes_at_cancel": 1507328,
+      "bytes_at_first_frame": 327680,
+      "bytes_total": 9431969,
+      "cancel_passed": true,
+      "decoder_duration_seconds": 45.0,
+      "decoder_height": 1280,
+      "decoder_play_seconds": 0.7546656,
+      "decoder_width": 720,
+      "elapsed_first_frame_ms": 162,
+      "error": null,
+      "frames": 23,
+      "held_prefix_bytes": 2097152,
+      "passed": true,
+      "producer_chunk_bytes": 65536,
+      "producer_delay_ms": 40,
+      "seek_passed": true,
+      "stage": "complete",
+      "start_before_eof": true,
+      "temporary_file_removed": true
+    },
+    "native-audio": {
+      "audio_clock_verified": true,
+      "audio_output_verified": false,
+      "audio_renderer_created": true,
+      "audio_renderer_hresult": "0x00000000",
+      "audio_renderer_shutdown_hresult": "0x00000000",
+      "browser_used": false,
+      "cache_verified": true,
+      "cached_bytes": 144866,
+      "cached_extension": "mp3",
+      "duration_seconds": 12.0685,
+      "engine_dropped": true,
+      "engine_state_observed": true,
+      "error": null,
+      "has_audio": true,
+      "has_video": false,
+      "media_error_code": null,
+      "media_error_hresult": null,
+      "muted": true,
+      "network_state": 1,
+      "passed": true,
+      "pause_drift_seconds": 0.017020799999999947,
+      "pause_passed": true,
+      "playback_rate_probe": {
+        "clock_verified": true,
+        "default_getter_verified": true,
+        "default_rate": 1.5,
+        "default_rate_before_play": 1.5,
+        "getter_verified": true,
+        "media_seconds": 1.1578463,
+        "observed_rate": 1.5232065939657753,
+        "requested_rate": 1.5,
+        "restored_default_rate": 1.0,
+        "restored_rate": 1.0,
+        "wall_seconds": 0.7601374
+      },
+      "playback_seconds": 0.602875,
+      "ready_state": 4,
+      "resume_passed": true,
+      "resume_progress_seconds": 0.3514792,
+      "seek_passed": true,
+      "seek_target_seconds": 6.03425,
+      "seek_time_seconds": 6.03425,
+      "source": "local_audio_fixture",
+      "stage": "complete",
+      "stop_drift_seconds": 0.028458299999999603,
+      "stop_passed": true,
+      "volume_verified": true
+    },
+    "audio-environment": {
+      "passed": true,
+      "stage": "endpoint available; native playback test still required",
+      "driver_installed_for_ci": true,
+      "driver_bundled_with_rusttok": false,
+      "signature_enforcement_changed": false,
+      "reboot_performed": false,
+      "package_url": "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip",
+      "package_sha256": "bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90",
+      "installer_signature": {
+        "status": "Valid",
+        "publisher": "BUREL VINCENT Entrepreneur individuel",
+        "thumbprint": "A77952D93229D0EC36E2543081EEA7D125732B9C",
+        "sha256": "734c35dfa6d98f48782a451633ceb471166ec70d60482fd89a1123d0ee3c4f41"
+      },
+      "catalog_signature": {
+        "status": "Valid",
+        "publisher": "Microsoft Windows Hardware Compatibility Publisher",
+        "thumbprint": "6022340C9F4CB00307DF8DB036D392ADAC766212",
+        "sha256": "5d24c17858b49ad83bb856c66c24c5c2aecdb89cbaae2f8179c15d351124fa9f"
+      },
+      "installer_exit_code": 0,
+      "before": {
+        "wave_out_devices": 0,
+        "services": [
+          {
+            "name": "AudioEndpointBuilder",
+            "status": "Running"
+          },
+          {
+            "name": "Audiosrv",
+            "status": "Running"
+          }
+        ],
+        "sound_devices": [],
+        "endpoints": []
+      },
+      "after": {
+        "wave_out_devices": 2,
+        "services": [
+          {
+            "name": "AudioEndpointBuilder",
+            "status": "Running"
+          },
+          {
+            "name": "Audiosrv",
+            "status": "Running"
+          }
+        ],
+        "sound_devices": [
+          {
+            "Name": "VB-Audio Virtual Cable",
+            "Status": "OK",
+            "ConfigManagerErrorCode": 0
+          }
+        ],
+        "endpoints": [
+          {
+            "FriendlyName": "CABLE Output (VB-Audio Virtual Cable)",
+            "Status": "OK"
+          },
+          {
+            "FriendlyName": "CABLE In 16 Ch (VB-Audio Virtual Cable)",
+            "Status": "OK"
+          },
+          {
+            "FriendlyName": "Speakers (VB-Audio Virtual Cable)",
+            "Status": "OK"
+          }
+        ]
+      },
+      "error": null
+    },
+    "native-captions": {
+      "schema_version": 1,
+      "kind": "native-captions",
+      "passed": true,
+      "scope": "Explicit local UTF-8 VTT/SRT, native UIA/keyboard interaction and actual Media Foundation playback",
+      "fixture_is_synthetic": true,
+      "video_sha256": "b50e951c55b9b3e5fbe0c4bdbae4be919f9782498a973ed461887e724fddfca7",
+      "fixture_duration_seconds": 45.0,
+      "deadline_per_scenario_ms": 110000,
+      "tiktok_caption_availability_verified": false,
+      "account_features_verified": false,
+      "browser_used": false,
+      "original_gpu_captures": true,
+      "capture_visual_reviewed": false,
+      "scenarios": [
+        {
+          "format": "vtt",
+          "passed": true,
+          "process_id": 5864,
+          "timed_out": false,
+          "fixture_sha256": "99948b91360a6b6237aa5ccbf3d3583956135ab42b2a791a216a1d38d82953eb",
+          "app_report": "native-captions-vtt-app.json",
+          "uia_report": "native-captions-vtt-uia.json",
+          "steps": [
+            {
+              "name": "pause",
+              "passed": true,
+              "elapsed_ms": 565
+            },
+            {
+              "name": "first_cue",
+              "passed": true,
+              "requested_seconds": 2,
+              "actual_progress_percent": 4.3999999999999995,
+              "caption_present": true,
+              "observed_text": "First caption & a cat.",
+              "elapsed_ms": 800
+            },
+            {
+              "name": "overlap",
+              "passed": true,
+              "requested_seconds": 3,
+              "actual_progress_percent": 6.700000222222221,
+              "caption_present": true,
+              "observed_text": "First caption & a cat.\nSecond voice.",
+              "elapsed_ms": 1058
+            },
+            {
+              "name": "gap",
+              "passed": true,
+              "requested_seconds": 7,
+              "actual_progress_percent": 15.60000022222222,
+              "caption_present": false,
+              "observed_text": "",
+              "elapsed_ms": 1501
+            },
+            {
+              "name": "after_gap",
+              "passed": true,
+              "requested_seconds": 9,
+              "actual_progress_percent": 20.00000022222222,
+              "caption_present": true,
+              "observed_text": "After the gap.",
+              "elapsed_ms": 1801
+            },
+            {
+              "name": "backward_seek",
+              "passed": true,
+              "requested_seconds": 2,
+              "actual_progress_percent": 4.3999999999999995,
+              "caption_present": true,
+              "observed_text": "First caption & a cat.",
+              "elapsed_ms": 2042
+            },
+            {
+              "name": "off",
+              "passed": true,
+              "caption_present": false,
+              "elapsed_ms": 2331
+            },
+            {
+              "name": "on",
+              "passed": true,
+              "observed_text": "First caption & a cat.",
+              "elapsed_ms": 2344
+            },
+            {
+              "name": "final_cue",
+              "passed": true,
+              "requested_seconds": 16,
+              "actual_progress_percent": 35.600000666666666,
+              "caption_present": true,
+              "observed_text": "Native captions - local fixture.\nPlayback resumed with captions.",
+              "elapsed_ms": 2594
+            },
+            {
+              "name": "resume",
+              "passed": true,
+              "from_percent": 35.600000666666666,
+              "to_percent": 37.86666377777778,
+              "observed_text": "Native captions - local fixture.\nPlayback resumed with captions.",
+              "elapsed_ms": 3667
+            },
+            {
+              "name": "close",
+              "passed": true,
+              "method": "WindowPattern.Close",
+              "elapsed_ms": 3680
+            }
+          ],
+          "runtime": {
+            "native_ui": true,
+            "browser_engine": false,
+            "media_load_count": 1,
+            "muted": true,
+            "duration_seconds": 45.0,
+            "clock_before_resume_seconds": 16.0200003,
+            "clock_final_seconds": 17.0799986,
+            "clock_advance_seconds": 1.0599983000000002,
+            "new_frames_after_resume": 32,
+            "paused_at_close": true,
+            "captions": {
+              "active_intervals_ms": [
+                [
+                  15000,
+                  30000
+                ]
+              ],
+              "cue_count": 4,
+              "enabled": true,
+              "loading": false,
+              "track_label": "synthetic.vtt",
+              "visible_text_bytes": 64,
+              "visible_text_fingerprint": "906d8407cdd3c363"
+            },
+            "close_method": "WindowPattern.Close",
+            "capture_complete": true
+          },
+          "capture": {
+            "filename": "native-captions-vtt.bmp",
+            "bytes": 2778102,
+            "width": 1008,
+            "height": 689,
+            "sha256": "1fc5d0450b14745be7c2cdc3eeb527f8e8500e2acf9ab1e4d611717693aca70e",
+            "source": "Unmodified application GPU capture on window close"
+          },
+          "error": null,
+          "elapsed_ms": 5372.282
+        },
+        {
+          "format": "srt",
+          "passed": true,
+          "process_id": 552,
+          "timed_out": false,
+          "fixture_sha256": "ab0e6444fb5b2211a97131fde9a7cdcf562c28814bbad1753464af4e78959a5d",
+          "app_report": "native-captions-srt-app.json",
+          "uia_report": "native-captions-srt-uia.json",
+          "steps": [
+            {
+              "name": "pause",
+              "passed": true,
+              "elapsed_ms": 568
+            },
+            {
+              "name": "first_cue",
+              "passed": true,
+              "requested_seconds": 2,
+              "actual_progress_percent": 4.3999999999999995,
+              "caption_present": true,
+              "observed_text": "First caption & a cat.",
+              "elapsed_ms": 857
+            },
+            {
+              "name": "overlap",
+              "passed": true,
+              "requested_seconds": 3,
+              "actual_progress_percent": 6.700000222222221,
+              "caption_present": true,
+              "observed_text": "First caption & a cat.\nSecond voice.",
+              "elapsed_ms": 1093
+            },
+            {
+              "name": "gap",
+              "passed": true,
+              "requested_seconds": 7,
+              "actual_progress_percent": 15.60000022222222,
+              "caption_present": false,
+              "observed_text": "",
+              "elapsed_ms": 1543
+            },
+            {
+              "name": "after_gap",
+              "passed": true,
+              "requested_seconds": 9,
+              "actual_progress_percent": 20.00000022222222,
+              "caption_present": true,
+              "observed_text": "After the gap.",
+              "elapsed_ms": 1843
+            },
+            {
+              "name": "backward_seek",
+              "passed": true,
+              "requested_seconds": 2,
+              "actual_progress_percent": 4.3999999999999995,
+              "caption_present": true,
+              "observed_text": "First caption & a cat.",
+              "elapsed_ms": 2096
+            },
+            {
+              "name": "off",
+              "passed": true,
+              "caption_present": false,
+              "elapsed_ms": 2342
+            },
+            {
+              "name": "on",
+              "passed": true,
+              "observed_text": "First caption & a cat.",
+              "elapsed_ms": 2355
+            },
+            {
+              "name": "final_cue",
+              "passed": true,
+              "requested_seconds": 16,
+              "actual_progress_percent": 35.600000666666666,
+              "caption_present": true,
+              "observed_text": "Native captions - local fixture.\nPlayback resumed with captions.",
+              "elapsed_ms": 2589
+            },
+            {
+              "name": "resume",
+              "passed": true,
+              "from_percent": 35.600000666666666,
+              "to_percent": 37.799812,
+              "observed_text": "Native captions - local fixture.\nPlayback resumed with captions.",
+              "elapsed_ms": 3690
+            },
+            {
+              "name": "close",
+              "passed": true,
+              "method": "WindowPattern.Close",
+              "elapsed_ms": 3701
+            }
+          ],
+          "runtime": {
+            "native_ui": true,
+            "browser_engine": false,
+            "media_load_count": 1,
+            "muted": true,
+            "duration_seconds": 45.0,
+            "clock_before_resume_seconds": 16.0200003,
+            "clock_final_seconds": 17.0799986,
+            "clock_advance_seconds": 1.0599983000000002,
+            "new_frames_after_resume": 31,
+            "paused_at_close": true,
+            "captions": {
+              "active_intervals_ms": [
+                [
+                  15000,
+                  30000
+                ]
+              ],
+              "cue_count": 4,
+              "enabled": true,
+              "loading": false,
+              "track_label": "synthetic.srt",
+              "visible_text_bytes": 64,
+              "visible_text_fingerprint": "906d8407cdd3c363"
+            },
+            "close_method": "WindowPattern.Close",
+            "capture_complete": true
+          },
+          "capture": {
+            "filename": "native-captions-srt.bmp",
+            "bytes": 2778102,
+            "width": 1008,
+            "height": 689,
+            "sha256": "1629791bb41fb62941193f53dd2a5d0e03710736b6723c40829cae90182d6aa5",
+            "source": "Unmodified application GPU capture on window close"
+          },
+          "error": null,
+          "elapsed_ms": 4497.732
+        }
+      ],
+      "error": null
+    },
+    "native-captions-provider": {
+      "account_actions_performed": false,
+      "attempted": true,
+      "available": true,
+      "body_bytes": 691,
+      "browser_used": false,
+      "caption_download_ms": 141,
+      "caption_overlay_verified": false,
+      "caption_parse_ms": 0,
+      "caption_request_attempted": true,
+      "cue_count": 12,
+      "duration_ms": 21309,
+      "duration_seconds": 21.309,
+      "duration_semantics": "maximum_cue_end_time",
+      "elapsed_ms": 703,
+      "empty_response": false,
+      "error": null,
+      "first_cue_start_ms": 44,
+      "format": "webvtt",
+      "language": "eng-US",
+      "limits": {
+        "caption_bytes": 524288,
+        "caption_requests": 1
+      },
+      "logical_request_count": 2,
+      "max_cue_text_bytes": 33,
+      "metadata_refresh_count": 0,
+      "mode": "native_public_caption_probe",
+      "passed": true,
+      "platform": "windows",
+      "post_body_bytes": 402224,
+      "post_empty_response": false,
+      "post_id": "7047596209028074758",
+      "post_identity_verified": true,
+      "post_latency_ms": 552,
+      "proxy_service_used": false,
+      "published_track_available": true,
+      "refusal_observed": false,
+      "retry_count": 0,
+      "schema_version": 1,
+      "session": "single_native_guest_session",
+      "source": "live_public_tiktok",
+      "stage": "complete",
+      "started_unix_ms": 1795950365041,
+      "status": "passed",
+      "track_count": 1,
+      "user_interface_verified": false
+    },
+    "native-controls": {
+      "schema_version": 1,
+      "kind": "native-controls",
+      "passed": true,
+      "process_id": 7688,
+      "mode": "controls",
+      "real_uia_interactions": true,
+      "used_msaa_menu_fallback": false,
+      "menu_accessibility_apis": [
+        "UIA"
+      ],
+      "account_features_verified": false,
+      "public_post_id": "6718335390845095173",
+      "app_report": "native-controls-app.json",
+      "uia_report": "native-controls-uia.json",
+      "capture": "native-controls.bmp",
+      "quality_verified": true,
+      "cache_menu_verified": true,
+      "reply_panel_verified": false,
+      "reply_pagination_verified": false,
+      "viewport_restoration_verified": false,
+      "elapsed_ms": 3177.532,
+      "error": null,
+      "quality_label": "576×1024 · 2.24 Mb/s",
+      "quality_new_frames": 19,
+      "quality_resume_target_seconds": 0.7633332,
+      "quality_first_present_seconds": 0.7633332,
+      "quality_final_seconds": 1.5087708,
+      "cache_completion": {
+        "cancelled": false,
+        "cleanup_errors": 0,
+        "complete": true,
+        "limit_reached": false,
+        "protected_files": 0,
+        "removed_media_bytes": 39,
+        "removed_media_files": 1,
+        "status": "finished"
+      }
+    },
+    "native-thread": {
+      "schema_version": 1,
+      "kind": "native-thread",
+      "passed": true,
+      "process_id": 6488,
+      "mode": "thread",
+      "real_uia_interactions": true,
+      "used_msaa_menu_fallback": false,
+      "menu_accessibility_apis": [],
+      "account_features_verified": false,
+      "public_post_id": "6718335390845095173",
+      "app_report": "native-thread-app.json",
+      "uia_report": "native-thread-uia.json",
+      "capture": "native-thread.bmp",
+      "quality_verified": false,
+      "cache_menu_verified": false,
+      "reply_panel_verified": true,
+      "reply_pagination_verified": true,
+      "viewport_restoration_verified": true,
+      "elapsed_ms": 3704.17,
+      "error": null,
+      "reply_parent_id": "6718335906996502534",
+      "first_page_reply_count": 20,
+      "final_reply_count": 40,
+      "new_reply_ids": 20,
+      "restored_detail_offset": 3
+    },
+    "native-captures": {
+      "schema_version": 1,
+      "source_commit": "186859b3a0708677c2d7a07c0f2dbb046cdbf86a",
+      "conversion": "System.Drawing BMP to PNG; no resize or drawing",
+      "captures": [
+        {
+          "source": "native-captions-vtt.bmp",
+          "source_bytes": 2778102,
+          "source_sha256": "1fc5d0450b14745be7c2cdc3eeb527f8e8500e2acf9ab1e4d611717693aca70e",
+          "png": "native-captions-vtt.png",
+          "png_bytes": 102500,
+          "png_sha256": "5526a782adfbd7a05b1d61b5675896624bbfeb4f444856fd71b0809d08e5eb57",
+          "width": 1008,
+          "height": 689,
+          "base64_in_log": true,
+          "manual_visual_review_performed": false
+        },
+        {
+          "source": "native-captions-srt.bmp",
+          "source_bytes": 2778102,
+          "source_sha256": "1629791bb41fb62941193f53dd2a5d0e03710736b6723c40829cae90182d6aa5",
+          "png": "native-captions-srt.png",
+          "png_bytes": 102739,
+          "png_sha256": "49f6f5bde175fb08501f866b90bd3d7ab31cfdc601a2347f8347cbbc20495a5a",
+          "width": 1008,
+          "height": 689,
+          "base64_in_log": true,
+          "manual_visual_review_performed": false
+        },
+        {
+          "source": "native-controls.bmp",
+          "source_bytes": 2778102,
+          "source_sha256": "de72b59e55a5b4f77170797e7f44bc2b308ee2c4aa23c947e730e2605157001d",
+          "png": "native-controls.png",
+          "png_bytes": 365043,
+          "png_sha256": "b176f2d0bdeb5a422d0385784510bee2c365c944fcb3b7de3922ec3e8b89edd3",
+          "width": 1008,
+          "height": 689,
+          "base64_in_log": false,
+          "manual_visual_review_performed": false
+        },
+        {
+          "source": "native-thread.bmp",
+          "source_bytes": 2778102,
+          "source_sha256": "1b6212ad539d2bc735db7f525d3ff4aa713bde82a9a6bb428e8cc46765b9c03d",
+          "png": "native-thread.png",
+          "png_bytes": 290916,
+          "png_sha256": "bf8635f75ac5d2f82ef2214ca3ce81122654edeea333b2f8bbf7d6bd31f13d35",
+          "width": 1008,
+          "height": 689,
+          "base64_in_log": false,
+          "manual_visual_review_performed": false
+        },
+        {
+          "source": "ui.bmp",
+          "source_bytes": 2778102,
+          "source_sha256": "e735e9c4d5492c3f029027fcef592c9679328d46935634ed8e6774f75969afc1",
+          "png": "ui.png",
+          "png_bytes": 56119,
+          "png_sha256": "5386710e0411fe831bb35808e03479a181d2665ea7ba9a2e2a6a24dbe0c8b8a3",
+          "width": 1008,
+          "height": 689,
+          "base64_in_log": true,
+          "manual_visual_review_performed": false
+        },
+        {
+          "source": "native-resume.bmp",
+          "source_bytes": 2778102,
+          "source_sha256": "4c555a554c6c7a311bff76eb3d047e12bbd6f5ae5330cb17bf7a40ef44edd1ba",
+          "png": "native-resume.png",
+          "png_bytes": 97177,
+          "png_sha256": "b77bc54e11475dab52476cfe68a61ff874d68c491223c480d87bcb89c4a6a826",
+          "width": 1008,
+          "height": 689,
+          "base64_in_log": true,
+          "manual_visual_review_performed": false
+        },
+        {
+          "source": "native-tiktok.bmp",
+          "source_bytes": 2778102,
+          "source_sha256": "417000d3a08f03949f771bb74f3cf96e11320e46028f8e16b468abb80ea24f73",
+          "png": "native-tiktok.png",
+          "png_bytes": 301018,
+          "png_sha256": "c587c49e18364306c11ecadeef3b6c861bdc913d505d5896c3644e701511e7d1",
+          "width": 1008,
+          "height": 689,
+          "base64_in_log": false,
+          "manual_visual_review_performed": false
+        }
+      ],
+      "missing_captures": [],
+      "reports": [
+        {
+          "name": "native-provider.json",
+          "bytes": 5228,
+          "sha256": "4d8ddb2dc9de97568c2509f486060ced6a262f545a93b6fab5b72faed6430d7f"
+        },
+        {
+          "name": "native-photo-provider.json",
+          "bytes": 1556,
+          "sha256": "dd730197c82602fd78a3c2bc2d1a137b429c2fb368449371c36f5f6019444462"
+        },
+        {
+          "name": "native-photo-process.json",
+          "bytes": 213,
+          "sha256": "efc08f4fcea817009e4ec6bfc63ffb73666ea11c678b59dc4fc5e6cdc14dec47"
+        },
+        {
+          "name": "native-captions-provider.json",
+          "bytes": 1276,
+          "sha256": "f0b4a64bcc1d7f1120522d8dc8ff40eca386af7ea07e09fed57a4703d9c8e9fd"
+        },
+        {
+          "name": "native-captions.json",
+          "bytes": 9054,
+          "sha256": "60b4dcda640e9914512d0d14eafbf28b4acd475a0caff809bbc6fb6714874f85"
+        },
+        {
+          "name": "native-controls.json",
+          "bytes": 1132,
+          "sha256": "96f0e1cb80fdaf72e254880acacec5803c1b18d0d82e4010df17ede9593f71cc"
+        },
+        {
+          "name": "native-thread.json",
+          "bytes": 809,
+          "sha256": "31326583b8a3639034e46655d1393d2a1db24bb71a6b647fd839b16b6443f22b"
+        }
+      ],
+      "missing_reports": [],
+      "manual_visual_review_performed": false
+    }
+  },
+  "original_json_digests": {
+    "audio-environment.json": {
+      "bytes": 2042,
+      "sha256": "baf834ca5792012d15a369105cc17a92f3780e7b520edaa9146dbf75e0cf7501"
+    },
+    "native-audio.json": {
+      "bytes": 1376,
+      "sha256": "17aaba81173843dd2b6afca500ac46bc49b90c572735deccd9cf37c7cab2b0b5"
+    },
+    "native-captions-provider.json": {
+      "bytes": 1276,
+      "sha256": "f0b4a64bcc1d7f1120522d8dc8ff40eca386af7ea07e09fed57a4703d9c8e9fd"
+    },
+    "native-captions-srt-app.json": {
+      "bytes": 43627,
+      "sha256": "ead39345c53cfa798b8ae9e6326e3e7915500e20ddd8761178ea897984d04150"
+    },
+    "native-captions-srt-uia.json": {
+      "bytes": 13772,
+      "sha256": "6e13b93ac2f0c6d3c169fab5d052a6b6ece96656801d1d3cc8191aa5c5c6bc24"
+    },
+    "native-captions-vtt-app.json": {
+      "bytes": 43782,
+      "sha256": "b46ca8ef094043f46164aad35476ec79aa00b7a9122dbb8c3a3871c5c10e5fbe"
+    },
+    "native-captions-vtt-uia.json": {
+      "bytes": 13801,
+      "sha256": "490c7a3808ec7d4fdc7dbd18e5bdaad2faaf9898925ff4157d66d33f2775574f"
+    },
+    "native-captions.json": {
+      "bytes": 9054,
+      "sha256": "60b4dcda640e9914512d0d14eafbf28b4acd475a0caff809bbc6fb6714874f85"
+    },
+    "native-captures.json": {
+      "bytes": 4592,
+      "sha256": "cce5c5cbc25b430d8dcd21611868fb3508729a95459763e51070dff19f83c9c3"
+    },
+    "native-controls-app.json": {
+      "bytes": 30355,
+      "sha256": "d44a6fa9899b8c71bc1f26bd284c3a728c6a12d896685ac59b4c92c93391a19b"
+    },
+    "native-controls-uia.json": {
+      "bytes": 53904,
+      "sha256": "3cd1fb7c1c807db13966f1db7b4d9d277275c0c9ef7865a04ec0cd5c52774ec5"
+    },
+    "native-controls.json": {
+      "bytes": 1132,
+      "sha256": "96f0e1cb80fdaf72e254880acacec5803c1b18d0d82e4010df17ede9593f71cc"
+    },
+    "native-photo-process.json": {
+      "bytes": 213,
+      "sha256": "efc08f4fcea817009e4ec6bfc63ffb73666ea11c678b59dc4fc5e6cdc14dec47"
+    },
+    "native-photo-provider.json": {
+      "bytes": 1556,
+      "sha256": "dd730197c82602fd78a3c2bc2d1a137b429c2fb368449371c36f5f6019444462"
+    },
+    "native-photo.json": {
+      "bytes": 3371,
+      "sha256": "171e6720ade49af5f465fb24ee94cd73e3c69b1ad0bb785cd0d431eaa81d85f0"
+    },
+    "native-progressive.json": {
+      "bytes": 524,
+      "sha256": "1abf632d796a76ab78921b65c52f0bf815a2f012252a070d558a429739fb6b1a"
+    },
+    "native-provider.json": {
+      "bytes": 5228,
+      "sha256": "4d8ddb2dc9de97568c2509f486060ced6a262f545a93b6fab5b72faed6430d7f"
+    },
+    "native-resume.json": {
+      "bytes": 3515,
+      "sha256": "a680a1b20fb38044321c9b0d44273b7b424574382430310a5340d65f58712773"
+    },
+    "native-thread-app.json": {
+      "bytes": 87166,
+      "sha256": "5f91430b2b43fab5278d416cd8eb0502f7d74e5ebec258b09cd114867866431d"
+    },
+    "native-thread-uia.json": {
+      "bytes": 35409,
+      "sha256": "b3188fdd747542eecbd194125af7d8adf10b69ababd66c1933c61ad773de7a1e"
+    },
+    "native-thread.json": {
+      "bytes": 809,
+      "sha256": "31326583b8a3639034e46655d1393d2a1db24bb71a6b647fd839b16b6443f22b"
+    },
+    "native-tiktok-process.json": {
+      "bytes": 279,
+      "sha256": "601757594ceb99467e9da66231bf9c057cfa6fd123b6f3fc7c96a9dbdec9901f"
+    },
+    "native-tiktok.json": {
+      "bytes": 3393,
+      "sha256": "f4eef220202d92433daa07e22e4cac54367d37421bc69a2814a32215a193ec6c"
+    },
+    "playback.json": {
+      "bytes": 3335,
+      "sha256": "e4017c813ace42d62510f21b6839cc75ae5d98a5900b4cf9a1a1d8bbe8e15f47"
+    },
+    "ui-process.json": {
+      "bytes": 714,
+      "sha256": "a35587f3680c015d8b50ba841ff76dd5b7863dbbcf44ef7f2961d196f7b7f663"
+    },
+    "ui-uia.json": {
+      "bytes": 3515,
+      "sha256": "0656e7cd839eec99288ebbd3e0b856cceaf53c27af11788d7ca1cf745a656788"
+    },
+    "ui.json": {
+      "bytes": 3251,
+      "sha256": "0cc24f3c6c507b03a5e517f02f6874f6c3ed87a7ba599dc0adf3beac14e2c77f"
+    }
+  },
+  "dependency_notices": {
+    "registry_packages": 65,
+    "rust_release": "1.100.1",
+    "cargo_lock_sha256": "c4017055d771ac72d14e3a82ab422d8b469e95b1bc1d44586f09f821f59c1e74",
+    "generated_in_ci": true,
+    "notice_hashes": {
+      "THIRD_PARTY_NOTICES.txt": "e30b1810843cc0ca46c03bf0f1ced551c172afeb676c958858ea83708e7873bc",
+      "RUST-STANDARD-LIBRARY-NOTICES.html": "626556344c12679d7cab2c1aa2ce80de01937b62c2c88c62f0650a469be18799"
+    }
+  },
+  "interpretation": {
+    "complete_tiktok_client": false,
+    "native_ui_verified": true,
+    "browser_engine": false,
+    "local_vtt_and_srt_native_ui_verified": true,
+    "local_caption_test_selection": "Explicit CLI file and C toggle; actual UIA playback and seek controls",
+    "caption_file_dialog_interaction_verified": false,
+    "caption_submenu_interaction_verified": false,
+    "published_caption_menu_selection_verified": false,
+    "public_caption_download_and_parse_verified": true,
+    "public_caption_ui_end_to_end_verified": false,
+    "quality_menu_interaction_and_actual_source_change_verified": true,
+    "settings_menu_accessibility_apis": [
+      "UIA"
+    ],
+    "settings_menu_used_msaa_fallback": false,
+    "cache_menu_effects_and_source_continuity_verified": true,
+    "cache_cancellation_ui_interaction_verified": false,
+    "reply_panel_pagination_and_viewport_restoration_verified": true,
+    "public_search_results_verified": false,
+    "complete_discover_and_profile_pagination_verified": false,
+    "account_login_end_to_end_verified": false,
+    "account_mutations_verified": false,
+    "dm_and_notifications_complete": false,
+    "upload_and_publication_complete": false,
+    "live_complete": false,
+    "duet_stitch_editor_complete": false,
+    "hardware_decode_verified": false,
+    "physical_audio_audibility_verified": false,
+    "arm64_runtime_verified": false,
+    "comparative_performance_benchmark": false,
+    "performance_is_single_ci_observation": true,
+    "caption_fixtures_are_synthetic": true,
+    "auto_quality_is_not_adaptive_bitrate": true,
+    "cross_monitor_dpi_transition_tested": false
+  },
+  "prior_attempts": [
+    {
+      "run_id": 46252142698,
+      "source": "04c9b54bdac287c4bb5972ec900f00cc2535ec83",
+      "conclusion": "failure",
+      "failed_step": "Native settings and cache menu interaction",
+      "reason": "UIA desktop-child query did not find the native popup.",
+      "public_caption_download_and_local_captions_and_thread_passed": true
+    },
+    {
+      "run_id": 46252973011,
+      "source": "af7665a2cdbdf9ec3b57d95fbe5e4f73f90af662",
+      "conclusion": "failure",
+      "failed_step": "Native settings and cache menu interaction",
+      "reason": "Owned #32768 HWND was found; UIA represented it as a generic Pane with no menu items.",
+      "public_caption_download_and_local_captions_and_thread_passed": true
+    },
+    {
+      "run_id": 46254342013,
+      "source": "7e15ace7a06a0ee1d2eaf535a11f744e3ef552f7",
+      "conclusion": "failure",
+      "failed_step": "Native settings and cache menu interaction",
+      "reason": "System UIA proxy registration succeeded and quality changed through actual UIA menu patterns; the PowerShell 5.1 helper then lacked Get-FileHash before the cache action.",
+      "public_caption_download_and_local_captions_and_thread_passed": true,
+      "quality_menu_interaction_observed": true,
+      "cache_menu_interaction_completed": false
+    }
+  ]
+}

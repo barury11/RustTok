@@ -15,6 +15,7 @@ RustTok nie zawiera ani nie uruchamia silnika przeglądarki. Interfejs i tekst s
 - Ręczne czyszczenie ma jedno osobne oczekujące żądanie w istniejącym workerze transferu. Przed usuwaniem uzgadnia z UI bieżące przypięcia i blokuje zmianę źródła; nie tworzy kolejnego workera ani aktywnej pętli oczekiwania. Enumeracja jest ograniczona do 4096 wpisów, a pliki progresywne i obce nazwy pozostają poza usuwaniem. Zajętość, przekroczenie czasu uzgodnienia lub anulowanie nie uruchamiają automatycznej kolejnej próby.
 - Pełny ekran zmienia styl i rozmiar tego samego okna; zachowuje silnik Media Foundation oraz źródło. Menu Ustawienia korzysta z natywnych kontrolek Windows, bez dodatkowego renderera ani timera.
 - Lista jakości powstaje z opublikowanych wariantów H.264 i współdzieli limit 64 adresów mediów. Wybór jest związany z postem i jedną grupą lustrzanych adresów; nie generuje URL-i ani nowych wersji pliku.
+- Napisy mają jedną ograniczoną kolejkę w istniejącym workerze danych, bez nowego wątku lub timera. Wejście ma limit 512 KiB i 4096 fragmentów; indeks przedziałów pomija nieaktywne fragmenty. Gotowy tekst jest używany ponownie do najbliższej granicy czasowej, a renderer zachowuje jeden układ DirectWrite. Przewinięcie wstecz unieważnia cache tekstu. Maksymalnie 8 KiB tekstu trafia do nakładki; fizyczny obszar ma ograniczoną wysokość z wielokropkiem.
 - Release: opt-level 3, fat LTO, jedna jednostka codegen, panic abort, usunięte symbole, statyczny CRT.
 
 ## Istotny kompromis
@@ -25,7 +26,7 @@ Statyczna karuzela nie uruchamia timera wideo. WIC dekoduje wybrane zdjęcie, na
 
 Ręczna zmiana jakości otwiera właściwe źródło ponownie i przywraca bieżącą pozycję przez seek. Może wymagać nowego transferu; nie jest bezszwowym adaptacyjnym przełączaniem bitrate. Auto zachowuje zwykły dobór opublikowanych źródeł i dostępnego cache. Brak wybranego wariantu po odświeżeniu danych kończy się jawnym błędem, bez pobierania innej jakości pod tą samą etykietą.
 
-Przebieg kodu `475f3b1` potwierdził pełny ekran i rzeczywistą zmianę opublikowanej jakości oraz regresje plików i kolejki czyszczenia cache. Nie wyznacza osobnego kosztu każdej funkcji, a pełnej interakcji z akcją czyszczenia w menu nie testowano. Poniżej nowa obserwacja jest oddzielona od historycznych pomiarów `1f8511c` i 0.3.
+Bieżący przebieg kodu `186859b` obejmuje napisy oraz rzeczywiste interakcje menu jakości/cache i panelu odpowiedzi. Nie mierzy osobnego kosztu każdej funkcji. Wszystkie obserwacje poniżej są związane ze swoim kodem i przebiegiem; różnic między pojedynczymi pomiarami nie traktujemy jako benchmarku wersji.
 
 Początkowy publiczny feed obecnie zawiera mało filmów i nie daje potwierdzonego kursora następnej strony. Nie jest to ograniczenie szybkości renderera ani dowód wydajnego pełnego feedu konta.
 
@@ -43,7 +44,28 @@ Są to pojedyncze obserwacje współdzielonego runnera, nie benchmark porównawc
 
 `native-photo.json` wymaga dwóch odmiennych zdjęć publicznego posta, rzeczywistej akcji UI i dwóch zrzutów. Test audio wymaga rzeczywistego `HasAudio`, braku wideo, postępu zegara i jednego ładowania muzyki podczas zmiany slajdu. `native-audio.json` oddzielnie sprawdza pauzę, seek, wznowienie i zatrzymanie z syntetycznym MP3. Testy są wyciszone i nie potwierdzają odsłuchu głośników. Funkcje konta pozostają niezweryfikowane; sekcje wyników poniżej są przypisane do konkretnych rewizji.
 
-## Zapisana obserwacja 0.4 — natywne sterowanie, kod 475f3b1
+## Bieżąca obserwacja 0.4 — napisy i interakcje, kod 186859b
+
+Źródło: [przebieg 46254981151](https://github.com/barury11/RustTok/actions/runs/46254981151), kod [`186859b`](https://github.com/barury11/RustTok/commit/186859b3a0708677c2d7a07c0f2dbb046cdbf86a), [dokładny raport](verification-0.4-native-captions.json). To pojedyncze próbki współdzielonego Windows x64, bez porównania z innymi klientami lub wcześniejszymi wersjami.
+
+| Sytuacja | Private bytes | Working set | Peak working set | Wątki |
+|---|---:|---:|---:|---:|
+| Gotowe puste okno | 19,49 MiB | 40,09 MiB | 41,45 MiB | 15 |
+| Publiczne wideo | 142,56 MiB | 163,98 MiB | 165,89 MiB | 31 |
+
+Surowe wartości dla pustego okna: 20 439 040, 42 037 248 i 43 466 752 bajtów; dla wideo: 149 487 616, 171 950 080 i 173 953 024 bajtów. Proces obserwujący jest wyłączony z pomiaru. Nie odnotowano procesów potomnych ani modułów przeglądarki w próbie publicznego filmu.
+
+Próbka gotowego okna trwała 1091,353 ms i objęła 0,000 ms czasu CPU, czyli 0,000% jednego rdzenia. Równolegle działał odczyt UIA. To nie jest pomiar długotrwałej bezczynności ani obciążenia podczas dekodowania.
+
+Kontrolowany producent syntetycznego MP4 pozwolił pokazać pierwszą klatkę przy 327 680 z 9 431 969 bajtów, po 162 ms. Zaliczono rzeczywisty seek, anulowanie i usunięcie pliku. Wynik potwierdza dekodowanie przed EOF; nie opisuje opóźnienia CDN TikToka.
+
+Próba napisów VTT wznowiła rzeczywisty zegar o 1,060 s i pokazała 32 nowe klatki; SRT o 1,060 s i 31 klatek. Każda użyła jednego źródła. To kontrola poprawności odtwarzania, nie osobny benchmark kosztu napisów.
+
+Menu jakości i cache wykonano przez UIA. Po wyborze opublikowanego wariantu zarejestrowano 19 nowych klatek i przywrócenie pozycji; czyszczenie zakończyło się z zachowaniem aktywnego źródła. Nie wyznaczono osobnego porównawczego kosztu menu ani czyszczenia.
+
+EXE x64 ma 1 923 584 bajty, a ARM64 1 720 832 bajty. Rozmiar ZIP-u x64 wynosi 1 008 289 bajtów, a ARM64 — 954 852 bajty. Archiwa pobrano ponownie i lokalnie sprawdzono SHA-256, sześć plików paczki, PE i notices. Rozmiar EXE nie jest pomiarem RAM. ARM64 ma potwierdzoną kompilację; wykonanie na ARM64, sprzętowe dekodowanie kodeka i odsłuch fizycznego audio pozostają poza tymi wynikami.
+
+## Historyczna obserwacja 0.4 — natywne sterowanie, kod 475f3b1
 
 Źródło: [przebieg 46223787006](https://github.com/barury11/RustTok/actions/runs/46223787006), kod [`475f3b1b3499cff4728b5c805ebd8fe3fbfbe42f`](https://github.com/barury11/RustTok/commit/475f3b1b3499cff4728b5c805ebd8fe3fbfbe42f), [pełny raport natywnych kontrolek](verification-0.4-native-controls.json). To jedna obserwacja współdzielonego Windows x64, bez porównania z wcześniejszymi wersjami lub innymi klientami. Wszystkie liczby w tej sekcji pochodzą z tego przebiegu.
 

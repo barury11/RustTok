@@ -1,6 +1,6 @@
 # Weryfikacja wersji 0.4
 
-Bieżące dowody dotyczą kodu `475f3b1` i [przebiegu 46223787006](https://github.com/barury11/RustTok/actions/runs/46223787006); pełny zapis zawiera [raport natywnych kontrolek](verification-0.4-native-controls.json). Wyniki `1f8511c` i 0.3 pozostają niżej jako oddzielna historia.
+Bieżące dowody dotyczą kodu `186859b` i [przebiegu 46254981151](https://github.com/barury11/RustTok/actions/runs/46254981151); pełny zapis zawiera [raport napisów i interakcji](verification-0.4-native-captions.json). Wyniki `475f3b1`, `1f8511c` i 0.3 pozostają niżej jako oddzielna historia.
 
 ## Obowiązkowe bramki deterministyczne
 
@@ -21,11 +21,16 @@ Bieżące dowody dotyczą kodu `475f3b1` i [przebiegu 46223787006](https://githu
 15. Czyszczenie cache: ochrona aktywnego pliku i wyniku przygotowanego po kliknięciu, osobna kolejka, Busy, timeout, anulowanie, shutdown, częściowy wynik, obce pliki i zablokowany plik Windows. Testy guardu UI i helpera nie są pełną próbą kliknięcia menu.
 16. Pełny ekran podczas lokalnego wznowienia: wejście i wyjście dla zwykłego i zmaksymalizowanego okna, nowe klatki oraz postęp zegara, zgodne przywrócenie geometrii i niezmieniona liczba ładowań źródła. Zmiana monitora i DPI pozostaje osobną próbą.
 17. Pakowanie: generator notices z obu grafów Cargo, zablokowany lockfile i przypięty Rust, kontrola SHA-256 dokumentów, rzeczywiste nagłówki MZ/PE/PE32+ i architektura EXE, zgodność commita oraz dokładnie sześć deklarowanych plików przed uploadem.
+18. Napisy: parser VTT/SRT, limity, nakładanie i luki, przewijanie wstecz, odrzucanie wyników starego posta lub żądania, ochrona transportu i osobna ograniczona kolejka istniejącego workera.
+19. `caption-smoke.ps1`: dwa osobne procesy z lokalnymi syntetycznymi napisami i rzeczywistym 45-sekundowym MP4. Zewnętrzny klient UIA zatrzymuje film i przewija suwak, odczytuje właściwy tekst oraz brak tekstu w luce, używa skrótu C, wznawia i wymaga nowych klatek, postępu zegara MF i końcowego zrzutu GPU. Test nie wysyła żądań TikTok.
 
 Przed testami audio CI sprawdza usługi i urządzenia Windows. Gdy tymczasowy runner nie ma wyjścia, skrypt CI instaluje przypięty oficjalny VB-CABLE po sprawdzeniu SHA-256 oraz ważnych podpisów instalatora i katalogu sterownika. Raport `audio-environment.json` dokumentuje tę konfigurację. Nie jest to zależność aplikacji na komputerze użytkownika; nie zmienia się egzekwowania podpisów sterowników. Osobny raport `native-audio.json` nadal musi potwierdzić rzeczywiste odtwarzanie.
 
 ## Niezależne próby publicznego serwisu
 
+- `controls-smoke.ps1`: zewnętrzny klient UIA otwiera rzeczywiste menu Ustawienia, rozwija jakość i wybiera opublikowany wariant. Gdy standardowy popup Windows jest widoczny w UIA wyłącznie jako pusty Pane, test może użyć MSAA po ponownym sprawdzeniu właściciela, nazwy, roli, stanu i granic pozycji. Raport podaje rzeczywisty mechanizm każdej akcji. Sprawdza faktyczne źródło, wymiary, przywrócenie pozycji i nowe klatki. Następnie uruchamia czyszczenie, wymaga usunięcia testowego nieużywanego pliku, zachowania plików chronionych i dalszego odtwarzania.
+- `thread-smoke.ps1`: UIA otwiera komentarze i rzeczywisty wątek rodzica, ładuje następną stronę odpowiedzi i wraca. Raport porównuje tożsamość wątku, kursory, nowe ID oraz niezerowy scroll i zawartość przywróconego panelu.
+- `caption_probe`: jedno wejście na stały publiczny post, a następnie najwyżej jedno pobranie jawnie opublikowanej ścieżki VTT/SRT. Brak obsługiwanej ścieżki, puste dane i odmowa pozostają `passed=false`; kod wyjścia 0 oznacza zapisanie raportu opcjonalnej dostępności, a nie zaliczenie funkcji. Próba nie testuje UI i nie potwierdza wszystkich formatów napisów TikToka.
 - `native-smoke.ps1`: stały publiczny post `@scout2015/video/6718335390845095173` przez WinHTTP, parser Rust, progresywne źródło lub cache, Media Foundation i własny UI. Próba wymaga rzeczywistego przełączenia do innego opublikowanego wariantu H.264 tego samego posta, nowego źródła, przywróconej pozycji, nowych klatek i postępu zegara. Mniej niż dwa odpowiednie warianty nie zalicza tego testu. Początkowe `/foryou` jest osobno sprawdzane przez `service_probe`; licznik pierwszej klatki nie zakłada, że CDN będzie wolniejszy od dekodera.
 - `service_probe`: rzeczywiste odczyty feedu, profilu, pierwszej i kolejnej strony komentarzy. Wyszukiwanie jest zapisywane jako osobna obserwacja, również gdy serwis nie zwróci danych. Odpowiedzi komentarza są próbą najwyżej dwóch stron rzeczywistego rodzica; druga wymaga udanej pierwszej i prawdziwego kursora. Odmowa nie powoduje ponowienia ani zaliczenia funkcji.
 - `photo_probe` i `photo-smoke.ps1`: publiczna karuzela, WinHTTP/WIC, dwie odmienne bitmapy Direct2D i przejście przez normalną akcję UI. Próba UI wymaga audio-only MF, postępu zegara i zachowania jednej ścieżki muzyki przez zmianę zdjęcia; niezależny probe WIC sprawdza tylko obrazy. Odtwarzanie jest wyciszone — test nie potwierdza dźwięku usłyszanego z fizycznych głośników.
@@ -43,7 +48,41 @@ Te kroki nie są deterministyczne: serwis, sieć i region mogą odmówić dostę
 
 Wcześniejszy `verification-0.2.json` opisuje historyczny wariant hybrydowy i nie stanowi weryfikacji obecnej architektury. Bieżące dowody należy wiązać z dokładnym SHA nowego kodu i jego uruchomieniem GitHub Actions.
 
-## Bieżąca zweryfikowana obserwacja 0.4 — kod 475f3b1
+## Bieżąca zweryfikowana obserwacja 0.4 — kod 186859b
+
+[Przebieg 46254981151](https://github.com/barury11/RustTok/actions/runs/46254981151) dla kodu [`186859b3a0708677c2d7a07c0f2dbb046cdbf86a`](https://github.com/barury11/RustTok/commit/186859b3a0708677c2d7a07c0f2dbb046cdbf86a) zakończył trzy zadania sukcesem. Źródło sprawdzono w logach checkoutu każdego zadania; wymagane kroki zweryfikowano osobno. [Pełny raport](verification-0.4-native-captions.json) zawiera oryginalne obserwacje, 108 wymaganych niezależnych kontroli nowych scenariuszy, sumy plików i granice interpretacji. Wcześniejsze nieudane próby testu menu zachowano w historii raportu; nie są traktowane jako zaliczone wydania.
+
+| Zakres | Wynik tego przebiegu |
+|---|---|
+| Przenośne testy | 134 zaliczone; formatowanie i strict Clippy zaliczone |
+| Windows x64 | 213 testów zaliczonych; trzy pominięte w tej serii testy Media Foundation uruchomiono jawnie i zaliczono |
+| Windows ARM64 | Clippy, kompilacja, PE i pakowanie zaliczone; bez wykonania na urządzeniu ARM64 |
+| Lokalne VTT i SRT | CLI + C, rzeczywiste UIA pauzy/seek, tekst, overlap, luka, przewinięcie wstecz, wyłączenie/włączenie, postęp zegara, nowe klatki i końcowe zrzuty GPU |
+| Publiczna ścieżka napisów | Rzeczywisty odczyt jednej ścieżki `eng-US` WebVTT: 691 bajtów, 12 fragmentów, ostatni koniec 21,309 s; bez testu zdalnej nakładki UI |
+| Wybór jakości przez menu | UIA: rzeczywista pozycja menu i inne opublikowane źródło tego samego posta; właściwe wymiary dekodera, przywrócenie czasu i 19 nowych klatek |
+| Czyszczenie cache przez menu | Usunięto nieużywany plik testowy, zachowano plik aktywny oraz obce i częściowe pliki, zwolniono blokadę źródła i potwierdzono dalsze odtwarzanie |
+| Panel odpowiedzi | UIA otworzyło rzeczywisty wątek; 20 → 40 odpowiedzi, 20 nowych ID, rzeczywiste kursory i przywrócenie przewinięcia panelu do 3 |
+| Wyszukiwanie serwisu | HTTP 403 / `access_denied`, `passed=false`, bez potwierdzonych wyników |
+| Regresje mediów | Własne UI, publiczne wideo, pełny ekran, historia/wznowienie, progresywne źródło, zdjęcia i muzyka przeszły wymagane kroki |
+| Paczki | Oryginalne ZIP-y x64/ARM64, smoke i notices pobrano i niezależnie sprawdzono względem digestów GitHub oraz tego samego run/source |
+
+### Napisy i zakres interakcji
+
+Lokalne próby używają jawnie syntetycznego filmu i plików. VTT: postęp zegara po wznowieniu 1,060 s i 32 nowe klatki. SRT: 1,060 s i 31 nowych klatek. Każdy proces zachował jedno ładowanie źródła i zweryfikował cztery fragmenty. Nie jest to próba dialogu plików, submenu Napisy ani wyboru zdalnego języka.
+
+Publiczny `caption_probe` ma oddzielny wynik dostępności zapisany w `native-captions-provider.json`; udane pobranie i parser nie potwierdzają zdalnej nakładki w UI. Próba lokalna nie wymaga danych TikToka. Oba rodzaje dowodu pozostają rozdzielone w raporcie.
+
+Próba jakości/cache korzysta z normalnych interfejsów dostępności, bez prywatnych komunikatów lub wywoływania handlerów. Otwieranie Ustawień i zamknięcie okna wymagają UIA. Raport jawnie podaje użycie MSAA, jeśli wystąpiło. Test rzeczywistego czyszczenia obejmuje pomyślny przebieg; anulowanie w UI pozostaje poza tą próbą, a osobne testy backendu obejmują anulowanie, timeout i ochronę plików.
+
+### Pliki, obrazy i granice wyniku
+
+Sprawdzono dokładny rozmiar i SHA-256 każdego pobranego ZIP-u, bezpieczną zawartość, sześć plików paczki, sumę EXE, `build-info.json`, architekturę PE i notices. JSON-y niezależnego verifiera są ponownie porównywane z dokładnymi bajtami zweryfikowanego artefaktu smoke. Paczki nie mają podpisu Authenticode.
+
+Obejrzano bezpośrednio bieżące PNG VTT, SRT, końcowego stanu testu jakości/cache i panelu po powrocie z odpowiedzi. Wszystkie eksportowane pary PNG/BMP porównano piksel po pikselu. Raport wymienia dokładne obejrzane pliki oraz pozostałe obrazy bez bezpośredniego oglądu. Manifest powstały w CI zachowuje `manual_visual_review_performed=false`; późniejszy ogląd jest opisany osobno.
+
+**Pełny klient TikToka pozostaje nieukończony.** Wyszukiwanie usługi, pełny feed i profil, logowanie użytkownika E2E, mutacje konta, DM, powiadomienia, publikacja, LIVE i edytor/Duet/Stitch nie są potwierdzone jako kompletne. Nie potwierdzono też uruchomienia ARM64, sprzętowego dekodowania kodeka, fizycznego odsłuchu ani przewagi wydajnościowej nad innymi klientami. Późniejszy commit dokumentacji i obrazu nie zmienia kodu przetestowanych paczek.
+
+## Historyczna zweryfikowana obserwacja 0.4 — kod 475f3b1
 
 [Przebieg 46223787006](https://github.com/barury11/RustTok/actions/runs/46223787006) dla kodu [`475f3b1b3499cff4728b5c805ebd8fe3fbfbe42f`](https://github.com/barury11/RustTok/commit/475f3b1b3499cff4728b5c805ebd8fe3fbfbe42f) zakończył się sukcesem. Sprawdzono SHA źródła w logach wszystkich trzech zadań, ich wyniki oraz każdy wymagany krok osobno. [verification-0.4-native-controls.json](verification-0.4-native-controls.json) zawiera raporty, 76 kontroli dowodów, związki źródło–run–artefakt i ograniczenia interpretacji. Późniejszy commit dodający samą dokumentację i obrazy nie zmienia kodu tych paczek.
 

@@ -27,15 +27,116 @@ When a frame is available, transfer it into the video rectangle first, then draw
 
 Local sources retain file URLs in the application model. At the Media Foundation boundary, the player converts these URLs to native UTF-16 file paths before calling `SetSource`. This avoids a Windows resolver failure observed with percent-encoded spaces and Polish characters in cached paths. HTTPS URLs, including signed query strings, are passed unchanged. Decoded NUL characters are rejected.
 
+## Native timed captions
+
+**Both local caption formats and one separate public caption read passed on
+Windows x64.** The [current evidence](verification-0.4-native-captions.json)
+binds those observations to source `186859b3a0708677c2d7a07c0f2dbb046cdbf86a`
+and [run 46254981151](https://github.com/barury11/RustTok/actions/runs/46254981151).
+Local files were selected with `--captions`, followed by actual UIA playback/seek
+controls and foreground C input. The caption submenu and file dialog were not
+exercised. The public probe verified transport and parsing, not public caption
+selection or rendering in the UI. The older `475f3b1b` evidence predates captions.
+
+[`captions.rs`](../src/captions.rs) implements a bounded plain-text subset of
+WebVTT and SubRip. The native **Ustawienia → Napisy** submenu offers published
+tracks and **Otwórz plik VTT/SRT…** for an explicitly selected local file. The
+**C** shortcut disables captions, reenables a loaded timeline, or selects the
+first published track when no timeline is loaded. Without a supported published
+track, the UI points to the local-file option. The command line accepts
+`--captions path` together with exactly one explicit video source. It does not
+scan the disk for sidecars or accept an arbitrary subtitle URL. Caption selection
+applies to video, not the photo carousel, and is not persisted across launches.
+
+| Bound | Implemented limit |
+|---|---|
+| Local file or decompressed HTTP response | 512 KiB |
+| Parsed timed fragments | 4096 |
+| Text per fragment | 4 KiB, including checks before and after plain-text conversion |
+| Simultaneous overlay text | 8 KiB, with a UTF-8-safe ellipsis on truncation |
+| Published tracks per post | 32; language identifier up to 64 bytes |
+
+Input must be UTF-8; a leading BOM and CRLF/CR line endings are accepted. The
+parser validates timestamps and rejects a malformed file, invalid UTF-8 or a
+limit violation. A document with no supported nonempty cues is an error. It
+supports overlapping intervals, gaps and backward seeks, using half-open
+`[start, end)` times. Tags are stripped and recognized entities are decoded once.
+WebVTT STYLE, REGION, positioning and karaoke instructions have no rendering
+authority. This is not complete browser WebVTT layout support. No HTML, CSS,
+JavaScript, WebView, speech-recognition model or translation service is involved.
+The format references are the [W3C WebVTT syntax](https://www.w3.org/TR/webvtt1/#syntax)
+and the [Library of Congress description of SRT](https://www.loc.gov/preservation/digital/formats/fdd/fdd000569.shtml).
+
+The [`CaptionState`](../src/app/captions.rs) timeline uses the actual Media
+Foundation position, including changes caused by pause, seek and playback rate.
+An interval index handles overlaps; the current text is reused until the next
+cue boundary or a backward seek. During a pending media seek, the overlay is
+hidden until the source is ready for its new position. DirectWrite lays out the
+bounded plain text and Direct2D draws it over the existing video surface. One
+layout is retained until text or available dimensions change. The renderer
+limits the overlay's area and can trim long text further to that area. It uses
+the existing playback/presentation cadence, with no additional timer or media
+engine. The caption text also has a native UI Automation Text node. The ordinary
+post description is not used as a substitute transcript.
+
+[`worker_captions.rs`](../src/platform/worker_captions.rs) reads and parses files
+on the existing control worker. Captions have their own latest-only slot,
+request ID and cancellation flag; requesting comments or importing media does
+not overwrite that slot. Published requests require the exact descriptor in the
+selected post's metadata, matching post ID and permalink, and an HTTPS CDN URL.
+Every redirect is checked by `TikTokCaptionCdn`; the request uses the same own
+cookie session and scoped post Referer as the native client. There is one fetch
+of the selected track, no metadata refresh, alternative track or automatic retry
+after failure. A local file is read through `File::take` with one extra byte to
+detect growth beyond the bound and never invokes HTTP. Neither path creates
+another worker thread or writes the caption timeline to the disk cache.
+
+UI completion requires both the current stable video key and pending request
+ID. Selecting another post clears its predecessor's timeline; Off cancels a
+pending request. Resetting media also cancels pending caption I/O. Already loaded
+cues survive a quality change of the same post and use the restored media clock;
+an unfinished caption fetch is not automatically restarted. Opening comments
+does not discard the current caption state. Disabling a loaded track keeps its
+timeline in memory so C can reenable it without another fetch.
+
+### Executed caption checks
+
+[`caption-smoke.ps1`](../scripts/caption-smoke.ps1) passed both
+explicitly [synthetic fixtures](../tests/fixtures/captions/README.md) against a
+real local 45-second MP4 in Windows. An external STA UIA process invokes native
+controls and the seek RangeValue pattern, observes the caption Text node and
+uses real foreground C input. Required observations cover pause, overlapping
+text, a gap, backward seek, off/on, resumed MF clock, new presented frames,
+unchanged source-load count and an original GPU capture. Each format kept one
+source load and advanced from 16.0200003 to 17.0799986 seconds after resume:
+1.0599983 seconds, with 32 new frames for VTT and 31 for SRT. Both final caption
+PNGs received direct visual review. These are local fixtures selected through
+the CLI, not a test of the caption submenu, file dialog or any TikTok transcript.
+
+The separate [`caption_probe`](../examples/caption_probe.rs) selects at most
+one published VTT/SRT track from one fixed public post, then reports the actual
+transport/parser outcome without caption text or signed URLs. The current read
+of post `7047596209028074758` returned 691 bytes of `eng-US` WebVTT and 12 cues;
+the final cue ends at 21.309 seconds. This verifies that track's download and
+parse, not its menu selection or overlay. No supported track, empty bytes,
+refusal and unsupported content remain `passed=false`; an optional process exit
+code of zero alone does not mean the feature passed.
+Descriptor provenance and request binding are documented in
+[integration](integration.md#opublikowane-napisy-vttsrt). Neither caption path
+completes account login, private feeds, mutations, DM, publishing or LIVE.
+
 ## Fullscreen, quality and cache controls
 
-Code `475f3b1b3499cff4728b5c805ebd8fe3fbfbe42f` passed
-[Windows CI 46223787006](https://github.com/barury11/RustTok/actions/runs/46223787006).
-The [native-controls evidence](verification-0.4-native-controls.json) records
-actual fullscreen round trips and a public quality switch, plus Windows cache
-filesystem, queue-handshake and source-change-guard regressions. The complete
-cache-menu interaction was not tested. The earlier
-[`1f8511c` evidence](verification-0.4.json) remains historical.
+Code `186859b3a0708677c2d7a07c0f2dbb046cdbf86a` passed
+[Windows CI 46254981151](https://github.com/barury11/RustTok/actions/runs/46254981151).
+The [current evidence](verification-0.4-native-captions.json) records actual
+fullscreen round trips, a public quality switch, and a separate external
+accessibility test of the quality and cache menu actions. That menu test used
+UIA throughout; its standard MSAA fallback was not used. Windows cache
+filesystem, queue-handshake and source-change-guard regressions also passed.
+The [`475f3b1b` controls evidence](verification-0.4-native-controls.json), which
+did not include menu interactions, and the earlier
+[`1f8511c` evidence](verification-0.4.json) remain historical.
 
 ### Fullscreen and the native settings menu
 
@@ -49,12 +150,13 @@ not an exclusive display-mode switch.
 
 The **Ustawienia** button and Ctrl+, open a native Windows popup menu implemented
 in [`playback_settings.rs`](../src/platform/playback_settings.rs). It exposes
-published video qualities and **Wyczyść nieużywany cache**. Playback is paused
+published video qualities, the new caption submenu described above, and
+**Wyczyść nieużywany cache**. Playback is paused
 while the synchronous native menu is open, then resumes according to the current
 playback intent. No additional rendering engine or polling timer is involved.
 
-The local resume smoke completed six fullscreen phases with 24 new presented
-frames and six advancing clock samples, from 1.5586019 to 2.3546632 seconds.
+The local resume smoke completed six fullscreen phases with 26 new presented
+frames and six advancing clock samples, from 1.5687894 to 2.4123923 seconds.
 Both normal and maximized round trips passed; source loads remained 2 → 2.
 The normal outer rectangle was exactly restored to [0,0,1024,728] on a
 1024×768 monitor, with DPI 96 before and after. Before its first show, the
@@ -62,8 +164,14 @@ application now fits the hidden window's outer rectangle to the monitor's work
 area; later resizing and fullscreen retain their own policies. Physical
 multi-monitor and DPI-change coverage remains a separate test.
 
-The quality smoke invokes the normal source-selection handler. It does not
-constitute a separate automated click-through of the settings popup.
+The existing `--smoke-native` quality test invokes the normal source-selection
+handler. The separate [`controls-smoke.ps1`](../scripts/controls-smoke.ps1) now
+also exercises the popup: two UIA Settings invocations and three actual menu
+actions expand the quality submenu, select an encoding and request cache
+cleanup. It closes the app through WindowPattern.Close. The native source and
+completion reports must agree with the external actions; finding a menu label
+or obtaining a successful accessibility return alone cannot pass the test.
+This covers quality and cache, not the caption submenu or file dialog.
 
 ### Published H.264 qualities
 
@@ -96,17 +204,25 @@ decoder dimensions when provided. The script fails if two distinct selectable
 encodings are unavailable or the actual switch is unverified. It does not use
 a changing first Discover result; the separate service probe checks Discover.
 
-The current run selected a real 576×1024 encoding at 1,376,802 bit/s and confirmed
-the same dimensions in Media Foundation. The position before selection was
-2.018771 seconds; the resume target was 2.0188335, the first new Present was at
-2.0372918, and the final clock was 2.5520211. Sixteen new frames were presented;
-source loads changed from 1 to 2 without fallback, and both post IDs remained
-6718335390845095173. These are observations of this post and run, not a guarantee
-that another post exposes the same qualities.
+In the current `--smoke-native` run, the selected encoding was 576×1024 at
+1,376,802 bit/s, with the same dimensions reported by Media Foundation. The
+position before selection was 2.0235626 seconds; the resume target was
+2.0236251, the first new Present was at 2.0430418, and the final switch clock was
+2.542896. Sixteen new frames were presented; source loads changed from 1 to 2
+without fallback, and both post IDs remained 6718335390845095173.
 
-The `first_frame_*` fields describe the initial source; `quality_switch_*`
-describes the later switch, and `media_source_kind` describes the final source.
-Both sources in this run used `progressive_stream`, but the initial transfer
+The separate external menu test selected the actual published label
+`576×1024 · 2.24 Mb/s` for the same post. The final source belonged to that
+variant and differed from the initial source; Media Foundation reported
+576×1024, with loads 1 → 2. The resume target and first new Present were both
+0.7633332 seconds; the final clock was 1.5087708, with 19 new frames. This is
+the evidence for the popup interaction and its effect on playback, separate
+from the ordinary-handler smoke above. Neither test guarantees that another
+post exposes the same qualities.
+
+In the `--smoke-native` report, the `first_frame_*` fields describe the initial
+source; `quality_switch_*` describes the later switch, and `media_source_kind`
+describes the final source. Both sources used `progressive_stream`, but the initial transfer
 was already complete at the first frame: 1,307,586 of 1,307,586 bytes. Therefore
 this public playback does not prove a frame before EOF; the separate controlled
 progressive test supplies that evidence.
@@ -140,8 +256,14 @@ media files, not guaranteed physical free-space recovery. Tests cover fresh
 pins after a queued Prepared result, cancellation before ACK, timeout, shutdown,
 partial work, foreign files and directory errors. These regressions, the
 Windows locked-file test and the source-change-guard tests passed in the current
-run. They are not an end-to-end click test of the settings action; that complete
-menu interaction remains unverified.
+run. The separate external UIA menu test also completed the normal cleanup
+action: one explicitly created disposable media file, 39 bytes, was removed;
+the foreign-name and `.part` guard files retained identical SHA-256 values.
+The native report recorded no cleanup errors, cancellation or limit, released
+the source-change guard, and playback continued. These filesystem observations
+come from the live external test and native completion report; the live cache
+itself is not included in the artifact. Cancellation during cleanup was not
+exercised through UI, so its backend regressions remain a separate proof.
 
 ## Validation boundaries
 
@@ -211,18 +333,25 @@ Audio playback needs a working Windows output endpoint. The CI-only `scripts/ci-
 
 ### Evidence scope of the current run
 
-The current run passed 111 portable tests, 182 Windows tests and three separately
-executed native Media Foundation probes. The [evidence record](verification-0.4-native-controls.json)
-binds observations to the source commit, individual CI steps and artifact
-metadata. Package preflight checked PE architecture and emitted executable and
-notice hashes; Actions digests were checked against upload logs. The ZIP files
-were not independently downloaded and rehashed during this review.
+The current run passed 134 portable tests, 213 Windows x64 tests and three
+separately executed native Media Foundation probes. All 108 required evidence
+checks for the two local caption formats, settings/cache and reply-panel
+scenarios passed. The [evidence record](verification-0.4-native-captions.json)
+binds observations to the exact source commit, individual CI steps and archive
+bytes. Downloaded ZIPs were independently checked against their Actions
+digests; executable/build-info identity, PE architecture and notice hashes were
+also checked. ARM64 passed build/static checks, without runtime execution.
 
-Only the current empty-UI and local-resume PNGs received direct visual review.
-The public-video capture and both photo captures remain in the smoke artifact;
-their presence and runtime checks do not claim a manual review of those images.
-Photo navigation and its muted audio clock passed, without a physical listening
-test. See [validation](validation.md) for the complete observations and limits.
+Four current PNGs received direct visual review: local VTT, local SRT, settings
+after quality/cache actions, and the restored comments panel. The popup is
+closed in the settings screenshot, and the thread screenshot is after returning;
+their interaction sequences are established by the separate accessibility and
+application reports. Seven PNG/BMP pairs had identical decoded pixels, which
+does not imply that every capture was manually viewed. Photo navigation and its
+muted audio clock passed, without a physical listening test. Public caption
+download/parse passed; public search remained HTTP 403 / `access_denied`, with
+no verified results. These are separate from the required UI-scenario pass.
+See [validation](validation.md) for the complete observations and limits.
 
 ## Primary references
 
