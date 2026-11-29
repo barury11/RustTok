@@ -300,6 +300,26 @@ function Get-ReplyCount {
     return 0
 }
 
+function Get-GuardHash([string]$Path, [int]$ExpectedBytes) {
+    # Only our explicit small sentinel files are hashed. FileShare.Read keeps
+    # their checked length stable while SHA-256 reads them, without relying on
+    # Get-FileHash module discovery in a Windows PowerShell child of pwsh.
+    if ($ExpectedBytes -le 0 -or $ExpectedBytes -gt 4096) {
+        throw 'The cache guard file exceeds its explicit hash bound.'
+    }
+    $file = $null
+    $hash = $null
+    try {
+        $file = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+        if ($file.Length -ne $ExpectedBytes) { throw 'The cache guard file length changed.' }
+        $hash = [Security.Cryptography.SHA256]::Create()
+        return [BitConverter]::ToString($hash.ComputeHash($file)).Replace('-', '')
+    } finally {
+        if ($null -ne $hash) { $hash.Dispose() }
+        if ($null -ne $file) { $file.Dispose() }
+    }
+}
+
 try {
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
@@ -648,8 +668,8 @@ public static class RustTokMenuWindows {
             $file = [IO.File]::Open($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
             try { $file.Write($payload, 0, $payload.Length) } finally { $file.Dispose() }
         }
-        $foreignHash = (Get-FileHash -LiteralPath $foreign -Algorithm SHA256).Hash
-        $partialHash = (Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash
+        $foreignHash = Get-GuardHash $foreign $payload.Length
+        $partialHash = Get-GuardHash $partial $payload.Length
         $beforeClear = Read-Progress
         Invoke-Control (Wait-Control 'rusttok-124')
         $clearName = 'Wyczy' + [char]0x015b + [char]0x0107 + ' nieu' + [char]0x017c + 'ywany cache'
@@ -658,8 +678,8 @@ public static class RustTokMenuWindows {
         Wait-Observation {
             -not (Test-Path -LiteralPath $sentinel) -and $script:root.Current.HelpText.Contains($completedText)
         } 'actual cache deletion and completion in the native UI' 30 | Out-Null
-        if ((Get-FileHash -LiteralPath $foreign -Algorithm SHA256).Hash -ne $foreignHash -or
-            (Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -ne $partialHash) {
+        if ((Get-GuardHash $foreign $payload.Length) -ne $foreignHash -or
+            (Get-GuardHash $partial $payload.Length) -ne $partialHash) {
             throw 'Cache cleanup changed a foreign file or a partial spool sentinel.'
         }
         $afterClear = Wait-Observation {
