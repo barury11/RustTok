@@ -268,7 +268,7 @@ impl ProgressiveWriter {
         let mut state = lock(&self.source.shared.state);
         if state.closed || self.source.shared.cancel.load(Ordering::Acquire) {
             return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
+                io::ErrorKind::BrokenPipe,
                 "Stream cancelled",
             ));
         }
@@ -301,8 +301,10 @@ impl Write for ProgressiveWriter {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let mut state = lock(&self.source.shared.state);
         if state.closed || state.failed || self.source.shared.cancel.load(Ordering::Acquire) {
+            // `write_all` retries Interrupted forever. Closing/cancelling this
+            // producer is terminal, so callers must receive a non-retry error.
             return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
+                io::ErrorKind::BrokenPipe,
                 "Stream is no longer writable",
             ));
         }

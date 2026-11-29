@@ -235,6 +235,12 @@ fn byte_stream_close_wakes_pending_read_and_cancels_writer() -> Result<()> {
     source.close();
     assert_eq!(pending.wait().outcome, Err(MF_E_SHUTDOWN));
     assert_eq!(&*pending.bytes, &[0xcc; 8]);
+    // Check before write_all: an Interrupted regression would otherwise spin
+    // inside std's automatic retry loop instead of failing this test promptly.
+    assert_eq!(
+        writer.write(b"abcdefgh").unwrap_err().kind(),
+        io::ErrorKind::BrokenPipe
+    );
     assert!(writer.write_all(b"abcdefgh").is_err());
     assert!(source.wait_for_idle(Duration::from_secs(1)));
     // SAFETY: Closed streams must reject read-only state queries as well.
@@ -316,9 +322,36 @@ fn stream_spool_enforces_lengths_and_lives_until_last_owner() {
         "reject overrun before writing any bytes"
     );
     assert!(failed.snapshot().failed);
+    assert_eq!(
+        writer.write(b"1234").unwrap_err().kind(),
+        io::ErrorKind::BrokenPipe
+    );
     assert!(
         writer.write_all(b"1234").is_err(),
         "an overrun is a terminal transfer error"
+    );
+}
+
+#[test]
+fn cancelled_producer_returns_a_terminal_write_error_without_close() {
+    let directory = Directory::new();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (source, mut writer) =
+        SourceHandle::create(&directory.0.join("cancelled.part"), 4, Arc::clone(&cancel)).unwrap();
+    cancel.store(true, Ordering::Release);
+    assert_eq!(
+        writer.write(b"data").unwrap_err().kind(),
+        io::ErrorKind::BrokenPipe
+    );
+    assert!(writer.write_all(b"data").is_err());
+    assert_eq!(
+        writer.finish().unwrap_err().kind(),
+        io::ErrorKind::BrokenPipe
+    );
+    assert_eq!(source.snapshot().downloaded_bytes, 0);
+    assert!(
+        !source.snapshot().failed,
+        "cancellation is not a transport failure"
     );
 }
 

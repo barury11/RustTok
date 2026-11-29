@@ -474,7 +474,7 @@ impl Write for DownloadBody<'_> {
                 if !accepted {
                     source.close();
                     return Err(io::Error::new(
-                        io::ErrorKind::Interrupted,
+                        io::ErrorKind::BrokenPipe,
                         "Stream cancelled",
                     ));
                 }
