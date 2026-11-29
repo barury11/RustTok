@@ -4,6 +4,25 @@ RustTok jest klientem Windows z własnym interfejsem rysowanym przez Direct2D / 
 
 Wersja 0.3 zastępuje architekturę hybrydową z 0.2. Czyta dane publiczne TikToka do własnych struktur Rust; HTML, jeśli jest źródłem danych JSON, nie jest renderowany, a skrypty strony nie są wykonywane.
 
+## Potwierdzone wydanie 0.3
+
+[Windows x64 — ZIP](https://github.com/barury11/RustTok/actions/runs/46205784681/artifacts/15287622476) · [Windows ARM64 — ZIP](https://github.com/barury11/RustTok/actions/runs/46205784681/artifacts/15287965902) · [pełny przebieg Windows CI](https://github.com/barury11/RustTok/actions/runs/46205784681)
+
+Paczki pochodzą z kodu [`161c77d74f64`](https://github.com/barury11/RustTok/commit/161c77d74f641aa8b4e0d20bd4bed9461104fcaa). **Publiczny film został pobrany własnym WinHTTP i rzeczywiście odtworzony w natywnym oknie.** Oba kroki publicznego serwisu zakończyły się sukcesem; wynik nie opiera się wyłącznie na zielonym statusie całego workflow. Szczegółowe raporty i sumy SHA-256: [verification-0.3.json](docs/verification-0.3.json).
+
+| Pomiar na runnerze Windows x64 | Wynik |
+|---|---:|
+| Rozmiar EXE x64 | 1 104 896 B |
+| Rozmiar EXE ARM64 | 1 001 984 B |
+| Puste okno: private bytes / working set | 21,6 / 41,5 MiB |
+| Publiczny film: private bytes / working set | 90,1 / 117,1 MiB |
+| Pierwsza klatka publicznego filmu od startu | 1,68 s |
+| Procesy potomne aplikacji / wykryte moduły przeglądarki | 0 / 0 |
+
+To pojedyncza obserwacja CI, obejmująca sieć i pobranie całego skompresowanego filmu. ARM64 jest skompilowany i ma sprawdzony format PE; nie był uruchamiany na fizycznym urządzeniu ARM64. Testy: **42 testy przenośne, 64 testy Windows oraz osobny test rzeczywistego Media Foundation**. Funkcje konta i sprzętowe dekodowanie nie są oznaczane jako zweryfikowane.
+
+![Rzeczywiste natywne odtwarzanie TikToka na Windows](docs/screenshots/native-tiktok.png)
+
 ## Co obsługuje
 
 | Funkcja | Zakres 0.3 |

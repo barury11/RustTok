@@ -1,0 +1,686 @@
+{
+  "schema_version": 1,
+  "version": "0.3.0",
+  "verified_at_utc": "2026-11-29T00:24:22.931207+00:00",
+  "tested_source_commit": "161c77d74f641aa8b4e0d20bd4bed9461104fcaa",
+  "source_url": "https://github.com/barury11/RustTok/commit/161c77d74f641aa8b4e0d20bd4bed9461104fcaa",
+  "workflow": {
+    "id": 46205784681,
+    "url": "https://github.com/barury11/RustTok/actions/runs/46205784681",
+    "conclusion": "success",
+    "jobs": [
+      {
+        "id": 141168034848,
+        "name": "Portable tests and formatting",
+        "status": "completed",
+        "conclusion": "success",
+        "run_id": 46205784681,
+        "logs_url": null,
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1
+          },
+          {
+            "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2
+          },
+          {
+            "name": "Install pinned Rust",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3
+          },
+          {
+            "name": "Run cargo fmt --all -- --check",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 4
+          },
+          {
+            "name": "Run cargo clippy --locked --all-targets -- -D warnings",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 5
+          },
+          {
+            "name": "Run cargo test --locked --all-targets",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6
+          },
+          {
+            "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 12
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 13
+          }
+        ]
+      },
+      {
+        "id": 141168034945,
+        "name": "Windows arm64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_id": 46205784681,
+        "logs_url": null,
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1
+          },
+          {
+            "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2
+          },
+          {
+            "name": "Install pinned Rust",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3
+          },
+          {
+            "name": "Check native code",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 4
+          },
+          {
+            "name": "Native unit tests",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 5
+          },
+          {
+            "name": "Build portable executable",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6
+          },
+          {
+            "name": "Install Windows media support for smoke tests",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 7
+          },
+          {
+            "name": "Native UI and playback smoke",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 8
+          },
+          {
+            "name": "Observe native public TikTok playback",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 9
+          },
+          {
+            "name": "Observe public native data providers",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 10
+          },
+          {
+            "name": "Package executable and instructions",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 11
+          },
+          {
+            "name": "Upload executable",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 12
+          },
+          {
+            "name": "Upload smoke evidence",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 13
+          },
+          {
+            "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 26
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 27
+          }
+        ]
+      },
+      {
+        "id": 141168034971,
+        "name": "Windows x64",
+        "status": "completed",
+        "conclusion": "success",
+        "run_id": 46205784681,
+        "logs_url": null,
+        "steps": [
+          {
+            "name": "Set up job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 1
+          },
+          {
+            "name": "Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 2
+          },
+          {
+            "name": "Install pinned Rust",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 3
+          },
+          {
+            "name": "Check native code",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 4
+          },
+          {
+            "name": "Native unit tests",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 5
+          },
+          {
+            "name": "Build portable executable",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 6
+          },
+          {
+            "name": "Install Windows media support for smoke tests",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 7
+          },
+          {
+            "name": "Native UI and playback smoke",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 8
+          },
+          {
+            "name": "Observe native public TikTok playback",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 9
+          },
+          {
+            "name": "Observe public native data providers",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 10
+          },
+          {
+            "name": "Package executable and instructions",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 11
+          },
+          {
+            "name": "Upload executable",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 12
+          },
+          {
+            "name": "Upload smoke evidence",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 13
+          },
+          {
+            "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 26
+          },
+          {
+            "name": "Complete job",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 27
+          }
+        ]
+      }
+    ]
+  },
+  "environment": {
+    "windows_runner": "windows-2022",
+    "rust": "1.100.1",
+    "x64_executed": true,
+    "arm64_executed": false
+  },
+  "artifacts": [
+    {
+      "name": "RustTok-windows-arm64",
+      "id": 15287965902,
+      "url": "https://github.com/barury11/RustTok/actions/runs/46205784681/artifacts/15287965902",
+      "zip_bytes": 655507,
+      "zip_sha256": "7d0c9a6416712908428b14b99da7c8543d32d5f1d76fb95743d24e9451ab424f",
+      "expires_at_utc": "2026-12-29T00:21:09Z",
+      "architecture": "arm64",
+      "exe_bytes": 1001984,
+      "exe_sha256": "94d2b70c4c6d94794aec7e4e1f4585cd862836c1319b455f8b10dcf24de9f98d",
+      "pe_machine": "0xaa64",
+      "execution_verified": false,
+      "authenticode_signed": false
+    },
+    {
+      "name": "RustTok-windows-x64",
+      "id": 15287622476,
+      "url": "https://github.com/barury11/RustTok/actions/runs/46205784681/artifacts/15287622476",
+      "zip_bytes": 690076,
+      "zip_sha256": "ac2252b9a2ecb60b5468ab92df113d4655fb3cbfba8726438f5efb89fc4cc7e5",
+      "expires_at_utc": "2026-12-29T00:23:42Z",
+      "architecture": "x64",
+      "exe_bytes": 1104896,
+      "exe_sha256": "eb87d8a72ce53d4896fa07a310c5a589ac2747865d1cc926ebc041e019741476",
+      "pe_machine": "0x8664",
+      "execution_verified": true,
+      "authenticode_signed": false
+    },
+    {
+      "name": "RustTok-windows-x64-smoke",
+      "id": 15287577795,
+      "url": "https://github.com/barury11/RustTok/actions/runs/46205784681/artifacts/15287577795",
+      "zip_bytes": 515194,
+      "zip_sha256": "37f5cd7302bb5ae5e672238d0cf18526fe8b187fcc99781a791cce22e7065c0f",
+      "expires_at_utc": "2026-12-29T00:23:44Z"
+    }
+  ],
+  "test_results": {
+    "portable": [
+      {
+        "passed": 42,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filtered": 0
+      },
+      {
+        "passed": 0,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filtered": 0
+      },
+      {
+        "passed": 0,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filtered": 0
+      }
+    ],
+    "x64": [
+      {
+        "passed": 64,
+        "failed": 0,
+        "ignored": 1,
+        "measured": 0,
+        "filtered": 0
+      },
+      {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filtered": 64
+      }
+    ]
+  },
+  "observations": {
+    "native-provider": {
+      "account_actions_performed": false,
+      "account_features_verified": false,
+      "browser_used": false,
+      "elapsed_ms": 1656,
+      "media_playback_verified": false,
+      "mode": "native_public_service_probe",
+      "passed": true,
+      "platform": "windows",
+      "results": [
+        {
+          "attempted": true,
+          "candidate_counts": [
+            3,
+            2
+          ],
+          "comment_count": 0,
+          "comment_video_binding_validated": false,
+          "critical": true,
+          "cursor": null,
+          "cursor_requested": null,
+          "feature": "discover",
+          "has_more": null,
+          "latency_ms": 364,
+          "metadata_count": 2,
+          "parsed": true,
+          "passed": true,
+          "profile_present": false,
+          "real_nonempty": true,
+          "status": "passed",
+          "video_count": 2,
+          "video_ids_match_metadata": true
+        },
+        {
+          "attempted": true,
+          "candidate_counts": [
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "comment_count": 0,
+          "comment_video_binding_validated": false,
+          "critical": true,
+          "cursor": null,
+          "cursor_requested": null,
+          "feature": "profile",
+          "has_more": null,
+          "latency_ms": 565,
+          "metadata_count": 9,
+          "parsed": true,
+          "passed": true,
+          "profile_present": true,
+          "real_nonempty": true,
+          "status": "passed",
+          "video_count": 9,
+          "video_ids_match_metadata": true
+        },
+        {
+          "attempted": true,
+          "candidate_counts": [],
+          "comment_count": 20,
+          "comment_video_binding_validated": true,
+          "critical": true,
+          "cursor": "20",
+          "cursor_requested": "0",
+          "feature": "comments",
+          "has_more": true,
+          "latency_ms": 284,
+          "metadata_count": 0,
+          "parsed": true,
+          "passed": true,
+          "profile_present": false,
+          "real_nonempty": true,
+          "status": "passed",
+          "video_count": 0,
+          "video_ids_match_metadata": true
+        },
+        {
+          "attempted": true,
+          "candidate_counts": [],
+          "comment_count": 20,
+          "comment_video_binding_validated": true,
+          "critical": true,
+          "cursor": "40",
+          "cursor_changed": true,
+          "cursor_requested": "20",
+          "feature": "more_comments",
+          "has_more": true,
+          "latency_ms": 365,
+          "metadata_count": 0,
+          "new_comment_ids": 20,
+          "parsed": true,
+          "passed": true,
+          "profile_present": false,
+          "real_nonempty": true,
+          "status": "passed",
+          "video_count": 0,
+          "video_ids_match_metadata": true
+        },
+        {
+          "attempted": true,
+          "critical": false,
+          "cursor_requested": null,
+          "error": {
+            "kind": "unavailable_or_unsupported_response"
+          },
+          "expected_unavailable": true,
+          "feature": "search",
+          "latency_ms": 70,
+          "observation_accepted": true,
+          "parsed": false,
+          "passed": false,
+          "status": "unavailable"
+        }
+      ],
+      "sample_video_id": "6718335390845095173",
+      "schema_version": 1,
+      "session": "single_native_guest_session",
+      "started_unix_ms": 1795911820231
+    },
+    "native-tiktok-process": {
+      "process_id": 7664,
+      "peak_working_set_bytes": 127029248,
+      "private_bytes": 94474240,
+      "child_processes": [],
+      "thread_count": 24,
+      "working_set_bytes": 122818560,
+      "browser_modules": [],
+      "account_features_verified": false,
+      "single_observation": true
+    },
+    "native-tiktok": {
+      "account_features_verified": false,
+      "architecture": "x86_64",
+      "browser_engine": false,
+      "current_video_id": "7693867165644098829",
+      "graphics_backend": "D3D11 hardware device",
+      "hardware_decode_verified": false,
+      "kind": "native_tiktok",
+      "native_https": true,
+      "native_ui": true,
+      "passed": true,
+      "playback_from_cache": true,
+      "playback_seconds": 2.0269068,
+      "public_video_count": 2,
+      "rendered_frames": 87,
+      "startup_to_first_present_ms": 48.494,
+      "startup_to_first_video_frame_ms": 1677.4252999999999,
+      "video_frames_transferred": 78
+    },
+    "playback": {
+      "account_features_verified": false,
+      "architecture": "x86_64",
+      "browser_engine": false,
+      "current_video_id": "local-67fbb7cfc5c8ef03",
+      "graphics_backend": "D3D11 hardware device",
+      "hardware_decode_verified": false,
+      "kind": "playback",
+      "native_https": false,
+      "native_ui": true,
+      "passed": true,
+      "playback_from_cache": false,
+      "playback_seconds": 0.2808266,
+      "public_video_count": 1,
+      "rendered_frames": 29,
+      "startup_to_first_present_ms": 41.2827,
+      "startup_to_first_video_frame_ms": 1262.1814,
+      "video_frames_transferred": 21
+    },
+    "ui-process": {
+      "schema_version": 1,
+      "kind": "native-idle-ui-process-sample",
+      "passed": true,
+      "process_id": 7604,
+      "observer_process_id": 5644,
+      "uia_helper_process_id": 5920,
+      "observed_at_utc": "2026-11-29T00:23:14.0859830Z",
+      "context": "Ready empty UI; read-only UIA probe runs concurrently. CI observation, not a steady-state benchmark.",
+      "private_bytes": 22646784,
+      "working_set_bytes": 43560960,
+      "peak_working_set_bytes": 45355008,
+      "thread_count": 13,
+      "sample_wall_ms": 1104.99,
+      "cpu_delta_ms": 0.0,
+      "cpu_percent_of_one_core": 0.0,
+      "logical_processor_count": 4,
+      "children": [],
+      "child_process_count": 0,
+      "helper_excluded_from_client_metrics": true,
+      "error": null
+    },
+    "ui-uia": {
+      "schema_version": 2,
+      "kind": "native-ui-automation",
+      "passed": true,
+      "process_id": 7604,
+      "read_only": true,
+      "account_features_verified": false,
+      "attempts": 1,
+      "elapsed_ms": 1150.945,
+      "root": {
+        "name": "RustTok",
+        "automation_id": "rusttok-0",
+        "framework": "RustTok",
+        "class_name": "RustTokNativeControl",
+        "control_type": "ControlType.Pane",
+        "process_id": 7604,
+        "native_window_handle": 196794,
+        "enabled": true,
+        "offscreen": false,
+        "bounds": {
+          "x": 8,
+          "y": 31,
+          "width": 1028,
+          "height": 749
+        }
+      },
+      "controls": [
+        {
+          "name": "Odkrywaj filmy",
+          "automation_id": "rusttok-100",
+          "framework": "RustTok",
+          "class_name": "RustTokNativeControl",
+          "control_type": "ControlType.Button",
+          "process_id": 7604,
+          "native_window_handle": 0,
+          "enabled": true,
+          "offscreen": false,
+          "bounds": {
+            "x": 24,
+            "y": 135,
+            "width": 196,
+            "height": 40
+          }
+        },
+        {
+          "name": "Biblioteka",
+          "automation_id": "rusttok-104",
+          "framework": "RustTok",
+          "class_name": "RustTokNativeControl",
+          "control_type": "ControlType.Button",
+          "process_id": 7604,
+          "native_window_handle": 0,
+          "enabled": true,
+          "offscreen": false,
+          "bounds": {
+            "x": 24,
+            "y": 267,
+            "width": 196,
+            "height": 40
+          }
+        },
+        {
+          "name": "Importuj link",
+          "automation_id": "rusttok-4",
+          "framework": "RustTok",
+          "class_name": "RustTokNativeControl",
+          "control_type": "ControlType.Button",
+          "process_id": 7604,
+          "native_window_handle": 0,
+          "enabled": true,
+          "offscreen": false,
+          "bounds": {
+            "x": 24,
+            "y": 666,
+            "width": 196,
+            "height": 42
+          }
+        }
+      ],
+      "descendant_count": 14,
+      "browser_provider_count": 0,
+      "error": null
+    },
+    "ui": {
+      "account_features_verified": false,
+      "architecture": "x86_64",
+      "browser_engine": false,
+      "current_video_id": null,
+      "graphics_backend": "D3D11 hardware device",
+      "hardware_decode_verified": false,
+      "kind": "ui",
+      "native_https": false,
+      "native_ui": true,
+      "passed": true,
+      "playback_from_cache": false,
+      "playback_seconds": 0.0,
+      "public_video_count": 0,
+      "rendered_frames": 1,
+      "startup_to_first_present_ms": 404.5441,
+      "startup_to_first_video_frame_ms": null,
+      "video_frames_transferred": 0
+    }
+  },
+  "screenshots": [
+    {
+      "path": "docs/screenshots/native-ui.png",
+      "source_bmp_sha256": "6e31d5023dbc182068714f208c2f9fef21d2cbedbb9eec2ed010d0a78ab35254",
+      "png_sha256": "d2579893ce28f70e19ac9a3debb820f12da801017def319cf53141ab838f5d56",
+      "transformation": "Lossless BMP to PNG conversion only; no compositing or retouching."
+    },
+    {
+      "path": "docs/screenshots/native-tiktok.png",
+      "source_bmp_sha256": "8aa4f5d14c59cdb15d0a1ddb618201ce895af2a958b8444242711589cb33d050",
+      "png_sha256": "a15ed6e591fe5b60c104f95b2cabb2b0d71ed70ddee9a8f82f6396732dd73738",
+      "transformation": "Lossless BMP to PNG conversion only; no compositing or retouching."
+    }
+  ],
+  "interpretation": {
+    "native_ui_verified": true,
+    "native_public_tiktok_playback_verified": true,
+    "browser_engine": false,
+    "account_features_verified": false,
+    "hardware_decode_verified": false,
+    "comparative_benchmark": false,
+    "performance_is_single_ci_observation": true,
+    "public_endpoint_success_steps_checked_individually": true,
+    "search_expected_unavailable_is_not_claimed_as_working": true,
+    "public_discover_pagination_verified": false,
+    "complete_profile_pagination_verified": false,
+    "qr_initiation_research_is_not_completed_login": true
+  }
+}
