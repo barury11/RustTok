@@ -72,12 +72,32 @@ foreach ($name in @('ui', 'native-resume', 'native-tiktok')) {
         Write-Host "RUSTTOK_CAPTURE_END $name.png"
     }
 }
+$reports = [System.Collections.Generic.List[object]]::new()
+$missingReports = [System.Collections.Generic.List[string]]::new()
+foreach ($name in @('native-provider.json', 'native-photo-provider.json', 'native-photo-process.json')) {
+    $path = Join-Path $outputPath $name
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        $missingReports.Add($name)
+        continue
+    }
+    $file = Get-Item -LiteralPath $path
+    if ($file.Length -gt 96 * 1024) { throw "Diagnostic report exceeds the review log limit: $name" }
+    $reportText = Get-Content -LiteralPath $path -Raw
+    $null = $reportText | ConvertFrom-Json
+    $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $reports.Add([ordered]@{ name = $name; bytes = $file.Length; sha256 = $digest })
+    Write-Output "RUSTTOK_REPORT_BEGIN $name"
+    Write-Output $reportText
+    Write-Output "RUSTTOK_REPORT_END $name"
+}
 $manifest = [ordered]@{
     schema_version = 1
     source_commit = $sourceCommit
     conversion = 'System.Drawing BMP to PNG; no resize or drawing'
     captures = @($captures.ToArray())
     missing_captures = @($missing.ToArray())
+    reports = @($reports.ToArray())
+    missing_reports = @($missingReports.ToArray())
     manual_visual_review_performed = $false
 }
 $manifestPath = Join-Path $outputPath 'native-captures.json'

@@ -467,7 +467,9 @@ impl Options {
                 }
                 "--smoke-native" => {
                     options.smoke_native = true;
-                    options.browse = Some(BrowseRequest::Discover);
+                    options.browse = Some(BrowseRequest::Video(
+                        "https://www.tiktok.com/@scout2015/video/6718335390845095173".into(),
+                    ));
                 }
                 "--smoke-photo" => {
                     options.smoke_photo = true;
@@ -2957,6 +2959,49 @@ impl Application {
     }
 }
 
+fn fit_initial_window(hwnd: HWND) -> Result<()> {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+
+    // SAFETY: The hidden HWND belongs to this thread. Fit only its initial
+    // outer rectangle; later resizing and fullscreen keep their own policies.
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        GetMonitorInfoW(monitor, &mut info).ok()?;
+        let mut rect = RECT::default();
+        GetWindowRect(hwnd, &mut rect)?;
+        let work = info.rcWork;
+        let width = (rect.right - rect.left).min(work.right - work.left);
+        let height = (rect.bottom - rect.top).min(work.bottom - work.top);
+        if width <= 0 || height <= 0 {
+            return Err(fail("Nieprawidłowy obszar roboczy monitora."));
+        }
+        let left = rect.left.clamp(work.left, work.right - width);
+        let top = rect.top.clamp(work.top, work.bottom - height);
+        if left != rect.left
+            || top != rect.top
+            || width != rect.right - rect.left
+            || height != rect.bottom - rect.top
+        {
+            SetWindowPos(
+                hwnd,
+                None,
+                left,
+                top,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 pub fn run() -> Result<()> {
     let started = Instant::now();
     let options = Options::parse()?;
@@ -3005,6 +3050,7 @@ pub fn run() -> Result<()> {
             Some((&*events as *const WindowEvents).cast()),
         )?)
     };
+    fit_initial_window(window.0)?;
     let accessible = AccessibleWindow::new(window.0)?;
     let mut app = Application::new(window.0, options, started)?;
     // SAFETY: Live window, owned by this thread; messages are queued by WndProc.

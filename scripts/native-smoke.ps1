@@ -3,6 +3,7 @@ param(
     [string]$Output = './test-output'
 )
 $ErrorActionPreference = 'Stop'
+$expectedPostId = '6718335390845095173'
 $executablePath = (Resolve-Path $Executable).Path
 New-Item -ItemType Directory -Force -Path $Output | Out-Null
 $outputPath = (Resolve-Path $Output).Path
@@ -63,6 +64,9 @@ try {
         $result.public_video_count -lt 1) {
         throw 'The report does not prove native HTTPS retrieval and real native video playback.'
     }
+    if ($result.current_video_id -ne $expectedPostId -or $result.first_frame_video_id -ne $expectedPostId) {
+        throw 'Native quality smoke did not play the requested public reference post.'
+    }
     if ($result.first_frame_media_source_kind -notin @('disk_cache', 'progressive_stream') -or
         $result.first_frame_video_id -ne $result.current_video_id) {
         throw 'Initial startup observations are not bound to the played public post and its initial source type.'
@@ -110,8 +114,8 @@ try {
              $result.quality_switch_height -ne $result.quality_switch_decoder_height)) {
             throw 'The decoded dimensions differ from the selected published encoding.'
         }
-    } elseif ($result.quality_switch_verified -or $result.quality_switch_status -ne 'fewer_than_two_distinct_variants') {
-        throw 'Unavailable alternate encodings must not be reported as a verified quality switch.'
+    } else {
+        throw "The reference post did not expose two distinct published encodings: $($result.quality_switch_status)."
     }
     if (-not $observed -or -not (Test-Path $capture)) {
         throw 'Native process evidence or GPU frame capture is missing.'
