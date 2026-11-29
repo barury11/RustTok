@@ -157,7 +157,14 @@ mod probe {
                         })),
                     },
                     Err(error) => {
-                        if matches!(error, tiktok::ImportError::RateLimited { .. }) {
+                        if matches!(
+                            error,
+                            tiktok::ImportError::RateLimited { .. }
+                                | tiktok::ImportError::AccessDenied { .. }
+                                | tiktok::ImportError::VerificationRequired
+                                | tiktok::ImportError::UnexpectedMedia(_)
+                                | tiktok::ImportError::Cancelled
+                        ) {
                             return Err(error.to_string());
                         }
                         attempts.push(json!({

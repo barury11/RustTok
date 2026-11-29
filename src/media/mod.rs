@@ -367,6 +367,11 @@ impl MediaPlayer {
         unsafe { self.engine.HasAudio().as_bool() }
     }
 
+    pub fn is_seeking(&self) -> bool {
+        // SAFETY: The live engine owns the asynchronous seek state.
+        unsafe { self.engine.IsSeeking().as_bool() }
+    }
+
     pub fn is_ended(&self) -> bool {
         // SAFETY: The engine is live; this getter has no borrowed out-parameters.
         unsafe { self.engine.IsEnded().as_bool() }

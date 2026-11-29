@@ -9,6 +9,7 @@ pub enum NativeSection {
     #[default]
     Library,
     Bookmarks,
+    History,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -28,6 +29,7 @@ pub struct NativeView {
     pub subtitle: String,
     /// Metadata can exist even when the media URL is unavailable or denied.
     pub has_post: bool,
+    pub post_identity: Option<String>,
     /// None means unavailable, never a fabricated zero or engagement count.
     pub likes: Option<u64>,
     pub views: Option<u64>,
@@ -46,6 +48,10 @@ pub struct NativeView {
     pub can_copy_link: bool,
     pub can_more_comments: bool,
     pub can_more_replies: bool,
+    pub local_query: String,
+    pub local_view: bool,
+    pub can_clear_history: bool,
+    pub can_remove_local: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,6 +69,7 @@ impl Default for NativeView {
             heading: "Twoja biblioteka".into(),
             subtitle: "Filmy z plików i dodanych źródeł".into(),
             has_post: false,
+            post_identity: None,
             likes: None,
             views: None,
             comments: None,
@@ -79,6 +86,10 @@ impl Default for NativeView {
             can_copy_link: false,
             can_more_comments: false,
             can_more_replies: false,
+            local_query: String::new(),
+            local_view: true,
+            can_clear_history: false,
+            can_remove_local: false,
         }
     }
 }
@@ -117,6 +128,11 @@ pub enum UiAction {
     OpenReplies(usize),
     BackToComments,
     MoreReplies,
+    ShowHistory,
+    SearchLibrary,
+    ClearLibrarySearch,
+    ClearHistory,
+    RemoveLocal,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -128,6 +144,7 @@ pub struct UiEntry {
     pub author: String,
     pub bookmarked: bool,
     pub is_photo: bool,
+    pub resume_label: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -260,6 +277,11 @@ pub struct Layout {
     pub rows: Vec<Rect>,
     pub discover: Rect,
     pub search: Rect,
+    pub history: Rect,
+    pub library_search: Rect,
+    pub clear_library_search: Rect,
+    pub clear_history: Rect,
+    pub remove_local: Rect,
     pub profile: Rect,
     pub refresh: Rect,
     pub capabilities: Rect,
@@ -356,8 +378,8 @@ impl Layout {
             height - 50.0,
         );
         let nav_right = sidebar_width - 16.0;
-        let nav_top = if height < 600.0 { 96.0 } else { 104.0 };
-        let nav_height = if height < 600.0 { 36.0 } else { 40.0 };
+        let nav_top = if height < 600.0 { 92.0 } else { 100.0 };
+        let nav_height = if height < 600.0 { 30.0 } else { 36.0 };
         let nav = |index: f32| {
             let y = nav_top + index * (nav_height + 4.0);
             Rect::new(16.0, y, nav_right, y + nav_height)
@@ -367,6 +389,7 @@ impl Layout {
         let profile = nav(2.0);
         let all = nav(3.0);
         let bookmarks = nav(4.0);
+        let history = nav(5.0);
         let account = Rect::new(16.0, height - 214.0, nav_right, height - 172.0);
         let open_file = Rect::new(16.0, height - 164.0, nav_right, height - 122.0);
         let import_url = Rect::new(16.0, height - 114.0, nav_right, height - 72.0);
@@ -384,7 +407,7 @@ impl Layout {
         let empty_import = Rect::new(center + 6.0, middle + 58.0, center + 144.0, middle + 100.0);
         let mut rows = Vec::new();
         if !compact {
-            let mut y = 374.0;
+            let mut y = history.bottom + 44.0;
             while y + 54.0 < account.top - 16.0 {
                 rows.push(Rect::new(16.0, y, nav_right, y + 54.0));
                 y += 60.0;
@@ -392,6 +415,10 @@ impl Layout {
         }
         let refresh = Rect::new(main_right - 196.0, 28.0, main_right - 156.0, 68.0);
         let capabilities = Rect::new(main_right - 144.0, 28.0, main_right, 68.0);
+        let library_search = Rect::new(main_left, 80.0, main_left + 164.0, 108.0);
+        let clear_library_search = Rect::new(main_left + 172.0, 80.0, main_left + 204.0, 108.0);
+        let remove_local = Rect::new(main_right - 306.0, 80.0, main_right - 154.0, 108.0);
+        let clear_history = Rect::new(main_right - 146.0, 80.0, main_right, 108.0);
         let mut detail_author = Rect::default();
         let mut detail_tabs = [Rect::default(); 3];
         let mut detail_rows = Vec::new();
@@ -468,6 +495,11 @@ impl Layout {
             rows,
             discover,
             search,
+            history,
+            library_search,
+            clear_library_search,
+            clear_history,
+            remove_local,
             profile,
             refresh,
             capabilities,
@@ -501,6 +533,23 @@ impl Layout {
             (self.profile, UiAction::OpenProfile, true),
             (self.all, UiAction::ShowLibrary, true),
             (self.bookmarks, UiAction::ShowBookmarks, true),
+            (self.history, UiAction::ShowHistory, true),
+            (self.library_search, UiAction::SearchLibrary, true),
+            (
+                self.clear_library_search,
+                UiAction::ClearLibrarySearch,
+                view.native.local_view && !view.native.local_query.is_empty(),
+            ),
+            (
+                self.clear_history,
+                UiAction::ClearHistory,
+                view.native.can_clear_history,
+            ),
+            (
+                self.remove_local,
+                UiAction::RemoveLocal,
+                view.native.can_remove_local,
+            ),
             (self.account, UiAction::Account, true),
             (self.open_file, UiAction::OpenFile, true),
             (self.import_url, UiAction::ImportUrl, true),
@@ -639,7 +688,18 @@ impl Layout {
             UiAction::OpenProfile,
             UiAction::ShowLibrary,
             UiAction::ShowBookmarks,
+            UiAction::ShowHistory,
+            UiAction::SearchLibrary,
         ];
+        if view.native.local_view && !view.native.local_query.is_empty() {
+            actions.push(UiAction::ClearLibrarySearch);
+        }
+        if view.native.can_clear_history {
+            actions.push(UiAction::ClearHistory);
+        }
+        if view.native.can_remove_local {
+            actions.push(UiAction::RemoveLocal);
+        }
         actions.extend((0..view.entries.len().min(self.rows.len())).map(UiAction::Select));
         actions.extend([UiAction::Account, UiAction::OpenFile, UiAction::ImportUrl]);
         if view.native.can_refresh {
@@ -709,6 +769,11 @@ impl Layout {
             UiAction::PhotoNext => self.photo_next,
             UiAction::Discover => self.discover,
             UiAction::Search => self.search,
+            UiAction::ShowHistory => self.history,
+            UiAction::SearchLibrary => self.library_search,
+            UiAction::ClearLibrarySearch => self.clear_library_search,
+            UiAction::ClearHistory => self.clear_history,
+            UiAction::RemoveLocal => self.remove_local,
             UiAction::OpenProfile => self.profile,
             UiAction::ShowAll | UiAction::ShowLibrary => self.all,
             UiAction::ShowBookmarks => self.bookmarks,
@@ -1150,6 +1215,54 @@ mod tests {
             view.native.can_more_replies = false;
             let (x, y) = center(layout.copy_link);
             assert_eq!(layout.hit_test_view(&view, x, y), Some(UiAction::CopyLink));
+        }
+    }
+
+    #[test]
+    fn history_and_local_search_controls_fit_without_retargeting_network_search() {
+        for (width, height) in [(744.0, 520.0), (900.0, 520.0), (1140.0, 860.0)] {
+            let mut view = UiSnapshot::default();
+            view.native.section = NativeSection::History;
+            view.native.local_view = true;
+            view.native.has_post = true;
+            view.native.local_query = "caption".into();
+            view.native.can_clear_history = true;
+            view.native.can_remove_local = true;
+            let layout = Layout::new(width, height).with_view(&view);
+            assert!(layout.history.bottom < layout.account.top);
+            let toolbar = [
+                layout.library_search,
+                layout.clear_library_search,
+                layout.remove_local,
+                layout.clear_history,
+            ];
+            for (index, rect) in toolbar.iter().enumerate() {
+                assert!(rect.left >= layout.sidebar.right && rect.right <= width - 24.0);
+                assert!(rect.bottom <= layout.player_area.top);
+                for other in &toolbar[index + 1..] {
+                    assert!(!overlap(*rect, *other));
+                }
+            }
+            for action in [
+                UiAction::Search,
+                UiAction::SearchLibrary,
+                UiAction::ShowHistory,
+                UiAction::ClearLibrarySearch,
+                UiAction::ClearHistory,
+                UiAction::RemoveLocal,
+            ] {
+                assert!(layout.focusable_actions_view(&view).contains(&action));
+                let (x, y) = center(layout.action_bounds_view(&view, action).unwrap());
+                assert_eq!(layout.hit_test_view(&view, x, y), Some(action));
+            }
+            view.native.local_view = false;
+            view.native.can_clear_history = false;
+            view.native.can_remove_local = false;
+            let actions = layout.focusable_actions_view(&view);
+            assert!(!actions.contains(&UiAction::ClearLibrarySearch));
+            assert!(!actions.contains(&UiAction::ClearHistory));
+            assert!(!actions.contains(&UiAction::RemoveLocal));
+            assert!(actions.contains(&UiAction::SearchLibrary));
         }
     }
 }

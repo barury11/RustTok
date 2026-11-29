@@ -156,6 +156,7 @@ pub fn import_url(owner: HWND) -> Result<Option<String>> {
         "Importuj",
         initial.trim(),
         8192,
+        false,
     )
 }
 
@@ -167,6 +168,19 @@ pub fn search(owner: HWND) -> Result<Option<String>> {
         "Szukaj",
         "",
         256,
+        false,
+    )
+}
+
+pub fn search_library(owner: HWND, initial: &str) -> Result<Option<String>> {
+    text_input(
+        owner,
+        "Szukaj w bibliotece — RustTok",
+        "Autor lub opis w lokalnej bibliotece. Puste pole usuwa filtr:",
+        "Zastosuj",
+        initial,
+        crate::app::MAX_LOCAL_QUERY_CHARS * 2,
+        true,
     )
 }
 
@@ -178,6 +192,7 @@ pub fn profile(owner: HWND, initial: &str) -> Result<Option<String>> {
         "Otwórz profil",
         initial.trim_start_matches('@'),
         48,
+        false,
     )
 }
 
@@ -220,6 +235,7 @@ fn text_input(
     accept_text: &str,
     initial: &str,
     max_units: usize,
+    allow_empty: bool,
 ) -> Result<Option<String>> {
     // SAFETY: All windows and strings belong to the STA UI thread. Dialog state
     // stays boxed until DestroyWindow; controls are owned by the dialog window.
@@ -355,7 +371,7 @@ fn text_input(
             let mut text = vec![0u16; length + 1];
             let read = GetWindowTextW(edit, &mut text) as usize;
             let text = String::from_utf16_lossy(&text[..read]).trim().to_owned();
-            Ok((!text.is_empty()).then_some(text))
+            Ok((allow_empty || !text.is_empty()).then_some(text))
         })();
         let _ = EnableWindow(owner, true);
         let _ = DestroyWindow(window);

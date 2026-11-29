@@ -236,6 +236,49 @@ pub fn remove_account_session(root: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        app::{SESSION_VERSION, video_key},
+        tiktok::{MediaSource, Video},
+    };
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SESSION_DIRECTORY_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+    struct SessionDirectory(PathBuf);
+
+    impl SessionDirectory {
+        fn new() -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "rusttok-session-test-{}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+                SESSION_DIRECTORY_SEQUENCE.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+    }
+
+    impl Drop for SessionDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn local_video(id: &str) -> Video {
+        Video {
+            id: id.into(),
+            author: "Local storage test".into(),
+            caption: format!("Synthetic {id}"),
+            source: MediaSource::Local(PathBuf::from(format!("{id}.mp4"))),
+            original_url: None,
+            duration: Some(60.0),
+        }
+    }
+
     #[test]
     fn dpapi_round_trip_and_tamper_rejection() {
         let original = b"RustTok test preferences";
@@ -245,6 +288,69 @@ mod tests {
         let last = encrypted.len() - 1;
         encrypted[last] ^= 0xff;
         assert!(crypt(&encrypted, false).is_err());
+    }
+
+    #[test]
+    fn legacy_encrypted_session_migrates_without_losing_saved_library() {
+        let root = SessionDirectory::new();
+        let video = local_video("legacy");
+        let key = video_key(&video);
+        let legacy = serde_json::json!({
+            "version":1, "videos":[video], "bookmarks":[key],
+            "selected":0, "volume":0.35, "muted":true
+        });
+        let encrypted = crypt(&serde_json::to_vec(&legacy).unwrap(), true).unwrap();
+        fs::write(root.0.join("session.dpapi"), encrypted).unwrap();
+        let restored = load(&root.0).unwrap();
+        assert_eq!(restored.version, SESSION_VERSION);
+        assert_eq!(restored.videos.len(), 1);
+        assert!(restored.bookmarks.contains(&key));
+        assert_eq!(restored.selected, Some(0));
+        assert_eq!(restored.volume, 0.35);
+        assert!(restored.muted);
+        assert!(restored.history.is_empty());
+        save(&root.0, &restored).unwrap();
+        let again = load(&root.0).unwrap();
+        assert_eq!(again.version, SESSION_VERSION);
+        assert_eq!(again.bookmarks, restored.bookmarks);
+        assert_eq!(again.videos, restored.videos);
+        assert!(again.history.is_empty());
+    }
+
+    #[test]
+    fn history_dpapi_round_trip_and_clear_preserve_imports_and_saved_items() {
+        let root = SessionDirectory::new();
+        let video = local_video("watched");
+        let key = video_key(&video);
+        let mut photo = local_video("carousel");
+        photo.source = MediaSource::Photos("https://www.tiktok.com/@test/photo/123".into());
+        let photo_key = video_key(&photo);
+        let mut session = Session {
+            videos: vec![video, photo],
+            ..Session::default()
+        };
+        session.bookmarks.insert(key.clone());
+        session.normalize();
+        assert!(session.record_presented(&key, 100, Some(12.5), None));
+        assert!(session.record_presented(&photo_key, 200, Some(3.0), Some(2)));
+        assert!(session.update_resume(&key, Some(14.0), None));
+        save(&root.0, &session).unwrap();
+        let encrypted = fs::read(root.0.join("session.dpapi")).unwrap();
+        assert_ne!(encrypted, serde_json::to_vec(&session).unwrap());
+        let mut restored = load(&root.0).unwrap();
+        assert_eq!(restored.version, SESSION_VERSION);
+        assert_eq!(restored.history, session.history);
+        assert_eq!(restored.videos, session.videos);
+        assert_eq!(restored.bookmarks, session.bookmarks);
+        assert_eq!(restored.history[0].video_key, photo_key);
+        assert_eq!(restored.history[1].position_seconds, Some(14.0));
+        assert!(restored.clear_history());
+        save(&root.0, &restored).unwrap();
+        let cleared = load(&root.0).unwrap();
+        assert!(cleared.history.is_empty());
+        assert_eq!(cleared.videos, session.videos);
+        assert_eq!(cleared.bookmarks, session.bookmarks);
+        assert!(!root.0.join("account.dpapi").exists());
     }
 
     #[test]

@@ -456,13 +456,29 @@ impl HttpClient {
         )?;
         validate_audio_target(&response.canonical)?;
         require_audio_type(&response.content_type)?;
-        self.copy_response(
+        // HTTP labels are not a decoder. Some audio-only MP4 containers use
+        // the generic video/mp4 label; a missing label is also inconclusive.
+        // Validate the bounded binary prefix of this same response, then let
+        // Media Foundation require HasAudio && !HasVideo before playback.
+        let mut guarded = super::audio::AudioGuard::new(destination);
+        let copied = self.copy_response(
             &response,
-            destination,
+            &mut guarded,
             limit.min(16 * 1024 * 1024),
             cancel,
             started,
-        )
+        );
+        let bytes = match copied {
+            Ok(bytes) => bytes,
+            Err(ImportError::Io(error)) => {
+                return Err(audio_body_error(error, &response.content_type));
+            }
+            Err(error) => return Err(error),
+        };
+        guarded
+            .finish()
+            .map_err(|error| audio_body_error(error, &response.content_type))?;
+        Ok(bytes)
     }
 
     /// Starts a bounded body consumer only after validating response headers.
@@ -674,23 +690,10 @@ impl HttpClient {
                 continue;
             }
             if status != 200 && !accept_status {
-                if status == 429 {
-                    let now = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map_or(0, |duration| duration.as_secs());
-                    return Err(ImportError::RateLimited {
-                        retry_at_unix: retry_after
-                            .as_deref()
-                            .and_then(|value| crate::tiktok::auth::parse_retry_after(value, now)),
-                    });
-                }
-                return Err(ImportError::Unavailable(match status {
-                    401 | 403 => {
-                        "The server requires authorization or blocked this native request.".into()
-                    }
-                    404 | 410 => "This video is no longer available at that URL.".into(),
-                    _ => format!("The server returned HTTP {status}."),
-                }));
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |duration| duration.as_secs());
+                return Err(http_status_error(status, retry_after.as_deref(), now));
             }
             let content_type = header(&request, WINHTTP_QUERY_CONTENT_TYPE).unwrap_or_default();
             let content_length = header(&request, WINHTTP_QUERY_CONTENT_LENGTH)
@@ -766,6 +769,22 @@ impl HttpClient {
     }
 }
 
+fn http_status_error(status: u32, retry_after: Option<&str>, now: u64) -> ImportError {
+    match status {
+        401 | 403 => ImportError::AccessDenied {
+            status: status as u16,
+        },
+        429 => ImportError::RateLimited {
+            retry_at_unix: retry_after
+                .and_then(|value| crate::tiktok::auth::parse_retry_after(value, now)),
+        },
+        404 | 410 => {
+            ImportError::Unavailable("This video is no longer available at that URL.".into())
+        }
+        _ => ImportError::Unavailable(format!("The server returned HTTP {status}.")),
+    }
+}
+
 fn require_media_type(content_type: &str) -> Result<(), ImportError> {
     let mime = content_type
         .split(';')
@@ -805,14 +824,51 @@ fn require_audio_type(content_type: &str) -> Result<(), ImportError> {
     if (mime.starts_with("audio/") && mime.len() > "audio/".len())
         || matches!(
             mime.as_str(),
-            "application/octet-stream" | "binary/octet-stream"
+            "application/octet-stream"
+                | "binary/octet-stream"
+                | "application/mp4"
+                | "video/mp4"
+                | ""
         )
     {
         return Ok(());
     }
-    Err(ImportError::Unavailable(
-        "Serwer nie zwrócił bezpośredniego pliku dźwiękowego.".into(),
-    ))
+    Err(ImportError::UnexpectedMedia(format!(
+        "Serwer nie zwrócił bezpośredniego pliku dźwiękowego (Content-Type: {}).",
+        diagnostic_mime(content_type),
+    )))
+}
+
+fn diagnostic_mime(content_type: &str) -> String {
+    // Never expose arbitrary response text, parameters or signed addresses in
+    // a report. Only the short MIME type/subtype token is useful diagnostically.
+    let mime = content_type.split(';').next().unwrap_or("").trim();
+    if mime.is_empty() {
+        return "brak".into();
+    }
+    if mime.len() > 96
+        || mime.bytes().filter(|byte| *byte == b'/').count() != 1
+        || !mime
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/!#$&^_.+-".contains(&byte))
+    {
+        return "nieprawidłowy nagłówek".into();
+    }
+    mime.to_ascii_lowercase()
+}
+
+fn audio_body_error(error: std::io::Error, content_type: &str) -> ImportError {
+    if matches!(
+        error.kind(),
+        std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof
+    ) {
+        ImportError::UnexpectedMedia(format!(
+            "Odpowiedź nie jest obsługiwanym plikiem dźwiękowym (Content-Type: {}): {error}",
+            diagnostic_mime(content_type),
+        ))
+    } else {
+        ImportError::Io(error)
+    }
 }
 
 fn wide(value: &str) -> Vec<u16> {
@@ -928,17 +984,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn photo_audio_rejects_pages_video_and_unrelated_destinations() {
+    fn http_access_refusals_keep_status_without_inventing_expiry_or_a_global_block() {
+        for status in [401, 403] {
+            let error = http_status_error(status, Some("60"), 1000);
+            assert!(
+                matches!(error, ImportError::AccessDenied { status: observed } if u32::from(observed) == status)
+            );
+            assert!(error.to_string().contains(&status.to_string()));
+        }
+        assert!(matches!(
+            http_status_error(429, Some("60"), 1000),
+            ImportError::RateLimited {
+                retry_at_unix: Some(1060)
+            }
+        ));
+        for status in [404, 410, 500] {
+            assert!(matches!(
+                http_status_error(status, None, 1000),
+                ImportError::Unavailable(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn photo_audio_headers_require_binary_validation_and_reject_pages() {
         for mime in [
             "audio/mpeg",
             "Audio/MP4; charset=binary",
             "application/octet-stream",
+            "video/mp4",
+            "application/mp4",
+            "",
         ] {
             assert!(require_audio_type(mime).is_ok());
         }
-        for mime in ["text/html", "application/json", "video/mp4", "audio/", ""] {
-            assert!(require_audio_type(mime).is_err());
+        for mime in ["text/html", "application/json", "video/webm", "audio/"] {
+            assert!(matches!(
+                require_audio_type(mime),
+                Err(ImportError::UnexpectedMedia(_))
+            ));
         }
+        let error = require_audio_type("text/html; private=do-not-print").unwrap_err();
+        assert!(error.to_string().contains("text/html"));
+        assert!(!error.to_string().contains("do-not-print"));
+        assert_eq!(
+            diagnostic_mime("https://example.com/?secret=value"),
+            "nieprawidłowy nagłówek"
+        );
+        assert_eq!(
+            diagnostic_mime("text/html\r\nCookie: secret"),
+            "nieprawidłowy nagłówek"
+        );
         assert!(
             validate_audio_target(&url(
                 "https://v16.tiktokcdn.com/music.mp3?signature=unchanged"

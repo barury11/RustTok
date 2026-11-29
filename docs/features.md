@@ -17,6 +17,10 @@ Implementacja i potwierdzone działanie na serwerze to osobne statusy. Brak dany
 | Odpowiedzi na komentarze | Parser podglądu i adapter wątku | Zachowana rzeczywista odpowiedź osadzona w archiwalnych danych; osobny endpoint i dalsze strony pozostają niezweryfikowane do rzeczywistej próby. Każda odpowiedź jest związana z postem i komentarzem nadrzędnym |
 | Opis i liczniki | Tak | Brak pola nie jest zastępowany zerem |
 | Lokalne zapisane | Tak | Bez synchronizacji kolekcji TikTok |
+| Historia oglądania | Zaimplementowana | Maks. 1000 pozycji MRU, dopiero po rzeczywistej prezentacji; pozycja wideo i indeks zdjęcia. Runtime i migracja DPAPI wymagają zaliczonego bieżącego testu Windows |
+| Szukaj w bibliotece | Zaimplementowane | Autor/opis, maks. 256 znaków zapytania; osobny zakres lokalny, bez żądań usługi |
+| Usuwanie z biblioteki | Zaimplementowane | Usuwa lokalny wpis i jego odwołania; oryginalny plik pozostaje. Pełna biblioteka nadal przyjmuje odświeżenie istniejących źródeł |
+| Zapis zmian w tle | Zaimplementowany | Jedna aktywna i jedna najnowsza oczekująca migawka, atomowy zapis DPAPI, potwierdzenie końcowego zapisu przy wyjściu |
 | Kopiowanie linku | Tak | Lokalna operacja |
 | Pliki i playlisty | Tak | HTTPS i JSON projektu |
 | Wyszukiwanie | Adapter i UI | Próby dotychczas bez danych; nie jest deklarowane jako działające |
@@ -47,7 +51,7 @@ Implementacja i potwierdzone działanie na serwerze to osobne statusy. Brak dany
 | DM i powiadomienia | Zweryfikować schemat historii, zdarzeń, nowych pozycji i stanów odczytania; dodać natywne listy i rozmowy | Rzeczywiste dane własnego konta, prawidłowa kolejność i deduplikacja po ponownym połączeniu. Wysłanie wiadomości wymaga określonego odbiorcy i treści oraz potwierdzenia serwera |
 | Ustawienia konta, prywatność i zgłoszenia | Każdą obsługiwaną operację powiązać z potwierdzonym schematem konta i odpowiedzią; oddzielić ją od lokalnych preferencji odtwarzacza | Odczyt aktualnej wartości i potwierdzony wynik zamierzonej zmiany; brak automatycznych zmian konta podczas testu samego UI |
 | Upload i publikacja oficjalną drogą | Zarejestrować aplikację, uzyskać wymagany dostęp i zakresy, skonfigurować OAuth; dodać wybór pliku, postęp, anulowanie i sprawdzanie statusu | Własna autoryzacja i wybrany materiał; udokumentowany wynik uploadu oraz końcowy status publikacji. Sam wysłany plik nie potwierdza opublikowanego posta; chronione klucze nie trafiają do EXE |
-| Edycja i funkcje lokalnego klienta | Rozwijać lokalną edycję/eksport, wybór jakości i historię bez zależności od sesji; weryfikować pomiary prędkości, a Duet/Stitch i efekty serwisu traktować jako dodatkowe integracje | Testy na lokalnych materiałach i rzeczywiste odtwarzanie/eksport; funkcje serwisu osobno wymagają dostępnego protokołu, materiału i potwierdzonej publikacji |
+| Edycja i pozostałe funkcje lokalne | Rozwijać lokalną edycję/eksport oraz wybór jakości; Duet/Stitch i efekty serwisu traktować jako dodatkowe integracje. Historia, lokalny filtr i zapis w tle mają osobną implementację i bramki powyżej | Testy na lokalnych materiałach i rzeczywiste odtwarzanie/eksport; funkcje serwisu osobno wymagają dostępnego protokołu, materiału i potwierdzonej publikacji |
 
 Każdy adapter powinien najpierw mieć potwierdzony schemat odpowiedzi, potem typowany parser i obsługę błędów, a następnie natywny UI oraz test całego przepływu. Próbki testowe muszą być opisane jako obserwowane albo syntetyczne i pozbawione sekretów. Test kompilacji lub parsera nie zastępuje rzeczywistego wyniku usługi.
 

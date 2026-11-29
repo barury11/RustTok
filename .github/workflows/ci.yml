@@ -126,6 +126,11 @@ jobs:
           cargo test --locked --target ${{ matrix.target }} --lib native_photo_audio_smoke -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Native photo soundtrack regression failed.' }
           if (-not (Test-Path $env:RUSTTOK_AUDIO_TEST_REPORT)) { throw 'Native audio playback produced no evidence report.' }
+      - name: Native history and resume smoke
+        if: ${{ !cancelled() && matrix.arch == 'x64' && steps.native_build.outcome == 'success' && steps.windows_media.outcome == 'success' && steps.windows_audio.outcome == 'success' && steps.fixtures.outcome == 'success' }}
+        timeout-minutes: 3
+        shell: pwsh
+        run: ./scripts/resume-smoke.ps1 -Executable ./target/${{ matrix.target }}/release/rusttok.exe -Video ./.test-fixtures/progressive.mp4 -Output ./test-output
       - name: Observe native public TikTok playback
         if: ${{ !cancelled() && matrix.arch == 'x64' && steps.native_build.outcome == 'success' && steps.windows_media.outcome == 'success' && steps.windows_audio.outcome == 'success' }}
         id: public_tiktok

@@ -137,7 +137,24 @@ impl From<ImportError> for AccountProblem {
                 kind: Some(AuthErrorKind::TooLarge),
                 retry_at_unix: None,
             },
-            ImportError::InvalidInput(_) | ImportError::Unavailable(_) | ImportError::Json(_) => {
+            ImportError::AccessDenied { status } => {
+                // A typed refusal of this account request must not become a
+                // transient transport failure and restart QR polling/backoff.
+                Self {
+                    message: format!("Serwer odrzucił to żądanie konta (HTTP {status})."),
+                    kind: Some(AuthErrorKind::Denied),
+                    retry_at_unix: None,
+                }
+            }
+            ImportError::VerificationRequired => Self {
+                message: "Serwer wymaga dodatkowej weryfikacji żądania konta.".into(),
+                kind: Some(AuthErrorKind::VerificationRequired),
+                retry_at_unix: None,
+            },
+            ImportError::InvalidInput(_)
+            | ImportError::Unavailable(_)
+            | ImportError::UnexpectedMedia(_)
+            | ImportError::Json(_) => {
                 Self::protocol("Nieobsługiwany format lub kontekst usługi konta TikTok.")
             }
             // Do not interpolate an HTTP URL, response, cookie or server body.
@@ -1117,6 +1134,23 @@ fn run_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_refusals_never_become_transient_qr_transport_failures() {
+        for status in [401, 403] {
+            let problem = AccountProblem::from(ImportError::AccessDenied { status });
+            assert_eq!(problem.kind, Some(AuthErrorKind::Denied));
+            assert!(problem.retry_at_unix.is_none());
+        }
+        let problem = AccountProblem::from(ImportError::VerificationRequired);
+        assert_eq!(problem.kind, Some(AuthErrorKind::VerificationRequired));
+        assert!(problem.retry_at_unix.is_none());
+        assert!(
+            AccountProblem::from(ImportError::Network("Synthetic transport failure".into()))
+                .kind
+                .is_none()
+        );
+    }
 
     #[test]
     fn synthetic_qr_geometry_has_quiet_zone_and_no_secret_debug() {

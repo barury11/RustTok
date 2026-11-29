@@ -771,26 +771,6 @@ fn parse_comments(
     expected_video: &str,
     expected_parent: Option<&str>,
 ) -> Result<BrowseResult, ImportError> {
-    if [
-        "captcha",
-        "verify_center_decision_conf",
-        "verify_center_secondary_decision_conf",
-    ]
-    .iter()
-    .any(|key| {
-        data.get(*key).is_some_and(|value| match value {
-            Value::Null => false,
-            Value::Bool(value) => *value,
-            Value::String(value) => !value.is_empty(),
-            Value::Array(value) => !value.is_empty(),
-            Value::Object(value) => !value.is_empty(),
-            Value::Number(_) => true,
-        })
-    }) {
-        return Err(unavailable(
-            "TikTok wymaga dodatkowej weryfikacji tej odpowiedzi.",
-        ));
-    }
     let comments = data
         .get("comments")
         .and_then(Value::as_array)
@@ -956,6 +936,7 @@ fn expected_video_id(
 }
 
 fn require_success(data: &Value) -> Result<(), ImportError> {
+    require_no_challenge(data)?;
     if !data.is_object() {
         return Err(missing_data());
     }
@@ -978,8 +959,33 @@ fn require_success(data: &Value) -> Result<(), ImportError> {
 }
 
 fn require_success_if_present(data: &Value) -> Result<(), ImportError> {
+    require_no_challenge(data)?;
     if data.get("statusCode").is_some() || data.get("status_code").is_some() {
         require_success(data)?;
+    }
+    Ok(())
+}
+
+fn require_no_challenge(data: &Value) -> Result<(), ImportError> {
+    // These are the existing recognized challenge fields. Missing payloads,
+    // arbitrary HTML and unrelated service status codes are not a diagnosis.
+    if [
+        "captcha",
+        "verify_center_decision_conf",
+        "verify_center_secondary_decision_conf",
+    ]
+    .iter()
+    .any(|key| {
+        data.get(*key).is_some_and(|value| match value {
+            Value::Null => false,
+            Value::Bool(value) => *value,
+            Value::String(value) => !value.is_empty(),
+            Value::Array(value) => !value.is_empty(),
+            Value::Object(value) => !value.is_empty(),
+            Value::Number(_) => true,
+        })
+    }) {
+        return Err(ImportError::VerificationRequired);
     }
     Ok(())
 }
@@ -1564,6 +1570,45 @@ mod tests {
             .comments
             .is_empty()
         );
+    }
+
+    #[test]
+    fn recognized_challenges_stay_typed_and_cannot_become_photo_route_fallback() {
+        // Synthetic branch cases for the same recognized fields; these do not
+        // claim that an authenticated or challenged session was exercised.
+        for key in [
+            "captcha",
+            "verify_center_decision_conf",
+            "verify_center_secondary_decision_conf",
+        ] {
+            let mut data = json!({"status_code":0,"comments":[],"has_more":false});
+            data[key] = json!({"verification":"required"});
+            assert!(matches!(
+                parse(&serde_json::to_vec(&data).unwrap(), reply_request("0")),
+                Err(ImportError::VerificationRequired)
+            ));
+            let mut context = json!({"statusCode":0});
+            context[key] = json!(true);
+            assert!(matches!(
+                parse(
+                    &html("webapp.app-context", context),
+                    BrowseRequest::Video("https://www.tiktok.com/@example.user/photo/123".into())
+                ),
+                Err(ImportError::VerificationRequired)
+            ));
+            for empty in [Value::Null, json!(false), json!(""), json!([]), json!({})] {
+                data[key] = empty;
+                assert!(parse(&serde_json::to_vec(&data).unwrap(), reply_request("0")).is_ok());
+            }
+        }
+        assert!(matches!(
+            parse(br#"{"status_code":10216}"#, reply_request("0")),
+            Err(ImportError::Unavailable(_))
+        ));
+        assert!(matches!(
+            parse(b"<html>Unexpected response</html>", reply_request("0")),
+            Err(ImportError::Unavailable(_))
+        ));
     }
 
     #[test]

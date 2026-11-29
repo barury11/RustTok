@@ -378,7 +378,10 @@ mod probe {
             Err(error) => {
                 let status = if matches!(
                     error,
-                    ImportError::Unavailable(_) | ImportError::MissingPostData
+                    ImportError::Unavailable(_)
+                        | ImportError::MissingPostData
+                        | ImportError::AccessDenied { .. }
+                        | ImportError::VerificationRequired
                 ) {
                     "unavailable"
                 } else {
@@ -423,7 +426,12 @@ mod probe {
         match error {
             ImportError::InvalidInput(_) => json!({"kind":"invalid_input"}),
             ImportError::Unavailable(_) => json!({"kind":"unavailable_or_unsupported_response"}),
+            ImportError::UnexpectedMedia(_) => json!({"kind":"unexpected_media_response"}),
             ImportError::MissingPostData => json!({"kind":"missing_public_post_data"}),
+            ImportError::AccessDenied { status } => {
+                json!({"kind":"access_denied","http_status":status})
+            }
+            ImportError::VerificationRequired => json!({"kind":"verification_required"}),
             ImportError::RateLimited { retry_at_unix } => {
                 json!({"kind":"rate_limited","retry_at_unix":retry_at_unix})
             }

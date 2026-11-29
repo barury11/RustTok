@@ -4,7 +4,9 @@
 pub mod accessibility;
 mod account_dialog;
 mod dialogs;
+mod history;
 mod native_app;
+mod session_writer;
 pub(crate) mod storage;
 mod worker;
 
@@ -27,6 +29,7 @@ use windows::{
         Media::MediaFoundation::{
             MF_MEDIA_ENGINE_EVENT_CANPLAY, MF_MEDIA_ENGINE_EVENT_ENDED,
             MF_MEDIA_ENGINE_EVENT_ERROR, MF_MEDIA_ENGINE_EVENT_LOADEDDATA,
+            MF_MEDIA_ENGINE_EVENT_SEEKED,
         },
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
@@ -49,7 +52,7 @@ use windows::{
 };
 
 use crate::{
-    app::AppState,
+    app::{AppState, LibraryView},
     media::{MEDIA_EVENT_MESSAGE, MediaFoundationGuard, MediaPlayer, byte_stream::SourceHandle},
     network::cookies::CookieSession,
     renderer::Renderer,
@@ -57,6 +60,7 @@ use crate::{
     ui::{Layout, NativePanel, NativeSection, PhotoView, UiAction, UiEntry, UiSnapshot},
 };
 use accessibility::{ACCESSIBILITY_ACTION_MESSAGE, ACCESSIBILITY_FOCUS_MESSAGE, AccessibleWindow};
+use session_writer::{SESSION_SAVE_MESSAGE, SessionWriter};
 use worker::{IoWorker, WORKER_MESSAGE, WorkerEvent};
 
 const PLAYBACK_TIMER: usize = 1;
@@ -89,6 +93,7 @@ enum Event {
     Media(u32),
     Timer,
     Worker,
+    SessionSaved,
     Activate(bool),
     Action(UiAction, usize),
     Focus(UiAction, usize),
@@ -250,6 +255,10 @@ unsafe extern "system" fn window_proc(
                     events.push(Event::Worker);
                     return LRESULT(0);
                 }
+                SESSION_SAVE_MESSAGE => {
+                    events.push(Event::SessionSaved);
+                    return LRESULT(0);
+                }
                 ACCESSIBILITY_ACTION_MESSAGE => {
                     if let Some(action) = accessibility::action_from_id(wparam.0) {
                         events.push(Event::Action(action, lparam.0 as usize));
@@ -360,6 +369,7 @@ struct Options {
     library: bool,
     smoke_native: bool,
     smoke_photo: bool,
+    smoke_resume: bool,
     smoke_hold_ms: u64,
 }
 
@@ -369,6 +379,7 @@ fn smoke_kind(argument: &OsStr) -> Option<&'static str> {
         "--smoke-ui" => Some("ui"),
         "--smoke-native" => Some("native_tiktok"),
         "--smoke-photo" => Some("native_photo"),
+        "--smoke-resume" => Some("local_resume"),
         _ => None,
     }
 }
@@ -454,10 +465,13 @@ impl Options {
                         .filter(|v| *v <= 5000)
                         .ok_or_else(|| fail("--smoke-hold-ms: zakres 0–5000."))?;
                 }
-                "--smoke-test" => {
+                "--smoke-test" | "--smoke-resume" => {
+                    options.smoke_resume = argument == "--smoke-resume";
                     options.inputs.push(
                         args.next()
-                            .ok_or_else(|| fail("--smoke-test wymaga ścieżki filmu."))?
+                            .ok_or_else(|| {
+                                fail("Test lokalnego odtwarzania wymaga ścieżki filmu.")
+                            })?
                             .to_string_lossy()
                             .into_owned(),
                     );
@@ -498,6 +512,11 @@ impl Options {
         if options.smoke_hold_ms > 0 && !options.smoke {
             return Err(fail("--smoke-hold-ms jest opcją diagnostyczną."));
         }
+        if options.smoke_resume
+            && (options.inputs.len() != 1 || !Path::new(&options.inputs[0]).is_file())
+        {
+            return Err(fail("--smoke-resume wymaga istniejącego lokalnego filmu."));
+        }
         Ok(options)
     }
 }
@@ -534,6 +553,9 @@ struct SliderDrag {
 struct Application {
     // Fields drop in declaration order: callback owners before device/window.
     worker: IoWorker,
+    session_writer: SessionWriter,
+    session_save_generation: u64,
+    history: history::HistoryRuntime,
     cookies: CookieSession,
     player: MediaPlayer,
     renderer: Renderer,
@@ -621,8 +643,13 @@ impl Application {
         player.set_muted(session.muted)?;
         let worker = IoWorker::new(hwnd, data_root.join("cache"), cookies.clone())
             .map_err(|e| fail(e.to_string()))?;
+        let session_writer =
+            SessionWriter::new(data_root.clone(), hwnd).map_err(|error| fail(error.to_string()))?;
         let mut app = Self {
             worker,
+            session_writer,
+            session_save_generation: 0,
+            history: history::HistoryRuntime::default(),
             cookies,
             player,
             renderer,
@@ -749,14 +776,16 @@ impl Application {
     }
 
     fn update_timer(&mut self) {
-        let interval =
-            (!self.minimized && self.active_source && !self.player.is_paused()).then(|| {
-                if self.view.photo.is_none() && self.player.has_video() {
-                    16
-                } else {
-                    250
-                }
-            });
+        let interval = (!self.minimized
+            && self.active_source
+            && (!self.player.is_paused() || self.history.waiting_for_seek()))
+        .then(|| {
+            if self.view.photo.is_none() && self.player.has_video() {
+                16
+            } else {
+                250
+            }
+        });
         if interval == self.timer_interval_ms {
             return;
         }
@@ -785,8 +814,8 @@ impl Application {
             return;
         }
         self.cancel_slider_drag();
-        self.state.result_keys = None;
-        self.state.bookmarks_only = false;
+        self.state.set_library_view(LibraryView::All);
+        self.state.set_local_filter("");
         self.view.native.section = NativeSection::Library;
         self.native_data.request = None;
         self.native_data.profile = None;
@@ -810,6 +839,8 @@ impl Application {
     }
 
     fn reset_media(&mut self) -> Result<()> {
+        self.remember_history_progress(true)?;
+        self.history.reset_selection();
         self.native_data.reply_thread = None;
         if self.active_source {
             self.player.pause()?;
@@ -905,7 +936,7 @@ impl Application {
         let report = serde_json::json!({
             "schema_version": 1,
             "passed": false,
-            "kind": if self.options.smoke_ui { "ui" } else if self.options.smoke_photo { "native_photo" } else if self.options.smoke_native { "native_tiktok" } else { "playback" },
+            "kind": if self.options.smoke_ui { "ui" } else if self.options.smoke_photo { "native_photo" } else if self.options.smoke_native { "native_tiktok" } else if self.options.smoke_resume { "local_resume" } else { "playback" },
             "diagnostic_source": "application",
             "process_id": std::process::id(),
             "stage": self.smoke_stage,
@@ -984,7 +1015,10 @@ impl Application {
 
     fn refresh_media_flags(&mut self) {
         let ready = self.active_source && self.player.is_ready();
-        self.view.has_video = ready && self.view.photo.is_none() && self.player.has_video();
+        self.view.has_video = ready
+            && self.view.photo.is_none()
+            && self.player.has_video()
+            && !self.history.waiting_for_seek();
         self.view.has_audio = ready && self.player.has_audio();
     }
 
@@ -1057,13 +1091,18 @@ impl Application {
             from_cache = true;
         }
         self.state.session.selected = Some(index);
+        self.begin_history_selection(&video);
         self.reveal_selection = true;
         self.wants_play = true;
         self.view.has_video = false;
         self.view.is_loading = true;
         self.view_dirty = true;
         self.dirty = true;
+        self.queue_session()?;
         if matches!(video.source, MediaSource::Photos(_)) {
+            // Image zero is valid even when the live carousel is now shorter
+            // than its saved metadata. Its returned count bounds the restore
+            // before any image is presented or entered into history.
             self.request_photo(0);
             self.update_timer();
             return Ok(());
@@ -1176,6 +1215,11 @@ impl Application {
                     author: video.author.clone(),
                     bookmarked: self.state.is_bookmarked(video),
                     is_photo: matches!(video.source, MediaSource::Photos(_)),
+                    resume_label: history::resume_label(
+                        self.state
+                            .session
+                            .history_entry(&crate::app::video_key(video)),
+                    ),
                 }
             })
             .collect();
@@ -1289,9 +1333,9 @@ impl Application {
     }
 
     fn cancel_slider_drag(&mut self) {
-        if self.slider_drag.take().is_none() {
+        let Some(drag) = self.slider_drag.take() else {
             return;
-        }
+        };
         // SAFETY: Only release capture owned by this drag; another window may
         // already have taken it by the time WM_CAPTURECHANGED is processed.
         unsafe {
@@ -1300,6 +1344,11 @@ impl Application {
             }
         }
         self.view.hovered = None;
+        if matches!(drag.target, SliderTarget::Volume)
+            && let Err(error) = self.queue_session()
+        {
+            self.view.status = format!("Nie można zapisać głośności: {error}");
+        }
         self.dirty = true;
     }
 
@@ -1375,6 +1424,7 @@ impl Application {
                         photo.index.checked_sub(1)
                     };
                     if let Some(index) = next {
+                        self.history.photo_selected();
                         self.request_photo(index);
                     }
                 }
@@ -1554,6 +1604,7 @@ impl Application {
             UiAction::ToggleMute => {
                 self.state.session.muted = !self.state.session.muted;
                 self.player.set_muted(self.state.session.muted)?;
+                self.queue_session()?;
                 self.view_dirty = true;
             }
             UiAction::CyclePlaybackRate => {
@@ -1580,8 +1631,9 @@ impl Application {
             UiAction::ToggleBookmark => {
                 let added = self.state.toggle_bookmark();
                 if !added && self.state.bookmarks_only {
-                    self.show_library(true)?;
+                    self.show_library(LibraryView::Saved)?;
                 }
+                self.queue_session()?;
                 self.view_dirty = true;
             }
             UiAction::Seek(value) => {
@@ -1592,6 +1644,7 @@ impl Application {
                     && duration > 0.0
                 {
                     self.player.seek(value as f64 * duration)?;
+                    self.history.cancel_seek();
                 }
             }
             UiAction::Volume(value) => {
@@ -1600,11 +1653,73 @@ impl Application {
                     self.state.session.muted = false;
                     self.player.set_volume(self.state.session.volume as f64)?;
                     self.player.set_muted(false)?;
+                    if self.slider_drag.is_none() {
+                        self.queue_session()?;
+                    }
                     self.view_dirty = true;
                 }
             }
-            UiAction::ShowAll | UiAction::ShowLibrary | UiAction::ShowBookmarks => {
-                self.show_library(action == UiAction::ShowBookmarks)?
+            UiAction::ShowAll | UiAction::ShowLibrary | UiAction::ShowBookmarks => self
+                .show_library(if action == UiAction::ShowBookmarks {
+                    LibraryView::Saved
+                } else {
+                    LibraryView::All
+                })?,
+            UiAction::ShowHistory => self.show_library(LibraryView::History)?,
+            UiAction::SearchLibrary => self.search_library()?,
+            UiAction::ClearLibrarySearch => {
+                if self.state.result_keys.is_none() {
+                    self.state.set_local_filter("");
+                    self.show_library(self.local_view())?;
+                }
+            }
+            UiAction::ClearHistory => {
+                if self.state.history_only && self.state.result_keys.is_none() {
+                    self.state.session.clear_history();
+                    self.queue_session()?;
+                    self.show_library(LibraryView::History)?;
+                    self.view.status =
+                        "Wyczyszczono historię. Biblioteka i lokalne zakładki pozostały.".into();
+                }
+            }
+            UiAction::RemoveLocal => {
+                if self.state.result_keys.is_none() && self.state.current().is_some() {
+                    self.worker.cancel();
+                    self.reset_media()?;
+                    self.import_generation = None;
+                    self.browse_generation = None;
+                    self.play_generation = None;
+                    self.cache_generation = None;
+                    if let Some(outcome) = self.state.remove_current() {
+                        if !self
+                            .state
+                            .session
+                            .videos
+                            .iter()
+                            .any(|video| video.id == outcome.removed.id)
+                        {
+                            self.native_data.metadata.remove(&outcome.removed.id);
+                        }
+                        self.native_data.comments.clear();
+                        self.native_data.comment_video_id = None;
+                        self.native_data.comment_cursor = None;
+                        self.native_data.comments_have_more = false;
+                        self.native_data.import_notice.clear();
+                        self.native_data.detail_notice.clear();
+                        self.view.native.panel = NativePanel::Details;
+                        self.view.native.detail_offset = 0;
+                        if let Some(index) = outcome.selected {
+                            self.select(index)?;
+                        } else {
+                            self.view.is_loading = false;
+                        }
+                        self.queue_session()?;
+                        self.view.status =
+                            "Usunięto wpis z biblioteki. Plik i pobrany cache pozostają na dysku."
+                                .into();
+                        self.view_dirty = true;
+                    }
+                }
             }
             UiAction::ShowHelp => {
                 let playing = self.active_source && !self.player.is_paused();
@@ -1617,7 +1732,7 @@ impl Application {
                     MessageBoxW(
                         Some(self.hwnd),
                         w!(
-                            "Ctrl+T — publiczne posty TikToka\nCtrl+F — szukaj\nCtrl+O — otwórz pliki / playlistę JSON\nCtrl+L — importuj link\nCtrl+V — importuj link ze schowka\nF5 — odśwież bieżący widok\nSpacja / K — odtwarzaj lub pauza\n↑ / ↓ — poprzedni / następny post\n← / → — zdjęcia karuzeli lub przewinięcie filmu o 5 sekund\nM — wyciszenie\nR — prędkość: 0,5× / 1× / 1,5× / 2×\nB — lokalna zakładka\n+ / − — głośność\nTab / Shift+Tab — zmiana kontrolki\nEnter — aktywuj kontrolkę\nEsc — anuluj pobieranie\n\nCały interfejs jest natywny. Logowanie QR znajduje się w oknie Konto; odpowiedź serwisu określa jego dostępność. Aktualny zakres funkcji znajduje się w panelu Możliwości."
+                            "Ctrl+T — publiczne posty TikToka\nCtrl+F — szukaj w bibliotece\nCtrl+Shift+F — szukaj na TikToku\nCtrl+H — lokalna historia\nDelete — usuń wpis biblioteki (plik pozostaje)\nCtrl+O — otwórz pliki / playlistę JSON\nCtrl+L — importuj link\nCtrl+V — importuj link ze schowka\nF5 — odśwież bieżący widok\nSpacja / K — odtwarzaj lub pauza\n↑ / ↓ — poprzedni / następny post\n← / → — zdjęcia karuzeli lub przewinięcie filmu o 5 sekund\nM — wyciszenie\nR — prędkość: 0,5× / 1× / 1,5× / 2×\nB — lokalna zakładka\n+ / − — głośność\nTab / Shift+Tab — zmiana kontrolki\nEnter — aktywuj kontrolkę\nEsc — anuluj pobieranie\n\nCały interfejs jest natywny. Logowanie QR znajduje się w oknie Konto; odpowiedź serwisu określa jego dostępność. Aktualny zakres funkcji znajduje się w panelu Możliwości."
                         ),
                         w!("Skróty i możliwości — RustTok"),
                         MB_OK | MB_ICONINFORMATION,
@@ -1641,7 +1756,12 @@ impl Application {
             }
             match key {
                 0x4f => self.action(UiAction::OpenFile)?,
-                0x46 => self.action(UiAction::Search)?,
+                0x46 => self.action(if shift {
+                    UiAction::Search
+                } else {
+                    UiAction::SearchLibrary
+                })?,
+                0x48 => self.action(UiAction::ShowHistory)?,
                 0x54 => self.action(UiAction::Discover)?,
                 0x4c => self.action(UiAction::ImportUrl)?,
                 0x56 => {
@@ -1699,6 +1819,7 @@ impl Application {
                 }
                 let direction = if key == 0x25 { -5.0 } else { 5.0 };
                 if self.active_source && self.player.is_ready() {
+                    self.history.cancel_seek();
                     self.player
                         .seek((self.player.current_time() + direction).max(0.0))?;
                     self.dirty = true;
@@ -1710,6 +1831,9 @@ impl Application {
                 self.action(UiAction::BackToComments)?
             }
             0x42 if !repeated => self.action(UiAction::ToggleBookmark)?,
+            0x2e if !repeated && self.state.result_keys.is_none() => {
+                self.action(UiAction::RemoveLocal)?
+            }
             0xbb | 0x6b => self.action(UiAction::Volume(self.state.session.volume + 0.05))?,
             0xbd | 0x6d => self.action(UiAction::Volume(self.state.session.volume - 0.05))?,
             0x70 if !repeated => self.action(UiAction::ShowHelp)?,
@@ -1857,6 +1981,9 @@ impl Application {
                 if !self.active_source {
                     return Ok(());
                 }
+                if event == MF_MEDIA_ENGINE_EVENT_SEEKED.0 as u32 {
+                    self.observe_resume_seeked();
+                }
                 if event == MF_MEDIA_ENGINE_EVENT_CANPLAY.0 as u32
                     || event == MF_MEDIA_ENGINE_EVENT_LOADEDDATA.0 as u32
                 {
@@ -1883,6 +2010,7 @@ impl Application {
                         return Ok(());
                     }
                     if self.player.is_ready() {
+                        self.apply_pending_resume()?;
                         let actual = self.player.playback_rate();
                         if !actual.is_finite()
                             || (actual - self.view.playback_rate).abs() > 0.000_001
@@ -1902,7 +2030,8 @@ impl Application {
                             self.view.audio_status.clear();
                         }
                     } else {
-                        self.view.is_loading = !self.player.is_ready();
+                        self.view.is_loading =
+                            !self.player.is_ready() || self.history.waiting_for_seek();
                     }
                     self.view.status = if self.player.is_paused() {
                         "Pauza • natywny silnik Windows".into()
@@ -1952,10 +2081,18 @@ impl Application {
                             self.import_generation = None;
                             match result {
                                 Ok(videos) => {
-                                    if let Some(index) = self.state.append(videos) {
+                                    let outcome = self.state.append_with_outcome(videos);
+                                    self.set_append_notice(outcome);
+                                    self.queue_session()?;
+                                    if let Some(index) = outcome.selected {
                                         self.select(index)?;
                                     } else {
-                                        self.view.status = "Źródło nie zawiera filmów.".into();
+                                        self.view.status = if outcome.skipped_capacity > 0 {
+                                            self.native_data.import_notice.clone()
+                                        } else {
+                                            "Źródło nie zawiera filmów.".into()
+                                        };
+                                        self.view.is_loading = false;
                                     }
                                 }
                                 Err(error) => {
@@ -2028,8 +2165,22 @@ impl Application {
                                             "Próbka karuzeli nie zawiera dwóch dostępnych zdjęć.",
                                         ));
                                     }
+                                    if let Some(desired) = self.history.photo_index(count)
+                                        && desired != index
+                                    {
+                                        if let Some(current) = self.state.session.selected {
+                                            self.state.session.videos[current] =
+                                                prepared.video.clone();
+                                        }
+                                        self.native_data
+                                            .metadata
+                                            .insert(prepared.video.id.clone(), prepared.metadata);
+                                        self.request_photo(desired);
+                                        continue;
+                                    }
                                     self.smoke_stage = "photo_upload";
                                     self.renderer.set_photo(&prepared.frame)?;
+                                    self.history.photo_selected();
                                     self.photo_fingerprint = self.options.smoke_photo.then(|| {
                                         crate::tiktok::stable_hash(&prepared.frame.pixels)
                                     });
@@ -2260,6 +2411,7 @@ impl Application {
                 }
             }
             Event::Timer => {
+                self.remember_history_progress(false)?;
                 if self.options.smoke
                     && self.started.elapsed()
                         > Duration::from_secs(
@@ -2286,7 +2438,10 @@ impl Application {
                     && self.player.has_video()
                 {
                     match self.player.poll_frame() {
-                        Ok(true) => self.dirty = true,
+                        Ok(true) => {
+                            self.observe_resume_frame();
+                            self.dirty = true;
+                        }
                         Ok(false) => {}
                         Err(error) => {
                             if self.active_stream.is_some() && self.fallback_to_cached_video()? {
@@ -2316,6 +2471,7 @@ impl Application {
                     self.cancel_slider_drag();
                 }
             }
+            Event::SessionSaved => self.handle_session_saved()?,
             Event::Action(action, revision) => {
                 if self.view_dirty {
                     self.refresh_view();
@@ -2363,6 +2519,7 @@ impl Application {
             return Ok(());
         }
         let metadata_changed = self.view_dirty;
+        self.apply_pending_resume()?;
         self.refresh_media_flags();
         if self.view_dirty {
             self.refresh_view();
@@ -2430,7 +2587,9 @@ impl Application {
             && self.smoke_finished_at.is_none()
             && (self.options.smoke_ui
                 || photo_smoke_finished
-                || (self.view.has_video
+                || (self.options.smoke_resume && self.history.smoke.complete)
+                || (!self.options.smoke_resume
+                    && self.view.has_video
                     && self.video_frames >= 8
                     && self.view.current_time
                         > if self.options.smoke_native { 2.0 } else { 0.25 }));
@@ -2505,6 +2664,8 @@ impl Application {
         self.first_present_ms
             .get_or_insert(self.started.elapsed().as_secs_f64() * 1000.0);
         self.dirty = false;
+        self.record_history_after_present()?;
+        self.advance_resume_smoke_after_present()?;
         if finished {
             if self.options.smoke_photo {
                 self.smoke_stage = "photo_final_clock";
@@ -2522,14 +2683,28 @@ impl Application {
                     ));
                 }
             }
+            if self.options.smoke_resume {
+                self.view.current_time = self.player.current_time();
+                if !self.history.smoke.complete
+                    || self.player.is_seeking()
+                    || self
+                        .history
+                        .resumed_target
+                        .is_none_or(|target| self.view.current_time < target + 0.5)
+                {
+                    return Err(fail(
+                        "Test wznowienia nie potwierdził pozycji po końcowym Present.",
+                    ));
+                }
+            }
             if let Some(path) = &self.options.report {
                 self.smoke_stage = "write_success_report";
-                let report = serde_json::json!({
+                let mut report = serde_json::json!({
                     "schema_version": 1,
                     "passed": true,
                     "stage": "complete",
                     "process_id": std::process::id(),
-                    "kind": if self.options.smoke_ui { "ui" } else if self.options.smoke_photo { "native_photo" } else if self.options.smoke_native { "native_tiktok" } else { "playback" },
+                    "kind": if self.options.smoke_ui { "ui" } else if self.options.smoke_photo { "native_photo" } else if self.options.smoke_native { "native_tiktok" } else if self.options.smoke_resume { "local_resume" } else { "playback" },
                     "rendered_frames": self.frames,
                     "video_frames_transferred": self.video_frames,
                     "playback_seconds": self.view.current_time,
@@ -2567,6 +2742,24 @@ impl Application {
                     "playback_timer_interval_ms": self.timer_interval_ms,
                     "account_features_verified": false,
                 });
+                let resume_fields = serde_json::json!({
+                    "resume_verified": self.options.smoke_resume && self.history.smoke.complete,
+                    "resume_dpapi_round_trip_verified": self.history.smoke.round_trip_verified,
+                    "resume_saved_seconds": self.history.smoke.saved_seconds,
+                    "resume_target_seconds": self.history.resumed_target,
+                    "resume_first_present_seconds": self.history.smoke.first_present_seconds,
+                    "resume_final_seconds": self.options.smoke_resume.then_some(self.view.current_time),
+                    "resume_duration_seconds": self.options.smoke_resume.then_some(self.player.duration()),
+                    "resume_frames_presented": self.history.smoke.frames_after_resume,
+                    "resume_seek_completed": self.history.resumed_time.is_some() && !self.history.waiting_for_seek() && !self.player.is_seeking(),
+                    "history_initially_empty": self.history.smoke.initial_history_empty,
+                    "history_entry_count": self.state.session.history.len(),
+                });
+                if let (serde_json::Value::Object(report), serde_json::Value::Object(fields)) =
+                    (&mut report, resume_fields)
+                {
+                    report.extend(fields);
+                }
                 save_smoke_report(path, &report)?;
             }
             self.smoke_stage = "complete";
@@ -2663,7 +2856,7 @@ pub fn run() -> Result<()> {
         let _ = ShowWindow(window.0, SW_SHOW);
     }
     let mut message = MSG::default();
-    let result = (|| -> Result<()> {
+    let mut result = (|| -> Result<()> {
         app.render(&accessible)?;
         while !app.closing {
             while let Some(event) = events.pop() {
@@ -2703,6 +2896,12 @@ pub fn run() -> Result<()> {
         }
         Ok(())
     })();
+    if let Err(error) = app.remember_history_progress(true)
+        && result.is_ok()
+    {
+        app.smoke_stage = "final_history_checkpoint";
+        result = Err(error);
+    }
     if let Err(error) = &result
         && let Err(report_error) = app.write_smoke_failure(error)
     {
@@ -2715,10 +2914,13 @@ pub fn run() -> Result<()> {
         let _ = KillTimer(Some(window.0), SMOKE_TIMER);
     }
     let _ = app.player.pause();
-    if !app.options.smoke
-        && let Err(error) = storage::save(&app.data_root, &app.state.session)
+    if let Err(error) = app.session_writer.finish(app.state.session.clone())
+        && result.is_ok()
     {
-        report_error(&error);
+        app.smoke_stage = "final_session_flush";
+        let error = fail(error);
+        let _ = app.write_smoke_failure(&error);
+        result = Err(error);
     }
     let smoke_root = app.options.smoke.then(|| app.data_root.clone());
     drop(app);
@@ -2773,6 +2975,7 @@ mod smoke_report_tests {
             ("--smoke-ui", "ui"),
             ("--smoke-native", "native_tiktok"),
             ("--smoke-photo", "native_photo"),
+            ("--smoke-resume", "local_resume"),
         ] {
             let args = vec![
                 OsString::from("rusttok"),

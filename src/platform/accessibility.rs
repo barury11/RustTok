@@ -89,6 +89,11 @@ pub fn action_from_id(id: usize) -> Option<UiAction> {
         115 => Some(UiAction::CyclePlaybackRate),
         116 => Some(UiAction::BackToComments),
         117 => Some(UiAction::MoreReplies),
+        118 => Some(UiAction::ShowHistory),
+        119 => Some(UiAction::SearchLibrary),
+        120 => Some(UiAction::ClearLibrarySearch),
+        121 => Some(UiAction::ClearHistory),
+        122 => Some(UiAction::RemoveLocal),
         ROW_BASE..SEEK_BASE => Some(UiAction::Select(id - ROW_BASE)),
         SEEK_BASE..=1_001_000 => Some(UiAction::Seek((id - SEEK_BASE) as f32 / 1000.0)),
         VOLUME_BASE..=2_001_000 => Some(UiAction::Volume((id - VOLUME_BASE) as f32 / 1000.0)),
@@ -130,6 +135,11 @@ fn id_from_action(action: UiAction) -> usize {
         UiAction::CyclePlaybackRate => 115,
         UiAction::BackToComments => 116,
         UiAction::MoreReplies => 117,
+        UiAction::ShowHistory => 118,
+        UiAction::SearchLibrary => 119,
+        UiAction::ClearLibrarySearch => 120,
+        UiAction::ClearHistory => 121,
+        UiAction::RemoveLocal => 122,
         UiAction::OpenReplies(index) if index <= REPLY_LAST - REPLY_BASE => REPLY_BASE + index,
         UiAction::OpenReplies(_) => usize::MAX,
     }
@@ -141,7 +151,12 @@ fn action_name(action: UiAction, view: &UiSnapshot) -> String {
         UiAction::PhotoPrevious => "Poprzednie zdjęcie",
         UiAction::PhotoNext => "Następne zdjęcie",
         UiAction::Discover => "Odkrywaj filmy",
-        UiAction::Search => "Szukaj filmów",
+        UiAction::Search => "Szukaj na TikToku",
+        UiAction::ShowHistory => "Lokalna historia oglądania",
+        UiAction::SearchLibrary => "Szukaj w bibliotece",
+        UiAction::ClearLibrarySearch => "Usuń lokalny filtr biblioteki",
+        UiAction::ClearHistory => "Wyczyść lokalną historię; biblioteka i zapisane pozostaną",
+        UiAction::RemoveLocal => "Usuń wybrany wpis z biblioteki; plik pozostanie na dysku",
         UiAction::OpenProfile => "Otwórz profil",
         UiAction::RefreshFeed => "Odśwież widok",
         UiAction::ShowAll | UiAction::ShowLibrary => "Biblioteka",
@@ -202,7 +217,16 @@ fn action_name(action: UiAction, view: &UiSnapshot) -> String {
         UiAction::Volume(_) => "Głośność w procentach",
         UiAction::Select(index) => {
             return view.entries.get(index).map_or_else(String::new, |entry| {
-                format!("{} — {}", entry.author, entry.title)
+                format!(
+                    "{} — {}{}",
+                    entry.author,
+                    entry.title,
+                    if entry.resume_label.is_empty() {
+                        String::new()
+                    } else {
+                        format!(". {}", entry.resume_label)
+                    }
+                )
             });
         }
     }
@@ -211,6 +235,10 @@ fn action_name(action: UiAction, view: &UiSnapshot) -> String {
 
 fn accelerator(action: UiAction) -> &'static str {
     match action {
+        UiAction::Search => "Ctrl+Shift+F",
+        UiAction::SearchLibrary => "Ctrl+F",
+        UiAction::ShowHistory => "Ctrl+H",
+        UiAction::RemoveLocal => "Delete",
         UiAction::OpenFile => "Ctrl+O",
         UiAction::ImportUrl => "Ctrl+L",
         UiAction::Previous => "Up",
@@ -923,6 +951,7 @@ impl AccessibleWindow {
                     id: id_from_action(action),
                     revision: 0,
                     identity: match action {
+                        UiAction::RemoveLocal => view.native.post_identity.clone(),
                         UiAction::Select(index) => {
                             view.entries.get(index).map(|entry| entry.identity.clone())
                         }
@@ -1159,7 +1188,10 @@ impl AccessibleWindow {
             .filter(|id| children.iter().any(|element| element.id == *id));
         let focus_changed = tree.focus != focus;
         tree.bounds = Rect::new(0.0, 0.0, layout.width, layout.height);
-        tree.description = format!("{}. {}. {}", view.native.heading, view.title, view.status);
+        tree.description = format!(
+            "{}. {}. {}. {}",
+            view.native.heading, view.native.subtitle, view.title, view.status
+        );
         tree.focus = focus;
         tree.children = children;
         drop(tree); // UIA event callbacks may immediately query the snapshot.
@@ -1263,6 +1295,11 @@ mod tests {
             UiAction::CyclePlaybackRate,
             UiAction::BackToComments,
             UiAction::MoreReplies,
+            UiAction::ShowHistory,
+            UiAction::SearchLibrary,
+            UiAction::ClearLibrarySearch,
+            UiAction::ClearHistory,
+            UiAction::RemoveLocal,
         ] {
             let id = id_from_action(action);
             assert!(id < ROW_BASE);
@@ -1595,6 +1632,47 @@ mod tests {
         accessible.update(&view, &layout);
         assert!(!accessible.validate_action(UiAction::MoreReplies, more));
         assert!(!accessible.validate_action(UiAction::BackToComments, back));
+        Ok(())
+    }
+
+    #[test]
+    fn local_remove_provider_cannot_delete_a_different_selected_post() -> Result<()> {
+        let accessible = AccessibleWindow::new(HWND::default())?;
+        let layout = Layout::new(1100.0, 760.0);
+        let mut view = UiSnapshot::default();
+        view.native.has_post = true;
+        view.native.post_identity = Some("post-a".into());
+        view.native.can_remove_local = true;
+        accessible.update(&view, &layout);
+        let id = id_from_action(UiAction::RemoveLocal);
+        let revision = accessible
+            .tree
+            .lock()
+            .unwrap()
+            .children
+            .iter()
+            .find(|element| element.id == id)
+            .unwrap()
+            .revision;
+        let old: IInvokeProvider = current_fragment(&accessible.tree, id)?.cast()?;
+        assert!(accessible.validate_action(UiAction::RemoveLocal, revision));
+        view.native.post_identity = Some("post-b".into());
+        accessible.update(&view, &layout);
+        assert!(!accessible.validate_action(UiAction::RemoveLocal, revision));
+        // SAFETY: The stale semantic identity fails before posting to a HWND.
+        let result = unsafe { old.Invoke() };
+        assert_eq!(result.unwrap_err().code(), unavailable().code());
+        view.native.can_remove_local = false;
+        accessible.update(&view, &layout);
+        assert!(
+            !accessible
+                .tree
+                .lock()
+                .unwrap()
+                .children
+                .iter()
+                .any(|element| element.id == id)
+        );
         Ok(())
     }
 

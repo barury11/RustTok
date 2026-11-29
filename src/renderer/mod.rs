@@ -204,6 +204,7 @@ enum Icon {
     Search,
     Message,
     Profile,
+    History,
 }
 
 struct FrameLatencyHandle(HANDLE);
@@ -823,7 +824,7 @@ impl Renderer {
         )?;
         self.text(
             &view.native.subtitle,
-            Rect::new(l.player_area.left, 56.0, l.refresh.left - 18.0, 82.0),
+            Rect::new(l.player_area.left, 54.0, l.refresh.left - 18.0, 78.0),
             Font::Body,
             SECONDARY,
             false,
@@ -842,6 +843,40 @@ impl Renderer {
             false,
             view,
         )?;
+        self.text_button(
+            l.library_search,
+            UiAction::SearchLibrary,
+            "Szukaj w bibliotece",
+            false,
+            view,
+        )?;
+        if view.native.local_view && !view.native.local_query.is_empty() {
+            self.text_button(
+                l.clear_library_search,
+                UiAction::ClearLibrarySearch,
+                "×",
+                false,
+                view,
+            )?;
+        }
+        if view.native.can_remove_local {
+            self.text_button(
+                l.remove_local,
+                UiAction::RemoveLocal,
+                "Usuń z biblioteki",
+                false,
+                view,
+            )?;
+        }
+        if view.native.can_clear_history {
+            self.text_button(
+                l.clear_history,
+                UiAction::ClearHistory,
+                "Wyczyść historię",
+                false,
+                view,
+            )?;
+        }
         if view.photo.is_some() {
             self.draw_photo(l, view)?;
         } else if view.has_video {
@@ -930,7 +965,7 @@ impl Renderer {
                 l.search,
                 UiAction::Search,
                 Icon::Search,
-                "Szukaj",
+                "Szukaj na TikToku",
                 NativeSection::Search,
             ),
             (
@@ -954,6 +989,13 @@ impl Renderer {
                 "Zapisane",
                 NativeSection::Bookmarks,
             ),
+            (
+                l.history,
+                UiAction::ShowHistory,
+                Icon::History,
+                "Historia",
+                NativeSection::History,
+            ),
         ] {
             self.nav_button(
                 rect,
@@ -965,10 +1007,15 @@ impl Renderer {
                 view,
             )?;
         }
-        if !l.compact && l.account.top > 374.0 {
+        let list_heading_top = l.history.bottom + 12.0;
+        if !l.compact && l.account.top > list_heading_top + 44.0 {
             self.text(
-                "POSTY",
-                Rect::new(24.0, 336.0, 170.0, 360.0),
+                if view.native.section == NativeSection::History {
+                    "OSTATNIO OGLĄDANE"
+                } else {
+                    "POSTY"
+                },
+                Rect::new(24.0, list_heading_top, 170.0, list_heading_top + 24.0),
                 Font::Tiny,
                 MUTED,
                 false,
@@ -976,16 +1023,21 @@ impl Renderer {
             )?;
             self.text(
                 &view.total_items.to_string(),
-                Rect::new(177.0, 336.0, 204.0, 360.0),
+                Rect::new(177.0, list_heading_top, 204.0, list_heading_top + 24.0),
                 Font::Tiny,
                 MUTED,
                 true,
                 false,
             )?;
-            if view.entries.is_empty() && l.account.top > 426.0 {
+            if view.entries.is_empty() && l.account.top > list_heading_top + 90.0 {
                 self.text(
                     "Tutaj pojawią się filmy\nz tego widoku.",
-                    Rect::new(25.0, 374.0, 202.0, 416.0),
+                    Rect::new(
+                        25.0,
+                        list_heading_top + 32.0,
+                        202.0,
+                        list_heading_top + 74.0,
+                    ),
                     Font::Small,
                     MUTED,
                     false,
@@ -1033,12 +1085,18 @@ impl Renderer {
                     false,
                     false,
                 )?;
+                let author = if entry.author.is_empty() {
+                    "Film lokalny"
+                } else {
+                    &entry.author
+                };
+                let subtitle = if entry.resume_label.is_empty() {
+                    author.to_owned()
+                } else {
+                    format!("{} • {author}", entry.resume_label)
+                };
                 self.text(
-                    if entry.author.is_empty() {
-                        "Film lokalny"
-                    } else {
-                        &entry.author
-                    },
+                    &subtitle,
                     Rect::new(
                         row.left + 44.0,
                         row.top + 28.0,
@@ -1511,7 +1569,11 @@ impl Renderer {
             ),
             CYAN,
         );
-        let title = if view.native.section == NativeSection::Bookmarks {
+        let title = if view.native.local_view && !view.native.local_query.is_empty() {
+            "Brak wyników w bibliotece"
+        } else if view.native.section == NativeSection::History {
+            "Historia jest pusta"
+        } else if view.native.section == NativeSection::Bookmarks {
             "Brak zapisanych filmów"
         } else if view.native.section == NativeSection::Library {
             "Dodaj pierwszy film"
@@ -1532,7 +1594,13 @@ impl Renderer {
             false,
         )?;
         self.text(
-            "Wklej link albo otwórz plik z dysku.",
+            if view.native.local_view && !view.native.local_query.is_empty() {
+                "Zmień zapytanie lub usuń filtr przyciskiem ×."
+            } else if view.native.section == NativeSection::History {
+                "Pojawią się tutaj faktycznie obejrzane posty."
+            } else {
+                "Wklej link albo otwórz plik z dysku."
+            },
             Rect::new(
                 l.player_area.left,
                 middle + 18.0,
@@ -2090,6 +2158,16 @@ impl Renderer {
             self.line(x + ax * w, y + ay * h, x + bx * w, y + by * h, rgb, 1.7)
         };
         match icon {
+            Icon::History => {
+                self.outline_round(
+                    Rect::new(x + w * 0.06, y + h * 0.06, x + w * 0.94, y + h * 0.94),
+                    w * 0.44,
+                    rgb,
+                    1.5,
+                );
+                line(0.5, 0.25, 0.5, 0.52);
+                line(0.5, 0.52, 0.73, 0.66);
+            }
             Icon::Library => {
                 self.outline_round(
                     Rect::new(x + w * 0.12, y + h * 0.12, x + w * 0.88, y + h * 0.88),

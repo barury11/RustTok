@@ -330,6 +330,33 @@ fn refresh_post(
 struct DownloadFailure {
     error: ImportError,
     refreshable: bool,
+    try_next: bool,
+}
+
+fn stops_media_attempts(error: &ImportError) -> bool {
+    matches!(
+        error,
+        ImportError::Cancelled
+            | ImportError::RateLimited { .. }
+            | ImportError::AccessDenied { .. }
+            | ImportError::VerificationRequired
+            | ImportError::UnexpectedMedia(_)
+    )
+}
+
+impl DownloadFailure {
+    fn candidate(error: ImportError) -> Self {
+        let try_next = !stops_media_attempts(&error);
+        let refreshable = matches!(
+            &error,
+            ImportError::Network(_) | ImportError::Unavailable(_)
+        );
+        Self {
+            error,
+            refreshable,
+            try_next,
+        }
+    }
 }
 
 impl From<ImportError> for DownloadFailure {
@@ -337,7 +364,47 @@ impl From<ImportError> for DownloadFailure {
         Self {
             error,
             refreshable: false,
+            try_next: false,
         }
+    }
+}
+
+/// Shared by actual video and image transfers. A refusal cannot be overwritten
+/// by a later successful CDN candidate or turned into a metadata refresh.
+fn try_media_candidates<I: IntoIterator, T>(
+    candidates: I,
+    mut attempt: impl FnMut(I::Item) -> Result<T, DownloadFailure>,
+) -> Result<T, DownloadFailure> {
+    let mut last_error = None;
+    for candidate in candidates {
+        match attempt(candidate) {
+            Ok(value) => return Ok(value),
+            Err(failure) if !failure.try_next || stops_media_attempts(&failure.error) => {
+                return Err(failure);
+            }
+            Err(failure) => last_error = Some(failure),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| {
+        ImportError::Unavailable("Brak dostępnego pliku multimedialnego.".into()).into()
+    }))
+}
+
+/// Refresh at most once, and only after a recoverable failure of media whose
+/// metadata was reused from memory. Neither branch repeats an access refusal.
+fn with_one_metadata_refresh<T>(
+    first: Result<T, DownloadFailure>,
+    from_fresh_page: bool,
+    refresh: impl FnOnce() -> Result<T, ImportError>,
+) -> Result<T, ImportError> {
+    match first {
+        Ok(value) => Ok(value),
+        Err(failure)
+            if from_fresh_page && failure.refreshable && !stops_media_attempts(&failure.error) =>
+        {
+            refresh()
+        }
+        Err(failure) => Err(failure.error),
     }
 }
 
@@ -529,8 +596,7 @@ impl TransferContext<'_> {
         metadata: Option<&PostMetadata>,
         referrer: Option<&Url>,
     ) -> Result<TransferOutcome, DownloadFailure> {
-        let mut last_error = None;
-        for address in media_candidates(video, metadata) {
+        try_media_candidates(media_candidates(video, metadata), |address| {
             check_cancelled(self.cancel)?;
             let url = crate::tiktok::validate_media_url(&address)?;
             if let Some(path) = self.cache.lookup(&address) {
@@ -593,22 +659,11 @@ impl TransferContext<'_> {
                 })
             });
             match result {
-                Ok(outcome) => return Ok(outcome),
-                Err(error) if self.started.get() => return Err(error.into()),
-                Err(ImportError::Cancelled) => return Err(ImportError::Cancelled.into()),
-                Err(error @ ImportError::RateLimited { .. }) => return Err(error.into()),
-                Err(error) => {
-                    let refreshable = matches!(
-                        &error,
-                        ImportError::Network(_) | ImportError::Unavailable(_)
-                    );
-                    last_error = Some(DownloadFailure { error, refreshable });
-                }
+                Ok(outcome) => Ok(outcome),
+                Err(error) if self.started.get() => Err(error.into()),
+                Err(error) => Err(DownloadFailure::candidate(error)),
             }
-        }
-        Err(last_error.unwrap_or_else(|| {
-            ImportError::Unavailable("Brak dostępnego strumienia wideo.".into()).into()
-        }))
+        })
     }
 }
 
@@ -668,11 +723,13 @@ fn prepare_video(
         streaming,
     };
     let first = context.candidates(&video, metadata.as_ref(), referrer.as_ref());
-    let outcome = match (first, referrer.as_ref()) {
-        (Ok(outcome), _) => outcome,
-        (Err(failure), Some(referrer))
-            if from_fresh_page && failure.refreshable && !started.get() =>
-        {
+    let outcome = with_one_metadata_refresh(
+        first,
+        from_fresh_page && referrer.is_some() && !started.get(),
+        || {
+            let referrer = referrer.as_ref().ok_or_else(|| {
+                ImportError::InvalidInput("Brak strony źródłowej tego filmu.".into())
+            })?;
             check_cancelled(cancel)?;
             fresh
                 .lock()
@@ -681,10 +738,9 @@ fn prepare_video(
             metadata = refresh_post(client, fresh, &mut video, referrer, cancel)?;
             context
                 .candidates(&video, metadata.as_ref(), Some(referrer))
-                .map_err(|failure| failure.error)?
-        }
-        (Err(failure), _) => return Err(failure.error),
-    };
+                .map_err(|failure| failure.error)
+        },
+    )?;
     match outcome {
         TransferOutcome::Streamed => Ok(None),
         TransferOutcome::Cached { source, path } => {
@@ -712,8 +768,7 @@ fn download_photo(
         .as_ref()
         .and_then(|post| post.images.get(index))
         .ok_or_else(|| ImportError::InvalidInput("Nie ma zdjęcia o tym numerze.".into()))?;
-    let mut last_error = None;
-    for address in &image.urls {
+    try_media_candidates(&image.urls, |address| {
         check_cancelled(cancel)?;
         let url = crate::tiktok::validate_media_url(address)?;
         let result = client.get_bytes_with_referrer(
@@ -729,31 +784,20 @@ fn download_photo(
                 match decoder.decode(&bytes) {
                     Ok(frame) => {
                         check_cancelled(cancel)?;
-                        return Ok(frame);
+                        Ok(frame)
                     }
-                    Err(error) => {
-                        last_error = Some(DownloadFailure {
-                            error: ImportError::Unavailable(format!(
-                                "Nie można zdekodować zdjęcia: {error}"
-                            )),
-                            refreshable: false,
-                        })
-                    }
+                    Err(error) => Err(DownloadFailure {
+                        error: ImportError::Unavailable(format!(
+                            "Nie można zdekodować zdjęcia: {error}"
+                        )),
+                        refreshable: false,
+                        try_next: true,
+                    }),
                 }
             }
-            Err(ImportError::Cancelled) => return Err(ImportError::Cancelled.into()),
-            Err(error @ ImportError::RateLimited { .. }) => return Err(error.into()),
-            Err(error) => {
-                let refreshable = matches!(
-                    &error,
-                    ImportError::Network(_) | ImportError::Unavailable(_)
-                );
-                last_error = Some(DownloadFailure { error, refreshable });
-            }
+            Err(error) => Err(DownloadFailure::candidate(error)),
         }
-    }
-    Err(last_error
-        .unwrap_or_else(|| ImportError::Unavailable("Brak dostępnego zdjęcia.".into()).into()))
+    })
 }
 
 fn prepare_photo(
@@ -782,23 +826,17 @@ fn prepare_photo(
     let mut metadata = metadata
         .ok_or_else(|| ImportError::Unavailable("Brak danych postu ze zdjęciami.".into()))?;
     let first = download_photo(client, decoder, &metadata, index, &referrer, cancel);
-    let frame = match first {
-        Ok(frame) => frame,
-        Err(failure) if from_fresh_page && failure.refreshable => {
-            check_cancelled(cancel)?;
-            fresh
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&video);
-            metadata =
-                refresh_post(client, fresh, &mut video, &referrer, cancel)?.ok_or_else(|| {
-                    ImportError::Unavailable("Brak odświeżonych danych zdjęć.".into())
-                })?;
-            download_photo(client, decoder, &metadata, index, &referrer, cancel)
-                .map_err(|failure| failure.error)?
-        }
-        Err(failure) => return Err(failure.error),
-    };
+    let frame = with_one_metadata_refresh(first, from_fresh_page, || {
+        check_cancelled(cancel)?;
+        fresh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&video);
+        metadata = refresh_post(client, fresh, &mut video, &referrer, cancel)?
+            .ok_or_else(|| ImportError::Unavailable("Brak odświeżonych danych zdjęć.".into()))?;
+        download_photo(client, decoder, &metadata, index, &referrer, cancel)
+            .map_err(|failure| failure.error)
+    })?;
     Ok(PreparedPhoto {
         video,
         requested_source,
@@ -911,23 +949,20 @@ fn prepare_photo_audio(
             "Dane dźwięku zmieniły się. Otwórz post ponownie.".into(),
         ));
     }
-    let first = cache_photo_audio(client, cache, &address, &referrer, protected, cancel);
-    match first {
-        Ok(path) => Ok(path),
-        Err(ImportError::Network(_) | ImportError::Unavailable(_)) if from_fresh_page => {
-            // A published URL may have expired. Only one page refresh is
-            // allowed; cancellation, rate limits, size and disk errors stop.
-            check_cancelled(cancel)?;
-            fresh
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .remove(&video);
-            metadata = refresh_post(client, fresh, &mut video, &referrer, cancel)?;
-            address = published_music_url(metadata.as_ref())?;
-            cache_photo_audio(client, cache, &address, &referrer, protected, cancel)
-        }
-        Err(error) => Err(error),
-    }
+    let first = cache_photo_audio(client, cache, &address, &referrer, protected, cancel)
+        .map_err(DownloadFailure::candidate);
+    with_one_metadata_refresh(first, from_fresh_page, || {
+        // A published URL may have expired. Only one page refresh is
+        // allowed; cancellation, rate limits, size and disk errors stop.
+        check_cancelled(cancel)?;
+        fresh
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(&video);
+        metadata = refresh_post(client, fresh, &mut video, &referrer, cancel)?;
+        address = published_music_url(metadata.as_ref())?;
+        cache_photo_audio(client, cache, &address, &referrer, protected, cancel)
+    })
 }
 
 pub struct IoWorker {
@@ -1259,6 +1294,119 @@ impl Drop for IoWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refused_media_stops_remaining_candidates_and_metadata_refresh() {
+        let refusals: [fn() -> ImportError; 6] = [
+            || ImportError::AccessDenied { status: 401 },
+            || ImportError::AccessDenied { status: 403 },
+            || ImportError::VerificationRequired,
+            || ImportError::RateLimited {
+                retry_at_unix: Some(120),
+            },
+            || ImportError::Cancelled,
+            || ImportError::UnexpectedMedia("Synthetic non-audio payload".into()),
+        ];
+        for refusal in refusals {
+            let attempts = Cell::new(0);
+            let refreshes = Cell::new(0);
+            // This is the actual production candidate loop used by video and
+            // photos. A later candidate would succeed if the loop continued.
+            let first = try_media_candidates(["first", "later", "last"], |_| {
+                attempts.set(attempts.get() + 1);
+                if attempts.get() == 1 {
+                    Err(DownloadFailure::candidate(refusal()))
+                } else {
+                    Ok(())
+                }
+            });
+            let result = with_one_metadata_refresh(first, true, || {
+                refreshes.set(refreshes.get() + 1);
+                Ok(())
+            });
+            assert!(result.as_ref().is_err_and(stops_media_attempts));
+            assert_eq!(attempts.get(), 1);
+            assert_eq!(refreshes.get(), 0);
+
+            // Audio has one published URL and uses this same real refresh
+            // orchestration directly, without a candidate loop.
+            let audio: Result<(), _> =
+                with_one_metadata_refresh(Err(DownloadFailure::candidate(refusal())), true, || {
+                    refreshes.set(refreshes.get() + 1);
+                    Ok(())
+                });
+            assert!(audio.as_ref().is_err_and(stops_media_attempts));
+            assert_eq!(refreshes.get(), 0);
+        }
+    }
+
+    #[test]
+    fn recoverable_media_can_try_alternates_and_only_one_metadata_refresh() {
+        let attempts = Cell::new(0);
+        let refreshes = Cell::new(0);
+        let run_batch = || {
+            try_media_candidates([1, 2], |_| -> Result<(), DownloadFailure> {
+                attempts.set(attempts.get() + 1);
+                Err(DownloadFailure::candidate(ImportError::Network(
+                    "Synthetic interrupted connection".into(),
+                )))
+            })
+        };
+        let first = run_batch();
+        let result = with_one_metadata_refresh(first, true, || {
+            refreshes.set(refreshes.get() + 1);
+            run_batch().map_err(|failure| failure.error)
+        });
+        assert!(matches!(result, Err(ImportError::Network(_))));
+        assert_eq!(attempts.get(), 4);
+        assert_eq!(
+            refreshes.get(),
+            1,
+            "a failed refresh is returned, never recursively retried"
+        );
+
+        let attempts = Cell::new(0);
+        let decoded = try_media_candidates([1, 2], |candidate| {
+            attempts.set(attempts.get() + 1);
+            if candidate == 1 {
+                // A missing WIC format is not a server access refusal.
+                Err(DownloadFailure {
+                    error: ImportError::Unavailable("Synthetic unsupported image format".into()),
+                    refreshable: false,
+                    try_next: true,
+                })
+            } else {
+                Ok(candidate)
+            }
+        });
+        assert!(matches!(decoded, Ok(2)));
+        assert_eq!(attempts.get(), 2);
+    }
+
+    #[test]
+    fn a_refusal_during_refresh_stops_the_second_batch_without_another_retry() {
+        let first = Err(DownloadFailure::candidate(ImportError::Network(
+            "Synthetic loss".into(),
+        )));
+        let attempts = Cell::new(0);
+        let refreshes = Cell::new(0);
+        let result = with_one_metadata_refresh(first, true, || {
+            refreshes.set(refreshes.get() + 1);
+            try_media_candidates([1, 2, 3], |_| -> Result<(), DownloadFailure> {
+                attempts.set(attempts.get() + 1);
+                Err(DownloadFailure::candidate(ImportError::AccessDenied {
+                    status: 403,
+                }))
+            })
+            .map_err(|failure| failure.error)
+        });
+        assert!(matches!(
+            result,
+            Err(ImportError::AccessDenied { status: 403 })
+        ));
+        assert_eq!(refreshes.get(), 1);
+        assert_eq!(attempts.get(), 1);
+    }
 
     fn queued_worker() -> IoWorker {
         let (_, events) = mpsc::channel();

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{
-    app::video_key,
+    app::{LibraryView, video_key},
     tiktok::client::{BrowseResult, Comment, PostMetadata, Profile},
 };
 use std::{
@@ -23,6 +23,7 @@ pub(super) struct NativeData {
     pub reply_thread: Option<ReplyThread>,
     pub detail_notice: String,
     pub notice: String,
+    pub import_notice: String,
 }
 
 pub(super) struct ReplyThread {
@@ -249,6 +250,7 @@ impl Application {
             self.state.session.selected = None;
             self.state.result_keys = Some(BTreeSet::new());
             self.state.bookmarks_only = false;
+            self.state.history_only = false;
             self.native_data.profile = None;
             self.native_data.comments.clear();
             self.native_data.comment_video_id = None;
@@ -382,7 +384,10 @@ impl Application {
             self.native_data.metadata.extend(page.metadata);
             self.state.result_keys = Some(page.videos.iter().map(video_key).collect());
             self.state.session.selected = None;
-            let first = self.state.append(page.videos);
+            let outcome = self.state.append_with_outcome(page.videos);
+            self.set_append_notice(outcome);
+            self.queue_session()?;
+            let first = outcome.selected;
             let first = smoke_video
                 .as_ref()
                 .and_then(|key| {
@@ -399,7 +404,9 @@ impl Application {
                 self.active_source = false;
                 self.wants_play = false;
                 self.view.is_loading = false;
-                self.view.status = if self.native_data.notice.is_empty() {
+                self.view.status = if !self.native_data.import_notice.is_empty() {
+                    self.native_data.import_notice.clone()
+                } else if self.native_data.notice.is_empty() {
                     "Pobrano dane profilu; odpowiedź nie udostępnia filmów.".into()
                 } else {
                     self.native_data.notice.clone()
@@ -423,8 +430,13 @@ impl Application {
         Ok(())
     }
 
-    pub(super) fn show_library(&mut self, saved: bool) -> Result<()> {
+    pub(super) fn show_library(&mut self, scope: LibraryView) -> Result<()> {
         let interrupted_prepare = self.play_generation.is_some() || self.photo_generation.is_some();
+        let interrupted_photo = self
+            .photo_generation
+            .is_some()
+            .then(|| self.view.photo.as_ref().map(|photo| photo.index))
+            .flatten();
         self.worker.cancel();
         self.import_generation = None;
         self.cache_generation = None;
@@ -432,16 +444,15 @@ impl Application {
         self.play_generation = None;
         self.photo_generation = None;
         self.native_data.reply_thread = None;
-        self.state.result_keys = None;
-        self.state.bookmarks_only = saved;
+        self.state.set_library_view(scope);
         self.native_data.request = None;
         self.native_data.profile = None;
         self.native_data.detail_notice.clear();
         self.native_data.notice.clear();
-        self.view.native.section = if saved {
-            NativeSection::Bookmarks
-        } else {
-            NativeSection::Library
+        self.view.native.section = match scope {
+            LibraryView::Saved => NativeSection::Bookmarks,
+            LibraryView::History => NativeSection::History,
+            LibraryView::All => NativeSection::Library,
         };
         self.view.native.panel = NativePanel::Details;
         self.view.native.detail_offset = 0;
@@ -459,7 +470,13 @@ impl Application {
                 .is_some_and(|selected| visible.contains(&selected))
         {
             if let Some(selected) = self.state.session.selected {
-                self.select(selected)?;
+                if let Some(index) = interrupted_photo {
+                    // Changing the library filter must not reload this post's
+                    // soundtrack merely because its next image was pending.
+                    self.request_photo(index);
+                } else {
+                    self.select(selected)?;
+                }
             }
         } else if self
             .state
@@ -479,10 +496,36 @@ impl Application {
         Ok(())
     }
 
+    pub(super) fn set_append_notice(&mut self, outcome: crate::app::AppendOutcome) {
+        self.native_data.import_notice = if outcome.skipped_capacity > 0 {
+            format!(
+                "Limit biblioteki: {} postów. Pominięto nowych: {}; odświeżono istniejących: {}. Usuń niepotrzebny wpis z biblioteki, aby zwolnić miejsce; pliki pozostaną na dysku.",
+                crate::app::MAX_SESSION_ITEMS,
+                outcome.skipped_capacity,
+                outcome.refreshed
+            )
+        } else {
+            String::new()
+        };
+        if !self.native_data.import_notice.is_empty() {
+            self.view.status = self.native_data.import_notice.clone();
+        }
+    }
+
     pub(super) fn refresh_native_view(&mut self) {
         let current = self.state.current();
         let metadata = current.and_then(|video| self.native_data.metadata.get(&video.id));
+        self.view.native.local_view = self.state.result_keys.is_none();
+        self.view.native.local_query = if self.view.native.local_view {
+            self.state.local_filter.query().to_owned()
+        } else {
+            String::new()
+        };
+        self.view.native.can_clear_history = self.view.native.section == NativeSection::History
+            && !self.state.session.history.is_empty();
+        self.view.native.can_remove_local = self.view.native.local_view && current.is_some();
         self.view.native.has_post = current.is_some();
+        self.view.native.post_identity = current.map(video_key);
         self.view.native.likes = metadata.and_then(|item| item.likes);
         self.view.native.views = metadata.and_then(|item| item.views);
         self.view.native.comments = metadata.and_then(|item| item.comments);
@@ -539,6 +582,10 @@ impl Application {
                 .into(),
                 "Własny interfejs • natywne multimedia".into(),
             ),
+            _ if self.state.history_only => (
+                "Historia oglądania".into(),
+                "Lokalnie • ostatnio obejrzane posty".into(),
+            ),
             _ if self.state.bookmarks_only => {
                 ("Zapisane".into(), "Zakładki na tym komputerze".into())
             }
@@ -549,6 +596,13 @@ impl Application {
         };
         self.view.native.heading = heading;
         self.view.native.subtitle = subtitle;
+        if self.view.native.local_view && !self.state.local_filter.is_empty() {
+            self.view.native.subtitle = format!(
+                "Filtr lokalny: {} • wyników: {}",
+                self.state.local_filter.query(),
+                self.visible.len()
+            );
+        }
         // Borrow source paragraphs rather than copying all fetched comments on
         // each media notification. The renderer caches a bounded measured prefix.
         let mut lines: Vec<Cow<'_, str>> = Vec::new();
@@ -565,6 +619,8 @@ impl Application {
                     "Profil: publiczne dane. Lista filmów i komentarze zależą od danych udostępnionych przez serwis.",
                     "Wyszukiwanie jest próbą odczytu publicznej odpowiedzi. Brak obsługi w odpowiedzi jest komunikowany jako niedostępność.",
                     "Zapisane oznacza lokalne zakładki; nie zmienia kolekcji ani polubień na koncie TikTok.",
+                    "Historia obejmuje faktycznie wyświetlone posty. Wznawianie używa aktualnej długości filmu i liczby zdjęć. Zapis ustawień i historii chroni Windows DPAPI.",
+                    "Szukaj w bibliotece filtruje lokalnie autora i opis. Wyczyść historię usuwa tylko jej wpisy. Usuń z biblioteki nie usuwa pliku z dysku ani pobranego cache.",
                     "Konto: własny dialog logowania QR, z potwierdzeniem przez TikToka. Serwis może wymagać dodatkowej weryfikacji albo odmówić dostępu. Sam zapis sesji nie oznacza potwierdzonego logowania.",
                     "Polubienia, obserwowanie, wysyłanie komentarzy, wiadomości, publikacja i LIVE nie są jeszcze zaimplementowane.",
                     "Brak WebView, Chromium, Electron, Node oraz zewnętrznego serwisu pośredniczącego.",
@@ -742,6 +798,9 @@ impl Application {
                 }
                 if !self.native_data.notice.is_empty() {
                     lines.push(self.native_data.notice.as_str().into());
+                }
+                if !self.native_data.import_notice.is_empty() {
+                    lines.push(self.native_data.import_notice.as_str().into());
                 }
                 if !self.native_data.detail_notice.is_empty() {
                     lines.push(self.native_data.detail_notice.as_str().into());

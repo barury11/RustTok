@@ -8,6 +8,9 @@ use std::{
 
 pub mod cookies;
 
+#[cfg(any(windows, test))]
+mod audio;
+
 #[cfg(windows)]
 pub mod account;
 

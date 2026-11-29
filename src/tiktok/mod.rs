@@ -69,6 +69,16 @@ pub struct Playlist {
 pub enum ImportError {
     InvalidInput(String),
     Unavailable(String),
+    /// The response is not the requested native media format. A malformed
+    /// payload must not trigger retries against other media addresses.
+    UnexpectedMedia(String),
+    /// A refusal of this exact HTTP request. It does not diagnose the account,
+    /// location, expiry of a signed URL, or access to other public resources.
+    AccessDenied {
+        status: u16,
+    },
+    /// A recognized server challenge field requested additional verification.
+    VerificationRequired,
     /// A valid public HTML app shell omitted the requested post scope. This
     /// narrow state is distinct from denial, challenges and malformed data.
     MissingPostData,
@@ -85,14 +95,24 @@ pub enum ImportError {
 impl fmt::Display for ImportError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidInput(message) | Self::Unavailable(message) | Self::Network(message) => {
-                f.write_str(message)
-            }
+            Self::InvalidInput(message)
+            | Self::Unavailable(message)
+            | Self::UnexpectedMedia(message)
+            | Self::Network(message) => f.write_str(message),
             Self::TooLarge => f.write_str("This source exceeds the configured size limit."),
             Self::MissingPostData => {
                 f.write_str("Publiczna strona TikToka nie zawiera danych wskazanego posta.")
             }
             Self::Cancelled => f.write_str("Import cancelled."),
+            Self::AccessDenied { status } => {
+                write!(
+                    f,
+                    "Serwer odrzucił to żądanie (HTTP {status}). Operację przerwano."
+                )
+            }
+            Self::VerificationRequired => {
+                f.write_str("Serwer wymaga dodatkowej weryfikacji. Operację przerwano.")
+            }
             Self::RateLimited { .. } => {
                 f.write_str("TikTok ograniczył liczbę żądań. Odczekaj przed ponowną próbą.")
             }
