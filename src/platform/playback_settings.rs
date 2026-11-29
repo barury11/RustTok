@@ -2,11 +2,24 @@
 //! The menu never runs page code or synthesizes a CDN/quality address.
 
 use super::*;
+use crate::app::captions::CaptionChoice;
+use crate::captions::CaptionFormat;
+use crate::tiktok::captions::CaptionTrack;
 use crate::tiktok::{MediaVariant, Video, VideoQuality};
 use worker_cache::{CacheClearAck, CacheClearOutcome};
 
 const CLEAR_CACHE: u32 = 1;
+const OPEN_CAPTIONS: u32 = 2;
+const CAPTIONS_OFF: u32 = 3;
+const CAPTIONS_ON: u32 = 4;
 const QUALITY_BASE: u32 = 100;
+const CAPTION_BASE: u32 = 1000;
+
+struct MenuSelection {
+    command: u32,
+    qualities: Vec<VideoQuality>,
+    captions: Vec<CaptionTrack>,
+}
 
 struct Popup(HMENU);
 impl Popup {
@@ -140,7 +153,7 @@ impl Application {
         }
     }
 
-    fn quality_menu(&self) -> Result<(u32, Vec<VideoQuality>)> {
+    fn quality_menu(&self) -> Result<MenuSelection> {
         let menu = Popup::new()?;
         let qualities = Popup::new()?;
         let mut choices = vec![VideoQuality::Auto];
@@ -187,6 +200,60 @@ impl Application {
         // AppendMenu transferred the submenu into its parent. DestroyMenu on
         // the parent releases it on every later success/error path.
         std::mem::forget(qualities);
+        let captions = Popup::new()?;
+        captions.item(
+            if self.captions.enabled {
+                MF_STRING
+            } else {
+                MF_STRING | MF_CHECKED
+            },
+            CAPTIONS_OFF as usize,
+            "Wyłączone",
+        )?;
+        if self.captions.timeline.is_some() {
+            captions.item(
+                if self.captions.enabled {
+                    MF_STRING | MF_CHECKED
+                } else {
+                    MF_STRING
+                },
+                CAPTIONS_ON as usize,
+                "Włącz wczytane napisy (C)",
+            )?;
+        }
+        captions.item(MF_STRING, OPEN_CAPTIONS as usize, "Otwórz plik VTT/SRT…")?;
+        let caption_choices = self.published_caption_tracks().to_vec();
+        if !caption_choices.is_empty() {
+            captions.item(MF_SEPARATOR, 0, "")?;
+        }
+        for (index, track) in caption_choices.iter().enumerate() {
+            let selected = self.captions.enabled
+                && matches!(&self.captions.choice, Some(CaptionChoice::Published(value)) if value == track);
+            let format = match track.format {
+                CaptionFormat::WebVtt => "VTT",
+                CaptionFormat::Srt => "SRT",
+            };
+            captions.item(
+                if selected {
+                    MF_STRING | MF_CHECKED
+                } else {
+                    MF_STRING
+                },
+                CAPTION_BASE as usize + index,
+                &format!("{} · {} ({})", track.language, format, index + 1),
+            )?;
+        }
+        menu.item(
+            if self.can_choose_captions() {
+                MF_POPUP
+            } else {
+                MF_POPUP | MF_GRAYED
+            },
+            captions.0.0 as usize,
+            "Napisy",
+        )?;
+        // The parent now owns this submenu, including all strings it copied.
+        std::mem::forget(captions);
         menu.item(MF_SEPARATOR, 0, "")?;
         menu.item(
             if self.cache_clear.request_id.is_some() {
@@ -216,7 +283,11 @@ impl Application {
             )
             .0 as u32
         };
-        Ok((command, choices))
+        Ok(MenuSelection {
+            command,
+            qualities: choices,
+            captions: caption_choices,
+        })
     }
 
     pub(super) fn playback_settings(&mut self) -> Result<()> {
@@ -225,11 +296,24 @@ impl Application {
             self.player.pause()?;
             self.update_timer();
         }
-        let result = self.quality_menu().and_then(|(command, choices)| {
+        let result = self.quality_menu().and_then(|selection| {
+            let command = selection.command;
             if command == CLEAR_CACHE {
                 self.request_cache_clear();
-            } else if command >= QUALITY_BASE
-                && let Some(quality) = choices.get((command - QUALITY_BASE) as usize)
+            } else if command == OPEN_CAPTIONS {
+                self.open_captions()?;
+            } else if command == CAPTIONS_OFF {
+                self.disable_captions();
+            } else if command == CAPTIONS_ON {
+                if !self.captions.enabled {
+                    self.toggle_captions()?;
+                }
+            } else if command >= CAPTION_BASE
+                && let Some(track) = selection.captions.get((command - CAPTION_BASE) as usize)
+            {
+                self.choose_captions(CaptionChoice::Published(track.clone()))?;
+            } else if (QUALITY_BASE..CAPTION_BASE).contains(&command)
+                && let Some(quality) = selection.qualities.get((command - QUALITY_BASE) as usize)
             {
                 self.choose_quality(quality.clone())?;
             }

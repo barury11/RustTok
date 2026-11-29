@@ -1,0 +1,23 @@
+WEBVTT RustTok synthetic native-caption fixture
+
+NOTE This is authored test text, not a TikTok transcript.
+
+STYLE
+::cue { color: yellow; }
+
+first
+00:01.000 --> 00:04.000 align:start
+<b>First caption</b> &amp; a cat.
+
+overlap
+00:02.500 --> 00:06.000
+<v Second speaker>Second voice.</v>
+
+after-gap
+00:08.000 --> 00:12.000
+After the gap.
+
+final
+00:15.000 --> 00:30.000
+Native captions - local fixture.
+Playback resumed with captions.

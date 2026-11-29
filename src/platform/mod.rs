@@ -3,15 +3,18 @@
 
 pub mod accessibility;
 mod account_dialog;
+mod caption_controls;
 mod dialogs;
 mod fullscreen;
 mod history;
+mod interaction_smoke;
 mod native_app;
 mod playback_settings;
 mod session_writer;
 pub(crate) mod storage;
 mod worker;
 mod worker_cache;
+mod worker_captions;
 
 use std::{
     cell::RefCell,
@@ -378,6 +381,7 @@ impl Drop for InstanceLock {
 #[derive(Default)]
 struct Options {
     inputs: Vec<String>,
+    caption_file: Option<PathBuf>,
     smoke: bool,
     smoke_ui: bool,
     report: Option<PathBuf>,
@@ -387,6 +391,7 @@ struct Options {
     smoke_native: bool,
     smoke_photo: bool,
     smoke_resume: bool,
+    smoke_interactive: bool,
     smoke_hold_ms: u64,
 }
 
@@ -397,6 +402,7 @@ fn smoke_kind(argument: &OsStr) -> Option<&'static str> {
         "--smoke-native" => Some("native_tiktok"),
         "--smoke-photo" => Some("native_photo"),
         "--smoke-resume" => Some("local_resume"),
+        "--smoke-interactive" => Some("native_interactive"),
         _ => None,
     }
 }
@@ -453,6 +459,16 @@ impl Options {
             match argument.to_string_lossy().as_ref() {
                 "--discover" => options.browse = Some(BrowseRequest::Discover),
                 "--library" => options.library = true,
+                "--captions" => {
+                    if options.caption_file.is_some() {
+                        return Err(fail("Podaj tylko jeden początkowy plik napisów."));
+                    }
+                    options.caption_file = Some(
+                        args.next()
+                            .ok_or_else(|| fail("--captions wymaga ścieżki pliku VTT/SRT."))?
+                            .into(),
+                    );
+                }
                 "--search" | "--profile" => {
                     let value = args
                         .next()
@@ -498,6 +514,7 @@ impl Options {
                 "--smoke-ui" => {
                     options.smoke_ui = true;
                 }
+                "--smoke-interactive" => options.smoke_interactive = true,
                 "--report" => {
                     options.report = Some(
                         args.next()
@@ -531,10 +548,29 @@ impl Options {
         if options.smoke_hold_ms > 0 && !options.smoke {
             return Err(fail("--smoke-hold-ms jest opcją diagnostyczną."));
         }
+        if options.caption_file.is_some() && (options.inputs.len() != 1 || options.browse.is_some())
+        {
+            return Err(fail(
+                "--captions wymaga jednego jawnego źródła filmu: pliku lub linku.",
+            ));
+        }
         if options.smoke_resume
             && (options.inputs.len() != 1 || !Path::new(&options.inputs[0]).is_file())
         {
             return Err(fail("--smoke-resume wymaga istniejącego lokalnego filmu."));
+        }
+        if options.smoke_interactive
+            && (options.inputs.len() != 1
+                || options.report.is_none()
+                || options.smoke_ui
+                || options.smoke_native
+                || options.smoke_photo
+                || options.smoke_resume
+                || options.browse.is_some())
+        {
+            return Err(fail(
+                "--smoke-interactive wymaga jednego źródła i --report, bez innego trybu testu.",
+            ));
         }
         Ok(options)
     }
@@ -575,12 +611,14 @@ struct Application {
     session_writer: SessionWriter,
     session_save_generation: u64,
     history: history::HistoryRuntime,
+    captions: crate::app::captions::CaptionState,
     fullscreen: Option<fullscreen::WindowedState>,
     fullscreen_smoke: fullscreen::SmokeState,
     media_load_count: u64,
     selected_quality: VideoQuality,
     quality_post_key: Option<String>,
     quality_smoke: playback_settings::QualitySmoke,
+    interaction_smoke: interaction_smoke::InteractionSmoke,
     cache_clear: playback_settings::CacheClearState,
     cookies: CookieSession,
     player: MediaPlayer,
@@ -646,7 +684,7 @@ impl Application {
         } else {
             storage::data_directory()?
         };
-        let (session, mut warning) = if options.smoke {
+        let (mut session, mut warning) = if options.smoke {
             (Default::default(), None)
         } else {
             match storage::load(&data_root) {
@@ -654,6 +692,9 @@ impl Application {
                 Err(error) => (Default::default(), Some(error)),
             }
         };
+        if options.smoke_interactive {
+            session.muted = true;
+        }
         let cookies = if options.smoke {
             CookieSession::default()
         } else {
@@ -679,12 +720,14 @@ impl Application {
             session_writer,
             session_save_generation: 0,
             history: history::HistoryRuntime::default(),
+            captions: crate::app::captions::CaptionState::default(),
             fullscreen: None,
             fullscreen_smoke: fullscreen::SmokeState::default(),
             media_load_count: 0,
             selected_quality: VideoQuality::Auto,
             quality_post_key: None,
             quality_smoke: playback_settings::QualitySmoke::default(),
+            interaction_smoke: interaction_smoke::InteractionSmoke::default(),
             cache_clear: playback_settings::CacheClearState::default(),
             cookies,
             player,
@@ -879,6 +922,12 @@ impl Application {
 
     fn reset_media(&mut self) -> Result<()> {
         self.remember_history_progress(true)?;
+        self.worker.cancel_captions();
+        if self.captions.pending.is_some() {
+            self.captions.disable();
+        }
+        self.captions.invalidate_text();
+        self.view.timed_caption.clear();
         self.history.reset_selection();
         self.fullscreen_smoke.new_frame_ready = false;
         self.quality_smoke.new_frame_ready = false;
@@ -973,6 +1022,9 @@ impl Application {
     fn write_smoke_failure(&self, error: &Error) -> Result<()> {
         if !self.options.smoke {
             return Ok(());
+        }
+        if self.options.smoke_interactive {
+            return self.write_interaction_report(Some(error));
         }
         let Some(path) = &self.options.report else {
             return Ok(());
@@ -1165,7 +1217,16 @@ impl Application {
             from_cache = true;
         }
         self.state.session.selected = Some(index);
+        if self
+            .captions
+            .select_post(Some(&crate::app::video_key(&video)))
+        {
+            self.worker.cancel_captions();
+        }
         self.begin_history_selection(&video);
+        if let Some(path) = self.options.caption_file.take() {
+            self.choose_captions(crate::app::captions::CaptionChoice::Local(path))?;
+        }
         self.reveal_selection = true;
         self.wants_play = true;
         self.view.has_video = false;
@@ -1340,6 +1401,11 @@ impl Application {
         }
         self.view.volume = self.state.session.volume;
         self.view.muted = self.state.session.muted;
+        let current_caption_key = self.state.current().map(crate::app::video_key);
+        if self.captions.select_post(current_caption_key.as_deref()) {
+            self.worker.cancel_captions();
+            self.view.timed_caption.clear();
+        }
         self.refresh_native_view();
         if let Some((row, video_id, parent_id)) = previous_reply_focus
             && self
@@ -1819,7 +1885,7 @@ impl Application {
                     MessageBoxW(
                         Some(self.hwnd),
                         w!(
-                            "Ctrl+T — publiczne posty TikToka\nCtrl+F — szukaj w bibliotece\nCtrl+Shift+F — szukaj na TikToku\nCtrl+H — lokalna historia\nDelete — usuń wpis biblioteki (plik pozostaje)\nCtrl+O — otwórz pliki / playlistę JSON\nCtrl+L — importuj link\nCtrl+V — importuj link ze schowka\nF5 — odśwież bieżący widok\nSpacja / K — odtwarzaj lub pauza\n↑ / ↓ — poprzedni / następny post\n← / → — zdjęcia karuzeli lub przewinięcie filmu o 5 sekund\nM — wyciszenie\nR — prędkość: 0,5× / 1× / 1,5× / 2×\nF11 — pełny ekran / powrót do okna\nCtrl+, — jakość wideo i cache\nB — lokalna zakładka\n+ / − — głośność\nTab / Shift+Tab — zmiana kontrolki\nEnter — aktywuj kontrolkę\nEsc — opuść pełny ekran; w oknie anuluj pobieranie\n\nCały interfejs jest natywny. Logowanie QR znajduje się w oknie Konto; odpowiedź serwisu określa jego dostępność. Aktualny zakres funkcji znajduje się w panelu Możliwości."
+                            "Ctrl+T — publiczne posty TikToka\nCtrl+F — szukaj w bibliotece\nCtrl+Shift+F — szukaj na TikToku\nCtrl+H — lokalna historia\nDelete — usuń wpis biblioteki (plik pozostaje)\nCtrl+O — otwórz pliki / playlistę JSON\nCtrl+L — importuj link\nCtrl+V — importuj link ze schowka\nF5 — odśwież bieżący widok\nSpacja / K — odtwarzaj lub pauza\n↑ / ↓ — poprzedni / następny post\n← / → — zdjęcia karuzeli lub przewinięcie filmu o 5 sekund\nM — wyciszenie\nR — prędkość: 0,5× / 1× / 1,5× / 2×\nC — włącz / wyłącz napisy\nF11 — pełny ekran / powrót do okna\nCtrl+, — jakość wideo, napisy i cache\nB — lokalna zakładka\n+ / − — głośność\nTab / Shift+Tab — zmiana kontrolki\nEnter — aktywuj kontrolkę\nEsc — opuść pełny ekran; w oknie anuluj pobieranie\n\nCały interfejs jest natywny. Logowanie QR znajduje się w oknie Konto; odpowiedź serwisu określa jego dostępność. Aktualny zakres funkcji znajduje się w panelu Możliwości."
                         ),
                         w!("Skróty i możliwości — RustTok"),
                         MB_OK | MB_ICONINFORMATION,
@@ -1914,6 +1980,7 @@ impl Application {
                 }
             }
             0x4d if !repeated => self.action(UiAction::ToggleMute)?,
+            0x43 if !repeated => self.toggle_captions()?,
             0x52 if !repeated => self.action(UiAction::CyclePlaybackRate)?,
             0x08 if !repeated && self.view.native.panel == NativePanel::Replies => {
                 self.action(UiAction::BackToComments)?
@@ -1935,6 +2002,10 @@ impl Application {
                     self.worker.cancel_cache_clear(id);
                     self.view.status = "Anulowanie czyszczenia cache…".into();
                     self.dirty = true;
+                    return Ok(());
+                }
+                if self.captions.pending.is_some() {
+                    self.disable_captions();
                     return Ok(());
                 }
                 let cancelling_command = self.import_generation.is_some()
@@ -2179,13 +2250,25 @@ impl Application {
             Event::Worker => {
                 while let Ok(event) = self.worker.events.try_recv() {
                     match event {
+                        WorkerEvent::CaptionsReady {
+                            request_id,
+                            video_key,
+                            result,
+                        } => {
+                            self.accept_captions(request_id, &video_key, result);
+                        }
                         WorkerEvent::CacheClearReady { request_id } => {
                             self.cache_clear_ready(request_id)
                         }
                         WorkerEvent::CacheCleared {
                             request_id,
                             outcome,
-                        } => self.cache_cleared(request_id, outcome),
+                        } => {
+                            if self.cache_clear.request_id == Some(request_id) {
+                                self.observe_interaction_cache(&outcome);
+                            }
+                            self.cache_cleared(request_id, outcome);
+                        }
                         WorkerEvent::Imported { generation, result }
                             if self.import_generation == Some(generation) =>
                         {
@@ -2527,6 +2610,7 @@ impl Application {
                         }
                         _ => {}
                     }
+                    self.observe_interaction("worker_completion");
                 }
             }
             Event::Timer => {
@@ -2534,7 +2618,10 @@ impl Application {
                 if self.options.smoke
                     && self.started.elapsed()
                         > Duration::from_secs(
-                            if self.options.smoke_native || self.options.smoke_photo {
+                            if self.options.smoke_native
+                                || self.options.smoke_photo
+                                || self.options.smoke_interactive
+                            {
                                 120
                             } else {
                                 30
@@ -2563,6 +2650,9 @@ impl Application {
                             }
                             if self.options.smoke_native {
                                 self.quality_smoke.new_frame_ready = true;
+                            }
+                            if self.options.smoke_interactive {
+                                self.interaction_smoke.new_frame_ready = true;
                             }
                             self.observe_resume_frame();
                             self.dirty = true;
@@ -2607,7 +2697,13 @@ impl Application {
                     return Ok(());
                 }
                 self.cancel_slider_drag();
+                if self.options.smoke_interactive {
+                    self.observe_interaction(&format!("uia_before:{action:?}"));
+                }
                 self.action(action)?;
+                if self.options.smoke_interactive {
+                    self.observe_interaction(&format!("uia_after:{action:?}"));
+                }
             }
             Event::Focus(action, revision) => {
                 if self.view_dirty {
@@ -2649,11 +2745,12 @@ impl Application {
         if self.view_dirty {
             self.refresh_view();
         }
-        self.view.current_time = if self.active_source {
+        let media_clock = if self.active_source {
             self.player.current_time()
         } else {
             0.0
         };
+        self.view.current_time = media_clock;
         self.view.duration = if self.active_source {
             self.player.duration()
         } else {
@@ -2670,7 +2767,9 @@ impl Application {
             self.view.current_time = self.view.duration * f64::from(fraction);
         }
         self.view.paused = self.player.is_paused();
+        let captions_changed = self.refresh_captions(media_clock);
         if metadata_changed
+            || captions_changed
             || self.last_accessibility_focus != self.view.focused
             || self.last_accessibility_update.elapsed() >= Duration::from_millis(250)
         {
@@ -2709,6 +2808,7 @@ impl Application {
                         .is_some_and(|current| current != *fingerprint)
             });
         let finished = self.options.smoke
+            && !self.options.smoke_interactive
             && self.smoke_finished_at.is_none()
             && (self.options.smoke_ui
                 || photo_smoke_finished
@@ -2803,6 +2903,7 @@ impl Application {
         self.first_present_ms
             .get_or_insert(self.started.elapsed().as_secs_f64() * 1000.0);
         self.dirty = false;
+        self.observe_interaction_present();
         self.record_history_after_present()?;
         self.advance_resume_smoke_after_present()?;
         self.advance_fullscreen_smoke_after_present()?;
@@ -3092,6 +3193,18 @@ pub fn run() -> Result<()> {
                 DispatchMessageW(&message);
             }
         }
+        if app.options.smoke_interactive {
+            if let Some(path) = app.options.screenshot.take() {
+                app.renderer.request_capture(path);
+                app.dirty = true;
+                app.render(&accessible)?;
+                if app.renderer.capture_pending() {
+                    return Err(fail("Nie wykonano końcowego zrzutu interaktywnego okna."));
+                }
+                app.interaction_smoke.capture_complete = true;
+            }
+            app.finish_interaction_smoke()?;
+        }
         if app.options.smoke && app.smoke_finished_at.is_none() {
             return Err(fail(
                 "Test zakończył się przed potwierdzeniem wszystkich wymaganych warunków.",
@@ -3179,6 +3292,7 @@ mod smoke_report_tests {
             ("--smoke-native", "native_tiktok"),
             ("--smoke-photo", "native_photo"),
             ("--smoke-resume", "local_resume"),
+            ("--smoke-interactive", "native_interactive"),
         ] {
             let args = vec![
                 OsString::from("rusttok"),

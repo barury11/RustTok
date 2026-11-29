@@ -15,7 +15,7 @@ $utf8 = [System.Text.UTF8Encoding]::new($false)
 $captures = [System.Collections.Generic.List[object]]::new()
 $missing = [System.Collections.Generic.List[string]]::new()
 $remainingLogBytes = 384 * 1024
-foreach ($name in @('ui', 'native-resume', 'native-tiktok')) {
+foreach ($name in @('native-captions-vtt', 'native-captions-srt', 'native-controls', 'native-thread', 'ui', 'native-resume', 'native-tiktok')) {
     $bmpPath = Join-Path $outputPath "$name.bmp"
     if (-not (Test-Path -LiteralPath $bmpPath -PathType Leaf)) {
         $missing.Add("$name.bmp")
@@ -74,7 +74,7 @@ foreach ($name in @('ui', 'native-resume', 'native-tiktok')) {
 }
 $reports = [System.Collections.Generic.List[object]]::new()
 $missingReports = [System.Collections.Generic.List[string]]::new()
-foreach ($name in @('native-provider.json', 'native-photo-provider.json', 'native-photo-process.json')) {
+foreach ($name in @('native-provider.json', 'native-photo-provider.json', 'native-photo-process.json', 'native-captions-provider.json', 'native-captions.json', 'native-controls.json', 'native-thread.json')) {
     $path = Join-Path $outputPath $name
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         $missingReports.Add($name)

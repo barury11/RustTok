@@ -50,6 +50,7 @@ enum Font {
     Body,
     Medium,
     Heading,
+    Caption,
     Brand,
 }
 
@@ -70,6 +71,14 @@ struct DetailReflow {
     input_limited: bool,
     rows: Vec<String>,
     row_sources: Vec<Option<usize>>,
+}
+
+struct CaptionLayout {
+    text: String,
+    width: u32,
+    height: u32,
+    measured_height: f32,
+    layout: IDWriteTextLayout,
 }
 
 fn detail_text_layout(
@@ -248,6 +257,7 @@ pub struct Renderer {
     formats: HashMap<Font, IDWriteTextFormat>,
     text_cache: HashMap<TextKey, IDWriteTextLayout>,
     detail_reflow: Option<DetailReflow>,
+    caption_layout: Option<CaptionLayout>,
     photo: Option<ID2D1Bitmap1>,
     target: Option<ID2D1Bitmap1>,
     back_buffer: Option<ID3D11Texture2D>,
@@ -463,6 +473,7 @@ impl Renderer {
                 (Font::Body, 13.0, DWRITE_FONT_WEIGHT_NORMAL),
                 (Font::Medium, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
                 (Font::Heading, 22.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
+                (Font::Caption, 18.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
                 (Font::Brand, 23.0, DWRITE_FONT_WEIGHT_BOLD),
             ] {
                 let format = text_factory.CreateTextFormat(
@@ -488,6 +499,7 @@ impl Renderer {
                 formats,
                 text_cache: HashMap::new(),
                 detail_reflow: None,
+                caption_layout: None,
                 photo: None,
                 target: None,
                 back_buffer: None,
@@ -563,6 +575,10 @@ impl Renderer {
     /// CPU readback happens only for this explicitly requested diagnostic action.
     pub fn request_capture(&mut self, path: PathBuf) {
         self.pending_capture = Some(path);
+    }
+
+    pub fn capture_pending(&self) -> bool {
+        self.pending_capture.is_some()
     }
 
     pub fn layout(&self) -> Layout {
@@ -1656,7 +1672,7 @@ impl Renderer {
             LINE,
             1.0,
         );
-        if !view.caption.is_empty() && l.video.width() > 180.0 {
+        if !view.captions_enabled && !view.caption.is_empty() && l.video.width() > 180.0 {
             let overlay = Rect::new(
                 l.video.left,
                 l.video.bottom - 76.0,
@@ -1673,6 +1689,7 @@ impl Renderer {
                 true,
             )?;
         }
+        self.draw_timed_caption(l.video, &view.timed_caption)?;
         if view.paused {
             let cx = (l.video.left + l.video.right) * 0.5;
             let cy = (l.video.top + l.video.bottom) * 0.5;
@@ -1685,6 +1702,75 @@ impl Renderer {
         }
         self.draw_post_navigation(l, view)?;
         self.draw_media_controls(l, view)
+    }
+
+    fn draw_timed_caption(&mut self, video: Rect, text: &str) -> Result<()> {
+        if text.is_empty() || video.width() < 100.0 || video.height() < 90.0 {
+            return Ok(());
+        }
+        let width = (video.width() - 40.0).max(1.0);
+        let height = (video.height() * 0.30).clamp(48.0, 144.0);
+        if self.caption_layout.as_ref().is_none_or(|cached| {
+            cached.text != text
+                || cached.width != width.to_bits()
+                || cached.height != height.to_bits()
+        }) {
+            let utf16: Vec<u16> = text.encode_utf16().collect();
+            let format = &self.formats[&Font::Caption];
+            // SAFETY: DirectWrite copies this bounded plain-text slice. The
+            // sole retained layout is replaced only on text/size changes.
+            let (layout, measured_height) = unsafe {
+                let layout = self
+                    .text_factory
+                    .CreateTextLayout(&utf16, format, width, height)?;
+                layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+                layout.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
+                let trimming = DWRITE_TRIMMING {
+                    granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                    ..Default::default()
+                };
+                let sign = self.text_factory.CreateEllipsisTrimmingSign(format)?;
+                layout.SetTrimming(&trimming, &sign)?;
+                let mut metrics = DWRITE_TEXT_METRICS::default();
+                layout.GetMetrics(&mut metrics)?;
+                (layout, metrics.height.min(height).max(1.0))
+            };
+            self.caption_layout = Some(CaptionLayout {
+                text: text.into(),
+                width: width.to_bits(),
+                height: height.to_bits(),
+                measured_height,
+                layout,
+            });
+        }
+        let cached = self
+            .caption_layout
+            .as_ref()
+            .expect("caption layout created");
+        let bottom = video.bottom - 14.0;
+        let top = bottom - cached.measured_height - 16.0;
+        self.round(
+            Rect::new(video.left + 12.0, top, video.right - 12.0, bottom),
+            5.0,
+            0x000000,
+            0.82,
+        );
+        self.set_color(TEXT, 1.0);
+        // SAFETY: Both the one-entry layout cache and brush are live on this
+        // renderer's thread; drawing occurs inside the existing D2D batch.
+        unsafe {
+            self.d2d.DrawTextLayout(
+                Vector2 {
+                    X: video.left + 20.0,
+                    Y: top + 8.0,
+                },
+                &cached.layout,
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+        }
+        Ok(())
     }
 
     fn draw_media_controls(&mut self, l: &Layout, view: &UiSnapshot) -> Result<()> {

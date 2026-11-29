@@ -170,8 +170,15 @@ fn action_name(action: UiAction, view: &UiSnapshot) -> String {
         }
         UiAction::PlaybackSettings => {
             return format!(
-                "Ustawienia odtwarzania i cache. Jakość wideo: {}",
-                view.quality_label
+                "Ustawienia odtwarzania i cache. Jakość wideo: {}. Napisy: {}",
+                view.quality_label,
+                if view.captions_loading {
+                    "wczytywanie"
+                } else if view.captions_enabled {
+                    &view.caption_track_label
+                } else {
+                    "wyłączone"
+                }
             );
         }
         UiAction::OpenProfile => "Otwórz profil",
@@ -472,11 +479,23 @@ impl Node {
             UIA_NamePropertyId => {
                 VARIANT::from(child.map_or("RustTok", |element| element.name.as_str()))
             }
-            UIA_HelpTextPropertyId => VARIANT::from(if self.id == 0 {
-                tree.description.as_str()
-            } else {
-                ""
-            }),
+            UIA_HelpTextPropertyId => {
+                if self.id == 0 {
+                    VARIANT::from(tree.description.as_str())
+                } else if self.id == TEXT_BASE + 65_538 {
+                    VARIANT::from("Napisy")
+                } else if (REPLY_BASE..=REPLY_LAST).contains(&self.id)
+                    || matches!(self.id, 116 | 117)
+                {
+                    VARIANT::from(
+                        child
+                            .and_then(|element| element.identity.as_deref())
+                            .unwrap_or(""),
+                    )
+                } else {
+                    VARIANT::from("")
+                }
+            }
             UIA_AutomationIdPropertyId => VARIANT::from(format!("rusttok-{}", self.id).as_str()),
             UIA_ClassNamePropertyId => VARIANT::from("RustTokNativeControl"),
             UIA_FrameworkIdPropertyId => VARIANT::from("RustTok"),
@@ -1072,6 +1091,30 @@ impl AccessibleWindow {
                 });
             }
         }
+        if !view.timed_caption.is_empty() {
+            children.push(Element {
+                id: TEXT_BASE + 65_538,
+                revision: 0,
+                identity: Some(format!(
+                    "{:?}",
+                    (
+                        view.native.post_identity.as_deref(),
+                        view.caption_track_label.as_str(),
+                        view.timed_caption.as_str(),
+                    )
+                )),
+                name: view.timed_caption.clone(),
+                accelerator: "",
+                bounds: Rect::new(
+                    layout.video.left,
+                    layout.video.top + layout.video.height() * 0.7,
+                    layout.video.right,
+                    layout.video.bottom,
+                ),
+                value: None,
+                interactive: false,
+            });
+        }
         // Real displayed metadata is readable text, never an invented action.
         if let Some(panel) = layout.details {
             let count = |value: Option<u64>| {
@@ -1605,6 +1648,15 @@ mod tests {
                 .revision
         };
         let old_revision = revision(REPLY_BASE);
+        let old_node = Node {
+            tree: Arc::clone(&accessible.tree),
+            id: REPLY_BASE,
+            revision: old_revision,
+        };
+        assert_eq!(
+            old_node.property(UIA_HelpTextPropertyId)?.to_string(),
+            "video-a:parent-a"
+        );
         let old_provider: IInvokeProvider =
             current_fragment(&accessible.tree, REPLY_BASE)?.cast()?;
         assert!(accessible.validate_action(UiAction::OpenReplies(0), old_revision));
@@ -1693,6 +1745,65 @@ mod tests {
                 .children
                 .iter()
                 .any(|element| element.id == id)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn caption_text_is_read_only_and_retained_cues_do_not_change_identity() -> Result<()> {
+        let accessible = AccessibleWindow::new(HWND::default())?;
+        let mut view = UiSnapshot::default();
+        view.native.post_identity = Some("post-a".into());
+        view.caption_track_label = "Polski".into();
+        view.captions_enabled = true;
+        view.timed_caption = "Pierwsza linia\nDruga linia 🎬".into();
+        let layout = Layout::new(1100.0, 760.0).with_view(&view);
+        accessible.update(&view, &layout);
+        let caption = || {
+            accessible
+                .tree
+                .lock()
+                .unwrap()
+                .children
+                .iter()
+                .find(|element| element.id == TEXT_BASE + 65_538)
+                .cloned()
+        };
+        let element = caption().expect("visible caption text");
+        let node = Node {
+            tree: Arc::clone(&accessible.tree),
+            id: element.id,
+            revision: element.revision,
+        };
+        assert_eq!(
+            node.property(UIA_NamePropertyId)?.to_string(),
+            view.timed_caption
+        );
+        assert_eq!(node.property(UIA_HelpTextPropertyId)?.to_string(), "Napisy");
+        assert_eq!(
+            i32::try_from(&node.property(UIA_ControlTypePropertyId)?)?,
+            UIA_TextControlTypeId.0
+        );
+        assert!(!bool::try_from(
+            &node.property(UIA_IsInvokePatternAvailablePropertyId)?
+        )?);
+        assert!(element.bounds.top >= layout.video.top);
+        assert!(element.bounds.bottom <= layout.video.bottom);
+        view.current_time = 1.5;
+        accessible.update(&view, &layout);
+        assert_eq!(caption().unwrap().revision, element.revision);
+        view.timed_caption = "Następny rzeczywisty napis".into();
+        accessible.update(&view, &layout);
+        assert_ne!(caption().unwrap().revision, element.revision);
+        assert_eq!(
+            node.property(UIA_NamePropertyId).unwrap_err().code(),
+            unavailable().code()
+        );
+        view.timed_caption.clear();
+        accessible.update(&view, &layout);
+        assert!(
+            caption().is_none(),
+            "gaps and disabled captions expose no text"
         );
         Ok(())
     }

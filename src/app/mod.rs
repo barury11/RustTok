@@ -1,5 +1,7 @@
 //! Platform-independent application state. No renderer, network, or COM calls.
 
+pub mod captions;
+
 use std::collections::{BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};

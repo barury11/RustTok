@@ -1,5 +1,6 @@
 pub mod app;
 pub mod cache;
+pub mod captions;
 pub mod network;
 pub mod tiktok;
 pub mod ui;

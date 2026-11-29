@@ -15,6 +15,7 @@ use std::{
 use url::{Host, Url};
 
 pub mod auth;
+pub mod captions;
 pub mod client;
 pub mod display_api;
 pub mod photo;

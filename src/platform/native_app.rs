@@ -38,6 +38,19 @@ pub(super) struct ReplyThread {
 }
 
 impl ReplyThread {
+    /// Read-only bounded diagnostics for externally driven UIA smoke tests.
+    pub(super) fn diagnostic_state(&self) -> serde_json::Value {
+        serde_json::json!({
+            "video_id": self.video_id,
+            "parent_id": self.parent.id,
+            "reply_ids": self.replies.iter().map(|reply| &reply.id).collect::<Vec<_>>(),
+            "cursor": self.cursor,
+            "has_more": self.has_more,
+            "requested_cursor": self.requested_cursor,
+            "comments_offset": self.comments_offset,
+        })
+    }
+
     fn accept_page(
         &mut self,
         video_id: &str,

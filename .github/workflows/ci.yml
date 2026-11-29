@@ -81,6 +81,16 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --target ${{ matrix.target }}
       - name: Check native code
         run: cargo clippy --locked --target ${{ matrix.target }} --all-targets -- -D warnings
+      - name: Parse Windows validation scripts
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          foreach ($script in Get-ChildItem ./scripts/*.ps1) {
+            $tokens = $null
+            $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($script.FullName, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count -ne 0) { throw ($script.Name + ': ' + ($parseErrors | Out-String)) }
+          }
       - name: Install Windows media support for runtime tests
         id: windows_media
         if: matrix.arch == 'x64'
@@ -146,6 +156,11 @@ jobs:
         timeout-minutes: 3
         shell: pwsh
         run: ./scripts/resume-smoke.ps1 -Executable ./target/${{ matrix.target }}/release/rusttok.exe -Video ./.test-fixtures/progressive.mp4 -Output ./test-output
+      - name: Native timed captions and real UI Automation
+        if: ${{ !cancelled() && matrix.arch == 'x64' && steps.native_build.outcome == 'success' && steps.windows_media.outcome == 'success' && steps.windows_audio.outcome == 'success' && steps.fixtures.outcome == 'success' }}
+        timeout-minutes: 5
+        shell: pwsh
+        run: ./scripts/caption-smoke.ps1 -Executable ./target/${{ matrix.target }}/release/rusttok.exe -Video ./.test-fixtures/progressive.mp4 -Output ./test-output
       - name: Observe native public TikTok playback
         if: ${{ !cancelled() && matrix.arch == 'x64' && steps.native_build.outcome == 'success' && steps.windows_media.outcome == 'success' && steps.windows_audio.outcome == 'success' }}
         id: public_tiktok
@@ -157,6 +172,25 @@ jobs:
         run: |
           cargo run --locked --release --target ${{ matrix.target }} --example service_probe -- ./test-output/native-provider.json
           if ($LASTEXITCODE -ne 0) { throw 'Public service probe reported a feature failure; inspect native-provider.json.' }
+      - name: Native settings and cache menu interaction
+        if: ${{ !cancelled() && matrix.arch == 'x64' && steps.native_build.outcome == 'success' && steps.windows_media.outcome == 'success' && steps.windows_audio.outcome == 'success' }}
+        timeout-minutes: 3
+        shell: pwsh
+        run: ./scripts/controls-smoke.ps1 -Executable ./target/${{ matrix.target }}/release/rusttok.exe -Output ./test-output
+      - name: Native reply thread interaction
+        if: ${{ !cancelled() && matrix.arch == 'x64' && steps.native_build.outcome == 'success' && steps.windows_media.outcome == 'success' && steps.windows_audio.outcome == 'success' }}
+        timeout-minutes: 3
+        shell: pwsh
+        run: ./scripts/thread-smoke.ps1 -Executable ./target/${{ matrix.target }}/release/rusttok.exe -Output ./test-output
+      - name: Observe published public caption track
+        # Availability is reported independently: no track or server refusal
+        # stays passed=false even when deterministic native caption tests pass.
+        if: ${{ !cancelled() && matrix.arch == 'x64' && steps.native_build.outcome == 'success' }}
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          cargo run --locked --release --target ${{ matrix.target }} --example caption_probe -- ./test-output/native-captions-provider.json
+          if ($LASTEXITCODE -ne 0) { throw 'Caption probe failed to produce its availability report.' }
       - name: Observe native photo decoding and carousel
         if: ${{ !cancelled() && matrix.arch == 'x64' && steps.native_build.outcome == 'success' && steps.windows_media.outcome == 'success' && steps.windows_audio.outcome == 'success' }}
         shell: pwsh

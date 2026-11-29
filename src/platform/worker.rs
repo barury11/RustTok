@@ -4,8 +4,10 @@
 //! post, stopping playback or shutdown cancels the separate transfer queue.
 
 use super::worker_cache::{CacheClearAck, CacheClearOutcome, CacheClearTicket, CacheMaintenance};
+use super::worker_captions::{self, CaptionRequest};
 use crate::{
     cache::{DEFAULT_CACHE_BYTES, DiskCache, MAX_MEDIA_BYTES},
+    captions::{CaptionTimeline, MAX_CAPTION_BYTES},
     media::byte_stream::{ProgressiveWriter, SourceHandle, StartupKind},
     network::{HttpClient, RequestPolicy, check_cancelled, cookies::CookieSession},
     renderer::photos::{BgraFrame, MAX_PHOTO_BYTES, PhotoDecoder},
@@ -45,6 +47,7 @@ enum Task {
     Import(Vec<String>),
     Browse(BrowseRequest),
     Photo { video: Video, index: usize },
+    Captions(Box<CaptionRequest>),
 }
 enum TransferTask {
     Video {
@@ -119,6 +122,13 @@ impl<T> Shared<T> {
         self.queue.lock().unwrap_or_else(|e| e.into_inner()).pending = None;
     }
 
+    fn clear_maintenance(&self) {
+        self.queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .maintenance = None;
+    }
+
     fn stop(&self) {
         let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         queue.stop = true;
@@ -170,6 +180,11 @@ pub enum WorkerEvent {
     CacheCleared {
         request_id: u64,
         outcome: CacheClearOutcome,
+    },
+    CaptionsReady {
+        request_id: u64,
+        video_key: String,
+        result: Result<CaptionTimeline, String>,
     },
 }
 
@@ -1032,9 +1047,11 @@ pub struct IoWorker {
     transfer_thread: Option<JoinHandle<()>>,
     active_cancel: Arc<AtomicBool>,
     stream_cancel: Arc<AtomicBool>,
+    caption_cancel: Arc<AtomicBool>,
     cache_maintenance: CacheMaintenance,
     pub events: Receiver<WorkerEvent>,
     generation: u64,
+    caption_generation: u64,
 }
 
 impl IoWorker {
@@ -1252,6 +1269,31 @@ impl IoWorker {
                                 result,
                             }
                         }
+                        Task::Captions(request) => {
+                            let video_key = request.video_key();
+                            let result = worker_captions::load(
+                                &request,
+                                &job.cancel,
+                                |address, referrer| {
+                                    let client = http_client(&mut http, &cookies)?;
+                                    client
+                                        .get_bytes_with_referrer(
+                                            address,
+                                            RequestPolicy::TikTokCaptionCdn,
+                                            Some(referrer),
+                                            MAX_CAPTION_BYTES,
+                                            &job.cancel,
+                                        )
+                                        .map(|(bytes, _)| bytes)
+                                },
+                            )
+                            .map_err(|error| error.to_string());
+                            WorkerEvent::CaptionsReady {
+                                request_id: job.generation,
+                                video_key,
+                                result,
+                            }
+                        }
                     };
                     sink.send(&job.cancel, event);
                 }
@@ -1270,9 +1312,11 @@ impl IoWorker {
             transfer_thread: Some(transfer_thread),
             active_cancel: Arc::new(AtomicBool::new(false)),
             stream_cancel: Arc::new(AtomicBool::new(false)),
+            caption_cancel: Arc::new(AtomicBool::new(false)),
             cache_maintenance: CacheMaintenance::new(),
             events,
             generation: 0,
+            caption_generation: 0,
         })
     }
 
@@ -1298,6 +1342,29 @@ impl IoWorker {
     }
     pub fn browse(&mut self, request: BrowseRequest) -> u64 {
         self.submit(Task::Browse(request))
+    }
+    /// A separate latest-only slot on the existing control thread. Loading a
+    /// track neither replaces a browse/import job nor cancels video transfer.
+    pub fn captions(&mut self, request: CaptionRequest) -> u64 {
+        self.cancel_captions();
+        self.caption_cancel = Arc::new(AtomicBool::new(false));
+        self.caption_generation = self.caption_generation.wrapping_add(1);
+        let request_id = self.caption_generation;
+        // This slot was cleared above, and only Drop can stop this worker.
+        // Thus a live &mut IoWorker always has exactly one free caption slot.
+        let submitted = self.shared.submit_maintenance(Job {
+            generation: request_id,
+            task: Task::Captions(Box::new(request)),
+            cancel: Arc::clone(&self.caption_cancel),
+        });
+        debug_assert!(submitted);
+        request_id
+    }
+    /// The UI clears its pending choice on source change, logout or Off. A
+    /// cancelled request may finish its bounded I/O, but cannot publish cues.
+    pub fn cancel_captions(&mut self) {
+        self.caption_cancel.store(true, Ordering::Release);
+        self.shared.clear_maintenance();
     }
     pub fn photo(&mut self, video: Video, index: usize) -> u64 {
         // A slide change must not interrupt this post's soundtrack. The UI
@@ -1396,6 +1463,7 @@ impl IoWorker {
 impl Drop for IoWorker {
     fn drop(&mut self) {
         self.cache_maintenance.shutdown();
+        self.cancel_captions();
         self.cancel();
         self.cancel_stream();
         self.shared.stop();
@@ -1535,10 +1603,79 @@ mod tests {
             transfer_thread: None,
             active_cancel: Arc::new(AtomicBool::new(false)),
             stream_cancel: Arc::new(AtomicBool::new(false)),
+            caption_cancel: Arc::new(AtomicBool::new(false)),
             cache_maintenance: CacheMaintenance::new(),
             events,
             generation: 0,
+            caption_generation: 0,
         }
+    }
+
+    fn local_captions(name: &str) -> CaptionRequest {
+        CaptionRequest::Local {
+            video_key: "synthetic-video-key".into(),
+            path: PathBuf::from(name),
+        }
+    }
+
+    #[test]
+    fn caption_slot_and_cancellation_are_independent_of_browse_and_playback() {
+        let mut worker = queued_worker();
+        let browse = worker.browse(BrowseRequest::Discover);
+        let browse_cancel = Arc::clone(&worker.active_cancel);
+        let transfer_cancel = Arc::clone(&worker.stream_cancel);
+        let request_id = worker.captions(local_captions("chosen.vtt"));
+        let caption_cancel = Arc::clone(&worker.caption_cancel);
+        assert!(!browse_cancel.load(Ordering::Acquire));
+        assert!(!transfer_cancel.load(Ordering::Acquire));
+        {
+            let queue = worker.shared.queue.lock().unwrap();
+            assert_eq!(queue.pending.as_ref().unwrap().generation, browse);
+            assert_eq!(queue.maintenance.as_ref().unwrap().generation, request_id);
+        }
+
+        // A newly opened comments view replaces only the ordinary control job.
+        worker.browse(BrowseRequest::Comments {
+            video_id: "12345".into(),
+        });
+        assert!(browse_cancel.load(Ordering::Acquire));
+        assert!(!caption_cancel.load(Ordering::Acquire));
+        let caption = worker.shared.next().expect("queued caption job");
+        assert!(matches!(caption.task, Task::Captions(_)));
+        assert_eq!(caption.generation, request_id);
+        assert!(matches!(
+            worker.shared.next().expect("queued comment job").task,
+            Task::Browse(BrowseRequest::Comments { .. })
+        ));
+        worker.cancel_captions();
+        assert!(caption.cancel.load(Ordering::Acquire));
+        assert!(!transfer_cancel.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn newer_caption_or_shutdown_cancels_the_running_old_result() {
+        let mut worker = queued_worker();
+        let first_id = worker.captions(local_captions("first.vtt"));
+        let running = worker.shared.next().unwrap();
+        let second_id = worker.captions(local_captions("second.srt"));
+        assert_ne!(first_id, second_id);
+        assert!(running.cancel.load(Ordering::Acquire));
+        let (sender, received) = mpsc::channel();
+        let sink = EventSink { sender, target: 0 };
+        assert!(!sink.send(
+            &running.cancel,
+            WorkerEvent::CaptionsReady {
+                request_id: first_id,
+                video_key: "synthetic-video-key".into(),
+                result: Err("cancelled synthetic result".into()),
+            },
+        ));
+        assert!(received.try_recv().is_err());
+        let second_cancel = Arc::clone(&worker.caption_cancel);
+        let queue = Arc::clone(&worker.shared);
+        drop(worker);
+        assert!(second_cancel.load(Ordering::Acquire));
+        assert!(queue.next().is_none());
     }
 
     fn quality_post() -> (Video, PostMetadata) {

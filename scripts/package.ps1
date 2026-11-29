@@ -118,6 +118,9 @@ Media Feature Pack. Używane są kodeki systemowe. EXE nie ma podpisu Authentico
 - Odkrywaj pokazuje dostępny początkowy publiczny zestaw postów.
 - Wklej link otwiera publiczny film lub karuzelę zdjęć TikToka.
 - Otwórz plik dodaje lokalny film albo playlistę JSON RustTok.
+- Ustawienia → Napisy pozwalają wybrać opublikowaną ścieżkę VTT/SRT
+  lub własny plik UTF-8. C przełącza wczytane napisy. Opcja --captions
+  przy jednym źródle filmu ładuje wskazany plik napisów w tle.
 - Biblioteka, Zapisane i Historia przechowują dane tylko na tym komputerze.
 - Pełny ekran zachowuje bieżący materiał; F11 albo Esc przywraca okno.
 - Ustawienia pozwalają wybrać Auto lub opublikowany wariant H.264

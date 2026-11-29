@@ -153,6 +153,8 @@ pub struct PostMetadata {
     pub media_candidates: Vec<String>,
     /// Actual H.264 encodings; each owns its own published CDN mirrors.
     pub media_variants: Vec<MediaVariant>,
+    /// Bounded text tracks explicitly published for this exact post.
+    pub caption_tracks: Vec<super::captions::CaptionTrack>,
     pub photo: Option<PhotoPost>,
 }
 
@@ -496,6 +498,11 @@ pub(super) fn video_and_metadata(
         saves: stat(item, "collectCount")?,
         media_candidates: candidates,
         media_variants: variants,
+        caption_tracks: if photo.is_none() {
+            super::captions::published_tracks(item, id)
+        } else {
+            Vec::new()
+        },
         photo,
     };
     Ok((video, metadata))

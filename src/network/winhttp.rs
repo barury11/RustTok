@@ -45,6 +45,9 @@ impl Drop for InternetHandle {
 pub enum RequestPolicy {
     TikTokPage,
     TikTokAccount,
+    /// Published subtitle URLs stay inside the media CDN allowlist, including
+    /// every redirect. Arbitrary public HTTPS origins are not accepted here.
+    TikTokCaptionCdn,
     PublicHttps,
 }
 
@@ -55,6 +58,9 @@ impl RequestPolicy {
                 validate_tiktok_url(url.as_str())?;
             }
             Self::TikTokAccount => validate_account_target(url)?,
+            Self::TikTokCaptionCdn => {
+                crate::tiktok::captions::validate_caption_url(url.as_str())?;
+            }
             Self::PublicHttps => {
                 validate_media_url(url.as_str())?;
             }
@@ -189,6 +195,9 @@ fn allows_tiktok_context(policy: RequestPolicy, target: &Url) -> bool {
     match policy {
         RequestPolicy::TikTokPage => validate_tiktok_url(target.as_str()).is_ok(),
         RequestPolicy::TikTokAccount => validate_account_target(target).is_ok(),
+        RequestPolicy::TikTokCaptionCdn => {
+            crate::tiktok::captions::validate_caption_url(target.as_str()).is_ok()
+        }
         RequestPolicy::PublicHttps => target.host_str().is_some_and(is_tiktok_media_host),
     }
 }
@@ -1054,6 +1063,37 @@ mod tests {
 
     fn url(value: &str) -> Url {
         Url::parse(value).expect("valid test URL")
+    }
+
+    #[test]
+    fn caption_redirect_policy_keeps_only_validated_https_cdn_context() {
+        let page = url("https://www.tiktok.com/@creator/video/12345");
+        let initial = url("https://v16.tiktokcdn.com/caption.vtt?signature=unchanged");
+        let alternate = url("https://v19.tiktokcdn-eu.com/caption.vtt");
+        let policy = RequestPolicy::TikTokCaptionCdn;
+        let mut context = RequestContext::new(policy, &initial, Some(&page), false).unwrap();
+        assert!(policy.validate(&initial).is_ok());
+        assert!(policy.validate(&alternate).is_ok());
+        context.update_target(policy, &alternate);
+        assert!(context.enabled);
+        assert!(!context.referrer().is_null());
+        for target in [
+            "https://example.com/caption.vtt",
+            "https://tiktokcdn.com.example.com/caption.vtt",
+            "https://v16.tiktokcdn.com:8443/caption.vtt",
+            "http://v16.tiktokcdn.com/caption.vtt",
+            "https://user:pass@v16.tiktokcdn.com/caption.vtt",
+        ] {
+            let target = url(target);
+            assert!(policy.validate(&target).is_err());
+            context.update_target(policy, &target);
+            assert!(!context.enabled);
+            assert!(context.referrer().is_null());
+        }
+        // The production request validates each redirected target before
+        // opening a connection. Context cannot recover after a foreign one.
+        context.update_target(policy, &initial);
+        assert!(!context.enabled);
     }
 
     #[test]

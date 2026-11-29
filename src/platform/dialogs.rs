@@ -69,6 +69,33 @@ pub fn open_files(owner: HWND) -> Result<Vec<PathBuf>> {
     }
 }
 
+pub fn open_caption_file(owner: HWND) -> Result<Option<PathBuf>> {
+    // SAFETY: This modal shell dialog stays on the application's STA thread;
+    // the returned shell allocation is copied then released exactly once.
+    unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(
+            FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT,
+        )?;
+        dialog.SetTitle(w!("Otwórz napisy VTT lub SRT"))?;
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
+            pszName: w!("Napisy VTT i SRT"),
+            pszSpec: w!("*.vtt;*.srt"),
+        }])?;
+        if let Err(error) = dialog.Show(Some(owner)) {
+            if error.code().0 as u32 == 0x800704c7 {
+                return Ok(None);
+            }
+            return Err(error);
+        }
+        let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let text = path.to_string();
+        CoTaskMemFree(Some(path.0.cast()));
+        Ok(Some(PathBuf::from(text?)))
+    }
+}
+
 pub fn clipboard_text(owner: HWND) -> Option<String> {
     // SAFETY: Clipboard and global-memory locks are balanced on every path.
     // Clipboard-owned memory is read within GlobalSize and never freed by us.
