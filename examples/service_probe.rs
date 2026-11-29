@@ -146,12 +146,135 @@ mod probe {
                 // An expected service restriction is still passed=false for
                 // that feature. It does not fail the unrelated critical reads.
                 observations.push(report);
+
+                // At most two normal pages of ONE actual public thread. A
+                // second page is conditional on a successful first page and
+                // its real advancing cursor; it is never an error retry.
+                let limited = observations.iter().any(|entry| {
+                    entry.pointer("/error/kind").and_then(Value::as_str) == Some("rate_limited")
+                });
+                let parent = first_comments.as_ref().and_then(|page| {
+                    page.comments
+                        .iter()
+                        .filter(|comment| {
+                            comment.parent_id.is_none()
+                                && (comment.reply_count.is_some_and(|count| count > 0)
+                                    || !comment.embedded_replies.is_empty())
+                        })
+                        .max_by(|left, right| {
+                            left.reply_count
+                                .unwrap_or(0)
+                                .cmp(&right.reply_count.unwrap_or(0))
+                                .then_with(|| right.id.cmp(&left.id))
+                        })
+                });
+                if !limited && let Some(parent) = parent {
+                    let request = BrowseRequest::Replies {
+                        video_id: SAMPLE_VIDEO.into(),
+                        parent_id: parent.id.clone(),
+                        cursor: "0".into(),
+                    };
+                    let (mut report, first_replies) =
+                        observe(&client, &cancel, "replies", false, &request, |page| {
+                            !page.comments.is_empty()
+                                && page.reply_parent_id.as_deref() == Some(parent.id.as_str())
+                                && page.comments.iter().all(|reply| {
+                                    reply.parent_id.as_deref() == Some(parent.id.as_str())
+                                        && reply.id != parent.id
+                                })
+                        });
+                    report["parent_from_current_comments"] = json!(true);
+                    report["reply_parent_id"] = json!(parent.id);
+                    report["reply_video_id"] = json!(SAMPLE_VIDEO);
+                    report["parent_reply_count"] = json!(parent.reply_count);
+                    report["embedded_reply_count_before"] = json!(parent.embedded_replies.len());
+                    report["maximum_requests"] = json!(2);
+                    report["request_index"] = json!(1);
+                    report["reply_pagination_verified"] = json!(false);
+
+                    let mut more_report = reply_not_tested(
+                        "more_replies",
+                        "The first reply page did not establish a nonempty thread and an available next-page cursor.",
+                    );
+                    let next = first_replies
+                        .as_ref()
+                        .filter(|page| report["passed"] == true && page.has_more == Some(true))
+                        .and_then(|page| page.cursor.as_deref().map(|cursor| (page, cursor)))
+                        .filter(|(_, cursor)| cursor.parse::<u64>().is_ok_and(|value| value > 0));
+                    if let Some((first, cursor)) = next {
+                        let previous: BTreeSet<_> = first
+                            .comments
+                            .iter()
+                            .map(|reply| reply.id.as_str())
+                            .collect();
+                        let request = BrowseRequest::Replies {
+                            video_id: SAMPLE_VIDEO.into(),
+                            parent_id: parent.id.clone(),
+                            cursor: cursor.into(),
+                        };
+                        let (mut observed, second) =
+                            observe(&client, &cancel, "more_replies", false, &request, |page| {
+                                !page.comments.is_empty()
+                                    && page.reply_parent_id.as_deref() == Some(parent.id.as_str())
+                                    && page.comments.iter().all(|reply| {
+                                        reply.parent_id.as_deref() == Some(parent.id.as_str())
+                                            && reply.id != parent.id
+                                    })
+                                    && page
+                                        .comments
+                                        .iter()
+                                        .any(|reply| !previous.contains(reply.id.as_str()))
+                            });
+                        observed["parent_from_current_comments"] = json!(true);
+                        observed["reply_parent_id"] = json!(parent.id);
+                        observed["reply_video_id"] = json!(SAMPLE_VIDEO);
+                        observed["first_page_reply_count"] = json!(first.comments.len());
+                        observed["maximum_requests"] = json!(2);
+                        observed["request_index"] = json!(2);
+                        if let Some(second) = second {
+                            observed["new_reply_ids"] = json!(
+                                second
+                                    .comments
+                                    .iter()
+                                    .filter(|reply| !previous.contains(reply.id.as_str()))
+                                    .count()
+                            );
+                            observed["cursor_changed"] =
+                                json!(second.cursor.as_deref() != Some(cursor));
+                        }
+                        let verified = observed["passed"] == true;
+                        observed["reply_pagination_verified"] = json!(verified);
+                        report["reply_pagination_verified"] = json!(verified);
+                        more_report = observed;
+                    }
+                    observations.push(report);
+                    observations.push(more_report);
+                } else {
+                    let reason = if limited {
+                        "A previous request was rate limited; no reply request was sent."
+                    } else {
+                        "No parent with replies was returned by the current public comment page."
+                    };
+                    observations.push(reply_not_tested("replies", reason));
+                    observations.push(reply_not_tested(
+                        "more_replies",
+                        "The first reply page was not requested.",
+                    ));
+                }
             }
             Err(error) => {
                 let error = error_summary(&error);
-                for feature in ["discover", "profile", "comments", "more_comments", "search"] {
+                for feature in [
+                    "discover",
+                    "profile",
+                    "comments",
+                    "more_comments",
+                    "search",
+                    "replies",
+                    "more_replies",
+                ] {
                     observations.push(json!({
-                        "feature":feature, "critical":feature != "search", "attempted":false,
+                        "feature":feature, "critical":!matches!(feature, "search" | "replies" | "more_replies"), "attempted":false,
                         "passed":false, "status":"not_tested", "latency_ms":0,
                         "error":error,
                     }));
@@ -193,6 +316,14 @@ mod probe {
         Ok(passed)
     }
 
+    fn reply_not_tested(feature: &str, reason: &str) -> Value {
+        json!({
+            "feature":feature, "critical":false, "attempted":false,
+            "passed":false, "parsed":false, "status":"not_tested", "latency_ms":0,
+            "maximum_requests":2, "reply_pagination_verified":false, "reason":reason,
+        })
+    }
+
     fn observe(
         client: &HttpClient,
         cancel: &AtomicBool,
@@ -207,6 +338,7 @@ mod probe {
         let requested_cursor = match request {
             BrowseRequest::Comments { .. } => Some("0"),
             BrowseRequest::MoreComments { cursor, .. } => Some(cursor.as_str()),
+            BrowseRequest::Replies { cursor, .. } => Some(cursor.as_str()),
             _ => None,
         };
         match outcome {
@@ -223,7 +355,13 @@ mod probe {
                     "profile_present":result.profile.is_some(),
                     "real_nonempty":!result.videos.is_empty() || !result.comments.is_empty(),
                     "video_ids_match_metadata":result.videos.iter().all(|video| result.metadata.contains_key(&video.id)),
-                    "comment_video_binding_validated":matches!(request, BrowseRequest::Comments { .. } | BrowseRequest::MoreComments { .. }),
+                    "comment_video_binding_validated":matches!(request, BrowseRequest::Comments { .. } | BrowseRequest::MoreComments { .. } | BrowseRequest::Replies { .. }),
+                    "comment_thread_binding_validated":match request {
+                        BrowseRequest::Replies { parent_id, .. } => result.reply_parent_id.as_ref() == Some(parent_id)
+                            && result.comments.iter().all(|comment| comment.parent_id.as_ref() == Some(parent_id)),
+                        _ => false,
+                    },
+                    "embedded_reply_count":result.comments.iter().map(|comment| comment.embedded_replies.len()).sum::<usize>(),
                     "cursor_requested":requested_cursor,
                     "cursor":result.cursor,
                     "has_more":result.has_more,

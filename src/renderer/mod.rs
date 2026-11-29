@@ -25,7 +25,8 @@ use windows::core::{Error, Interface, Result, w};
 use windows_numerics::Vector2;
 
 use crate::ui::{
-    Layout, NativePanel, NativeSection, Rect, UiAction, UiSnapshot, format_count, format_time,
+    Layout, NativePanel, NativeSection, Rect, UiAction, UiSnapshot, format_count,
+    format_playback_rate, format_time,
 };
 
 const BACKGROUND: u32 = 0x101114;
@@ -68,6 +69,7 @@ struct DetailReflow {
     height: u32,
     input_limited: bool,
     rows: Vec<String>,
+    row_sources: Vec<Option<usize>>,
 }
 
 fn detail_text_layout(
@@ -293,8 +295,9 @@ impl Renderer {
         });
         if !cached {
             let mut rows = Vec::new();
+            let mut row_sources = Vec::new();
             let mut limited = input_limited;
-            for paragraph in paragraphs {
+            for (source_index, paragraph) in paragraphs.iter().enumerate() {
                 if paragraph.is_empty() {
                     continue;
                 }
@@ -311,6 +314,7 @@ impl Renderer {
                     row.height(),
                     remaining,
                 )?;
+                row_sources.extend(std::iter::repeat_n(Some(source_index), part.len()));
                 rows.append(&mut part);
                 if !complete {
                     limited = true;
@@ -329,6 +333,7 @@ impl Renderer {
                 if !complete {
                     return Err(Error::new(E_FAIL, "Panel szczegółów jest zbyt wąski."));
                 }
+                row_sources.extend(std::iter::repeat_n(None, notice.len()));
                 rows.append(&mut notice);
             }
             self.detail_reflow = Some(DetailReflow {
@@ -337,12 +342,19 @@ impl Renderer {
                 height,
                 input_limited,
                 rows,
+                row_sources,
             });
         }
         self.detail_reflow
             .as_ref()
             .map(|cached| cached.rows.as_slice())
             .ok_or_else(|| Error::new(E_FAIL, "Brak układu szczegółów."))
+    }
+
+    pub fn detail_row_sources(&self) -> &[Option<usize>] {
+        self.detail_reflow
+            .as_ref()
+            .map_or(&[], |cache| cache.row_sources.as_slice())
     }
 
     pub fn new(hwnd: HWND) -> Result<Self> {
@@ -1111,37 +1123,47 @@ impl Renderer {
             return Ok(());
         };
         self.round(panel, 12.0, PANEL, 1.0);
-        let author = if view.author.is_empty() {
-            "Informacje o filmie"
+        if view.native.panel == NativePanel::Replies {
+            self.text_button(
+                l.detail_author,
+                UiAction::BackToComments,
+                "← Komentarze",
+                false,
+                view,
+            )?;
         } else {
-            &view.author
-        };
-        if view.native.has_post && view.hovered == Some(UiAction::OpenProfile) {
-            self.round(l.detail_author, 6.0, PANEL_HOVER, 1.0);
+            let author = if view.author.is_empty() {
+                "Informacje o filmie"
+            } else {
+                &view.author
+            };
+            if view.native.has_post && view.hovered == Some(UiAction::OpenProfile) {
+                self.round(l.detail_author, 6.0, PANEL_HOVER, 1.0);
+            }
+            self.icon(
+                Icon::Profile,
+                Rect::new(
+                    panel.left + 18.0,
+                    panel.top + 17.0,
+                    panel.left + 38.0,
+                    panel.top + 37.0,
+                ),
+                CYAN,
+            );
+            self.text(
+                author,
+                Rect::new(
+                    panel.left + 48.0,
+                    panel.top + 12.0,
+                    panel.right - 16.0,
+                    panel.top + 44.0,
+                ),
+                Font::Medium,
+                TEXT,
+                false,
+                false,
+            )?;
         }
-        self.icon(
-            Icon::Profile,
-            Rect::new(
-                panel.left + 18.0,
-                panel.top + 17.0,
-                panel.left + 38.0,
-                panel.top + 37.0,
-            ),
-            CYAN,
-        );
-        self.text(
-            author,
-            Rect::new(
-                panel.left + 48.0,
-                panel.top + 12.0,
-                panel.right - 16.0,
-                panel.top + 44.0,
-            ),
-            Font::Medium,
-            TEXT,
-            false,
-            false,
-        )?;
         for (index, (action, label, state)) in [
             (UiAction::ShowDetails, "Opis", NativePanel::Details),
             (UiAction::ShowComments, "Komentarze", NativePanel::Comments),
@@ -1156,7 +1178,8 @@ impl Renderer {
         {
             let rect = l.detail_tabs[index];
             let enabled = action != UiAction::ShowComments || view.native.has_post;
-            let selected = view.native.panel == state;
+            let selected = view.native.panel == state
+                || (state == NativePanel::Comments && view.native.panel == NativePanel::Replies);
             if enabled && (selected || view.hovered == Some(action)) {
                 self.round(
                     rect,
@@ -1224,6 +1247,7 @@ impl Renderer {
             match view.native.panel {
                 NativePanel::Details => "Opis filmu",
                 NativePanel::Comments => "Komentarze",
+                NativePanel::Replies => "Odpowiedzi",
                 NativePanel::Capabilities => "Możliwości źródła",
             }
         } else {
@@ -1231,7 +1255,7 @@ impl Renderer {
         };
         self.icon(
             match view.native.panel {
-                NativePanel::Comments => Icon::Message,
+                NativePanel::Comments | NativePanel::Replies => Icon::Message,
                 NativePanel::Details => Icon::Link,
                 NativePanel::Capabilities => Icon::Help,
             },
@@ -1257,14 +1281,38 @@ impl Renderer {
             false,
         )?;
         let offset = l.detail_offset(view);
-        for (row, line) in l
+        for (visible_row, (row, line)) in l
             .detail_rows
             .iter()
             .zip(view.native.detail_lines.iter().skip(offset))
+            .enumerate()
         {
             // These complete fragments were measured for this exact row. Do
             // not apply the generic label limit and lose part of the source.
-            self.cached_text(line, *row, Font::Body, SECONDARY, false, true)?;
+            let index = offset + visible_row;
+            if view.native.panel == NativePanel::Comments
+                && view
+                    .native
+                    .detail_reply_links
+                    .get(index)
+                    .is_some_and(Option::is_some)
+            {
+                let action = UiAction::OpenReplies(index);
+                self.round(
+                    *row,
+                    6.0,
+                    if view.hovered == Some(action) {
+                        PANEL_HOVER
+                    } else {
+                        0x243331
+                    },
+                    1.0,
+                );
+                self.cached_text(line, *row, Font::Body, CYAN, false, true)?;
+                self.focus(*row, action, view);
+            } else {
+                self.cached_text(line, *row, Font::Body, SECONDARY, false, true)?;
+            }
         }
         if view.native.detail_lines.is_empty()
             && let Some(row) = l.detail_rows.first()
@@ -1293,7 +1341,15 @@ impl Renderer {
                 self.icon(icon, rect.inset(8.0), MUTED);
             }
         }
-        if view.native.panel == NativePanel::Comments && view.native.can_more_comments {
+        if view.native.panel == NativePanel::Replies && view.native.can_more_replies {
+            self.text_button(
+                l.copy_link,
+                UiAction::MoreReplies,
+                "Więcej odpowiedzi",
+                false,
+                view,
+            )?;
+        } else if view.native.panel == NativePanel::Comments && view.native.can_more_comments {
             self.text_button(
                 l.copy_link,
                 UiAction::MoreComments,
@@ -1583,13 +1639,20 @@ impl Renderer {
             Rect::new(
                 l.playback.right + 12.0,
                 l.playback.top,
-                l.mute.left - 18.0,
+                l.playback_rate.left - 8.0,
                 l.playback.bottom,
             ),
             Font::Small,
             SECONDARY,
             false,
             false,
+        )?;
+        self.text_button(
+            l.playback_rate,
+            UiAction::CyclePlaybackRate,
+            format_playback_rate(view.playback_rate),
+            false,
+            view,
         )?;
         self.icon_button(
             l.mute,

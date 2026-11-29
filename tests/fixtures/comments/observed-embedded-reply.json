@@ -1,0 +1,47 @@
+{
+  "status_code": 0,
+  "status_msg": "",
+  "cursor": 20,
+  "has_more": 1,
+  "_fixture_provenance": {
+    "kind": "observed_comment_list_projection",
+    "source": "RustTok archived public guest response from /api/comment/list/ for post 6718335390845095173",
+    "redaction": "One actual parent and its actual embedded reply retained. Text and author identity replaced; IDs, scalar fields and response cursor preserved. This is NOT a response observed from /api/comment/list/reply/."
+  },
+  "comments": [
+    {
+      "aweme_id": "6718335390845095173",
+      "cid": "7625100944061334303",
+      "digg_count": 0,
+      "reply_comment_total": 1,
+      "reply_id": "0",
+      "reply_to_reply_id": "0",
+      "status": 1,
+      "thread_has_more": false,
+      "thread_id": 0,
+      "text": "[redacted public parent text]",
+      "user": {
+        "nickname": "Redacted parent",
+        "unique_id": "redacted_parent"
+      },
+      "reply_comment": [
+        {
+          "aweme_id": "6718335390845095173",
+          "cid": "7638307291271578390",
+          "digg_count": 1,
+          "reply_id": "7625100944061334303",
+          "reply_to_reply_id": "0",
+          "status": 1,
+          "thread_has_more": false,
+          "thread_id": -1,
+          "text": "[redacted public reply text]",
+          "user": {
+            "nickname": "Redacted reply",
+            "unique_id": "redacted_reply"
+          },
+          "reply_comment": null
+        }
+      ]
+    }
+  ]
+}

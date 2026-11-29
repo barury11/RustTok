@@ -131,6 +131,11 @@ fn wait_for(player: &MediaPlayer, stage: &str, mut condition: impl FnMut() -> bo
     }
 }
 
+fn default_playback_rate(player: &MediaPlayer) -> f64 {
+    // SAFETY: The caller owns the live engine throughout this synchronous getter.
+    unsafe { player.engine.GetDefaultPlaybackRate() }
+}
+
 /// Measure native presentation time against a monotonic wall clock after the
 /// decoder is already advancing. A getter alone could accept a rate without
 /// applying it. Video callers also transfer frames during this observation.
@@ -140,9 +145,13 @@ fn playback_rate_probe(
 ) -> Result<serde_json::Value> {
     player.pause()?;
     player.set_playback_rate(1.5)?;
-    if (player.playback_rate() - 1.5).abs() > 0.001 {
+    let default_before_play = default_playback_rate(player);
+    if [player.playback_rate(), default_before_play]
+        .iter()
+        .any(|rate| !rate.is_finite() || (rate - 1.5).abs() > 0.001)
+    {
         return Err(smoke_failure(
-            "The native engine did not retain playback rate 1.5",
+            "The native engine did not retain current and default playback rate 1.5",
         ));
     }
     let initial = player.current_time();
@@ -176,15 +185,21 @@ fn playback_rate_probe(
     let wall_seconds = wall_start.elapsed().as_secs_f64();
     let observed_rate = media_seconds / wall_seconds;
     let current_rate = player.playback_rate();
+    let current_default_rate = default_playback_rate(player);
     player.pause()?;
     player.set_playback_rate(1.0)?;
     let restored_rate = player.playback_rate();
+    let restored_default_rate = default_playback_rate(player);
     if !(1.2..=1.8).contains(&observed_rate)
-        || (current_rate - 1.5).abs() > 0.001
-        || (restored_rate - 1.0).abs() > 0.001
+        || [current_rate, current_default_rate]
+            .iter()
+            .any(|rate| !rate.is_finite() || (rate - 1.5).abs() > 0.001)
+        || [restored_rate, restored_default_rate]
+            .iter()
+            .any(|rate| !rate.is_finite() || (rate - 1.0).abs() > 0.001)
     {
         return Err(smoke_failure(format!(
-            "Playback rate verification failed: requested 1.5, observed {observed_rate:.3}, getter {current_rate:.3}, restored {restored_rate:.3}"
+            "Playback rate verification failed: requested 1.5, observed {observed_rate:.3}, getter {current_rate:.3}, default {current_default_rate:.3}, restored {restored_rate:.3}, restored default {restored_default_rate:.3}"
         )));
     }
     Ok(serde_json::json!({
@@ -193,8 +208,12 @@ fn playback_rate_probe(
         "media_seconds": media_seconds,
         "wall_seconds": wall_seconds,
         "getter_verified": true,
+        "default_rate_before_play": default_before_play,
+        "default_rate": current_default_rate,
+        "default_getter_verified": true,
         "clock_verified": true,
-        "restored_rate": restored_rate
+        "restored_rate": restored_rate,
+        "restored_default_rate": restored_default_rate
     }))
 }
 
@@ -252,8 +271,12 @@ fn native_media_smoke() -> Result<()> {
     assert!((player.volume() - 0.33).abs() < 0.001);
     assert!(player.set_volume(f64::NAN).is_err());
     assert!(player.seek(f64::INFINITY).is_err());
+    assert!((player.playback_rate() - 1.0).abs() < 0.001);
+    assert!((default_playback_rate(&player) - 1.0).abs() < 0.001);
     for invalid in [f64::NAN, f64::INFINITY, 0.0, 0.49, 2.01] {
         assert!(player.set_playback_rate(invalid).is_err());
+        assert!((player.playback_rate() - 1.0).abs() < 0.001);
+        assert!((default_playback_rate(&player) - 1.0).abs() < 0.001);
     }
 
     player.load(&source)?;

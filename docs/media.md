@@ -74,11 +74,24 @@ stop. The public photo UI smoke also checks one audio load and clock continuity
 across the normal next-photo action. These tests use muted playback and do not
 claim that a human listened to a physical audio output.
 
+The native rate control cycles through 0.5, 1.0, 1.5 and 2.0 using
+`IMFMediaEngine::SetDefaultPlaybackRate` and `SetPlaybackRate`; setting both
+prevents an observed current-rate reset while the engine prepares playback.
+The selected value is reapplied after loading
+the next source in the current application session. The same control applies
+to a carousel's audio track. The public setter rejects non-finite values and
+rates outside that interval, and reports a decoder refusal to the caller. The
+explicit local video and audio regressions measure the advancing media clock
+against a monotonic wall clock at 1.5x, then restore 1x. A successful setter/getter
+alone does not satisfy that playback test.
+
 ### Runtime coverage
 
 Building for Windows verifies the generated COM signatures and Windows dependency features. It does not establish that a particular GPU, codec or remote URL works. Run desktop playback checks for local H.264/AAC MP4, remote HTTPS media, pause/seek/end-of-media, resize, minimize/restore and repeated source switches. Measure CPU, GPU, working set and frame presentation with actual playback.
 
-Windows N installations need the Media Feature Pack. The Media Engine reference does not list Windows Server support, so a successful Windows Server CI build is not a substitute for desktop playback testing. The opt-in native smoke test in `src/media/smoke.rs` exercises actual pipeline creation, loading and a GPU frame transfer when supplied with a local test video. It also publishes that fixture through the real disk-cache transaction, checks the container-derived `.mp4` suffix, converts the canonical cache path containing spaces and Polish characters into a file URL, then loads and plays the cached copy using a fresh native engine. The cache transport in this test is local and makes no network request.
+Windows N installations need the Media Feature Pack. Microsoft lists Windows Server 2012 as the minimum server for the [Media Engine factory](https://learn.microsoft.com/en-us/windows/win32/api/mfmediaengine/nf-mfmediaengine-imfmediaengineclassfactory-createinstance); Server CI still does not substitute for Windows 10/11 hardware and driver testing. The opt-in native smoke test in `src/media/smoke.rs` exercises actual pipeline creation, loading and a GPU frame transfer when supplied with a local test video. It also publishes that fixture through the real disk-cache transaction, checks the container-derived `.mp4` suffix, converts the canonical cache path containing spaces and Polish characters into a file URL, then loads and plays the cached copy using a fresh native engine. The cache transport in this test is local and makes no network request.
+
+Audio playback needs a working Windows output endpoint. The CI-only `scripts/ci-audio.ps1` starts Windows Audio and, if the disposable runner has no output device, installs the pinned official [VB-CABLE](https://vb-audio.com/Cable/) base driver after SHA-256, publisher and Windows Authenticode checks. VB-CABLE is VB-Audio donationware; contributions are welcome under its [licensing model](https://vb-audio.com/Services/licensing.htm). The script changes no driver signature enforcement and installs no certificate. This dependency is not bundled with RustTok and is never installed on the user's computer. The native smoke separately requires a real Media Foundation audio clock, pause, seek, resume and stop; successful device installation alone is not playback evidence. CI cannot establish that a human heard sound through physical speakers.
 
 ## Primary references
 

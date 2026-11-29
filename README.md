@@ -23,13 +23,13 @@ Dokładny stan testów i dowody opisuje [dokumentacja weryfikacji](https://githu
 
 | Funkcja | Zachowanie 0.4 |
 |---|---|
-| Publiczne wideo | Dane posta, niezmienione adresy CDN, własny odtwarzacz, pauza, głośność, przewijanie i zapętlenie |
+| Publiczne wideo | Dane posta, niezmienione adresy CDN, własny odtwarzacz, pauza, głośność, przewijanie, zapętlenie i prędkość 0,5× / 1× / 1,5× / 2× |
 | Odtwarzanie w trakcie pobierania | Własny IMFByteStream nad ograniczonym plikiem; zgodny MP4 z metadanymi na początku i znaną długością |
 | Plan B odtwarzania | Pełne pobranie do cache dla pozostałych kontenerów; pojedynczy fallback, gdy Media Foundation odrzuci źródło progresywne |
 | Karuzele zdjęć | imagePost, WIC, Direct2D, poprzednie/następne zdjęcie, licznik, EXIF i klawiatura; Media Foundation odtwarza opublikowaną ścieżkę dźwiękową bez restartu przy zmianie zdjęcia |
 | Odkrywaj | Początkowy publiczny zestaw /foryou; bez deklaracji pełnego spersonalizowanego feedu i nieskończonej paginacji |
 | Profile | Publiczne dane i częściowa lista postów z /embed/@użytkownik |
-| Komentarze | Odczyt i kolejne strony z prawdziwym kursorem serwera |
+| Komentarze | Odczyt i kolejne strony z prawdziwym kursorem serwera; osadzone odpowiedzi i własny panel wątku. Dostępność osobnego endpointu i dalszych odpowiedzi jest raportowana oddzielnie |
 | Opisy i statystyki | Rzeczywiste wartości, jeśli są w odpowiedzi; brak pola pozostaje brakiem danych |
 | Zapisane i udostępnianie | Lokalne zakładki oraz kopiowanie oryginalnego linku |
 | Pliki i playlisty | Lokalne wideo, bezpośredni HTTPS i playlisty JSON |
@@ -49,7 +49,7 @@ W badanej sesji serwis zwrócił limit prób QR (error_code=7). Klient zatrzymuj
 
 ## Sterowanie
 
-Ctrl+T — Odkrywaj; Ctrl+F — wyszukiwanie; Ctrl+O — pliki; Ctrl+L — link; Ctrl+V — link ze schowka; F5 — odświeżenie; ↑/↓ — poprzedni/następny post; Spacja/K — pauza; M — wyciszenie; B — lokalna zakładka. ←/→ przewija film lub zmienia zdjęcie. Kontrolki mają obsługę Tab, Enter i Windows UI Automation.
+Ctrl+T — Odkrywaj; Ctrl+F — wyszukiwanie; Ctrl+O — pliki; Ctrl+L — link; Ctrl+V — link ze schowka; F5 — odświeżenie; ↑/↓ — poprzedni/następny post; Spacja/K — pauza; M — wyciszenie; R — prędkość filmu lub muzyki; B — lokalna zakładka. ←/→ przewija film lub zmienia zdjęcie. Kontrolki mają obsługę Tab, Enter i Windows UI Automation.
 
 ## Wydajność i zasoby
 

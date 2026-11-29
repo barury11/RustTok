@@ -6,6 +6,7 @@ Implementacja i potwierdzone działanie na serwerze to osobne statusy. Brak dany
 |---|---|---|
 | Własny UI | Tak | Direct2D/DirectWrite, klawiatura, UIA; rzeczywiste okno w CI |
 | Wideo lokalne i HTTPS | Tak | Media Foundation i kodeki Windows |
+| Prędkość odtwarzania | Zaimplementowana | 0,5× / 1× / 1,5× / 2×; potwierdzenie rzeczywistego zegara Media Foundation oczekuje na kolejny przebieg CI |
 | Progresywne wideo | Tak | IMFByteStream, znana długość, MP4 faststart; osobny test klatki przed EOF |
 | Pełne pobranie awaryjne | Tak | Inny kontener, nieznana długość lub pojedyncza odmowa Media Foundation |
 | Karuzele zdjęć | Tak | imagePost, WIC, EXIF, Direct2D, nawigacja i licznik; WebP zależy od kodeka Windows |
@@ -13,6 +14,7 @@ Implementacja i potwierdzone działanie na serwerze to osobne statusy. Brak dany
 | Publiczne Odkrywaj | Tak | Początkowe posty, brak potwierdzonego kursora dalszego feedu |
 | Profil i posty | Tak | Częściowa lista embed; brak paginacji pełnego konta |
 | Komentarze | Odczyt | Kursor serwera; do 1000 komentarzy, 128 KiB tekstu i 2048 fragmentów z komunikatem o limicie |
+| Odpowiedzi na komentarze | Parser podglądu i adapter wątku | Zachowana rzeczywista odpowiedź osadzona w archiwalnych danych; osobny endpoint i dalsze strony pozostają niezweryfikowane do rzeczywistej próby. Każda odpowiedź jest związana z postem i komentarzem nadrzędnym |
 | Opis i liczniki | Tak | Brak pola nie jest zastępowany zerem |
 | Lokalne zapisane | Tak | Bez synchronizacji kolekcji TikTok |
 | Kopiowanie linku | Tak | Lokalna operacja |
@@ -29,11 +31,24 @@ Implementacja i potwierdzone działanie na serwerze to osobne statusy. Brak dany
 | LIVE/interakcje LIVE | Nieukończone | Osobne media i komunikaty |
 | Duet, Stitch, efekty, edycja | Nieukończone | Brak natywnego procesu tworzenia treści |
 
-## Kolejne bramki wymagające zewnętrznego potwierdzenia
+## Plan pozostałych funkcji i warunki zaliczenia
 
-1. Użytkownik skanuje QR w gotowym kliencie Windows. Dopiero odpowiedź konta potwierdza login, a następnie ponowne otwarcie, odnowienie i logout.
-2. Odczyty prywatnych danych konta i ich paginacja wymagają odpowiedzi ze zweryfikowanej sesji. Schemat konta z SDK jest hipotezą do sprawdzenia, nie wynikiem E2E. Publiczne komentarze już mają paginację bez logowania; dalszy publiczny feed, pełny profil, wyszukiwanie i LIVE pozostają nieukończonymi integracjami, a nie udowodnioną blokadą logowania.
-3. Mutacja wymaga potwierdzenia serwera. Test wysłania komentarza, wiadomości lub publikacji wymaga określonej treści i celu.
-4. Brak dostępu nie jest zastępowany WebView, proxy ani domyślnym success. Oficjalne API pozostaje alternatywą dla funkcji dostępnych zatwierdzonej aplikacji.
+**Pełny klient wszystkich funkcji TikToka nie jest jeszcze ukończony.** Poniżej jest plan dalszej implementacji, a nie lista funkcji zaliczonych przez CI. Publiczne wyszukiwanie, dalszy feed, pełny profil, odpowiedzi na komentarze i LIVE pozostają nieukończonymi integracjami; nie ma dowodu, że każda z nich wymaga zalogowania. Można rozwijać je równolegle z weryfikacją konta.
 
-Pełny klient wszystkich funkcji TikToka nie jest jeszcze ukończony. Ta tabela opisuje zakres produktu, nie listę rzekomo zaliczonych funkcji.
+| Następny zakres | Co trzeba zaimplementować lub dokończyć | Warunek potwierdzenia |
+|---|---|---|
+| Publiczne wyszukiwanie | Ustalić przyjmowany schemat zwykłego żądania; osobno parsować obsługiwane rodzaje wyników i pokazać je we własnym UI | Rzeczywista niepusta odpowiedź powiązana z zapytaniem, wybór wyniku i otwarcie właściwego posta/profilu; puste ciało HTTP 200 nadal jest brakiem obsługi |
+| Dalszy publiczny feed i pełny profil | Ustalić kursor lub rzeczywisty mechanizm kolejnej porcji; dodać pobieranie, deduplikację i anulowanie starego widoku | Dwie rzeczywiste porcje z nowymi ID i zgodnym źródłem; ponowne pokazanie tych samych początkowych postów nie zalicza paginacji |
+| Pełne wątki odpowiedzi | Zweryfikować osobny endpoint, natywny widok i dalsze strony; zachować dostępny podgląd osadzony, gdy serwer odmówi osobnego odczytu | Rzeczywista niepusta odpowiedź związana z właściwym postem i rodzicem oraz dalsza strona bez mieszania wątków. Archiwalny podgląd potwierdza tylko osadzone dane, nie dostępność całego endpointu |
+| Publiczny LIVE | Ustalić schemat publicznego pokoju, format mediów i komunikatów; dodać zgodny natywny odtwarzacz i widok stanu transmisji | Rzeczywiste dane aktywnego pokoju, klatki lub zegar audio i aktualizacja UI; osobne sprawdzenie zakończenia transmisji i kontrolowanego ponownego połączenia. Czat/interakcje wymagają oddzielnego potwierdzenia protokołu |
+| QR i trwała własna sesja | Dokończyć weryfikację już zaimplementowanego przepływu na koncie dobrowolnie zalogowanym w RustTok; ewentualne poprawki oprzeć na rzeczywistej odpowiedzi | Użytkownik skanuje i potwierdza QR; zgodny nonce, poprawne account/info, ponowne otwarcie, odnowienie, odmowa i wylogowanie. Sam token lub odtworzony DPAPI nie zalicza loginu |
+| Prywatne odczyty konta | Własna potwierdzona sesja oraz schemat dla spersonalizowanego FYP, Following/Friends, list konta, polubionych i kolekcji; osobne natywne widoki | Odpowiedzi właściwego konta, prawdziwa paginacja i zgodność widocznych elementów; jawna obsługa utraty sesji. Lokalne zakładki pozostają odrębną funkcją |
+| Reakcje, follow i treści użytkownika | Zweryfikowane mutacje like/unlike, follow/unfollow, collect, repost oraz komentarzy/odpowiedzi; stany oczekiwania i błędu w UI | Własna sesja, określony cel i treść testu; potwierdzenie serwera oraz odczyt rezultatu. Błąd sieci nie może powodować ślepego powtórzenia wysyłki ani lokalnego udawania sukcesu |
+| DM i powiadomienia | Zweryfikować schemat historii, zdarzeń, nowych pozycji i stanów odczytania; dodać natywne listy i rozmowy | Rzeczywiste dane własnego konta, prawidłowa kolejność i deduplikacja po ponownym połączeniu. Wysłanie wiadomości wymaga określonego odbiorcy i treści oraz potwierdzenia serwera |
+| Ustawienia konta, prywatność i zgłoszenia | Każdą obsługiwaną operację powiązać z potwierdzonym schematem konta i odpowiedzią; oddzielić ją od lokalnych preferencji odtwarzacza | Odczyt aktualnej wartości i potwierdzony wynik zamierzonej zmiany; brak automatycznych zmian konta podczas testu samego UI |
+| Upload i publikacja oficjalną drogą | Zarejestrować aplikację, uzyskać wymagany dostęp i zakresy, skonfigurować OAuth; dodać wybór pliku, postęp, anulowanie i sprawdzanie statusu | Własna autoryzacja i wybrany materiał; udokumentowany wynik uploadu oraz końcowy status publikacji. Sam wysłany plik nie potwierdza opublikowanego posta; chronione klucze nie trafiają do EXE |
+| Edycja i funkcje lokalnego klienta | Rozwijać lokalną edycję/eksport, wybór jakości i historię bez zależności od sesji; weryfikować pomiary prędkości, a Duet/Stitch i efekty serwisu traktować jako dodatkowe integracje | Testy na lokalnych materiałach i rzeczywiste odtwarzanie/eksport; funkcje serwisu osobno wymagają dostępnego protokołu, materiału i potwierdzonej publikacji |
+
+Każdy adapter powinien najpierw mieć potwierdzony schemat odpowiedzi, potem typowany parser i obsługę błędów, a następnie natywny UI oraz test całego przepływu. Próbki testowe muszą być opisane jako obserwowane albo syntetyczne i pozbawione sekretów. Test kompilacji lub parsera nie zastępuje rzeczywistego wyniku usługi.
+
+Odmowa logowania, limit prób lub żądanie dodatkowej weryfikacji zatrzymują dany przepływ. Brak dostępu nie jest zastępowany WebView, cudzym proxy ani domyślnym sukcesem. [Opis integracji](integration.md) dokumentuje obecne źródła protokołu i granice dostępu, a [raport weryfikacji](validation.md) wiąże zaliczone obserwacje z konkretnym kodem i przebiegiem CI. Oficjalne API jest odrębnym scenariuszem dla funkcji dostępnych zarejestrowanej aplikacji; nie dostarcza automatycznie całego klienta konsumenckiego.

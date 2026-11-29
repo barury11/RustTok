@@ -735,6 +735,7 @@ impl Application {
         self.native_data.profile = None;
         self.native_data.notice.clear();
         self.native_data.comments.clear();
+        self.native_data.reply_thread = None;
         self.native_data.comment_video_id = None;
         self.native_data.comment_cursor = None;
         self.native_data.comments_have_more = false;
@@ -752,6 +753,7 @@ impl Application {
     }
 
     fn reset_media(&mut self) -> Result<()> {
+        self.native_data.reply_thread = None;
         if self.active_source {
             self.player.pause()?;
         }
@@ -798,8 +800,14 @@ impl Application {
         if count != 0 && index >= count {
             return;
         }
-        let cancelled_comments =
-            self.browse_generation.is_some() && self.view.native.panel == NativePanel::Comments;
+        let cancelled_comments = self.browse_generation.is_some()
+            && matches!(
+                self.view.native.panel,
+                NativePanel::Comments | NativePanel::Replies
+            );
+        if cancelled_comments {
+            self.cancel_reply_request();
+        }
         self.import_generation = None;
         self.cache_generation = None;
         self.browse_generation = None;
@@ -818,7 +826,10 @@ impl Application {
         if cancelled_comments {
             self.native_data.detail_notice =
                 "Pobieranie komentarzy przerwano przy zmianie zdjęcia.".into();
-        } else if self.view.native.panel != NativePanel::Comments {
+        } else if !matches!(
+            self.view.native.panel,
+            NativePanel::Comments | NativePanel::Replies
+        ) {
             self.native_data.detail_notice.clear();
         }
         self.photo_generation = Some(self.worker.photo(video, index));
@@ -1011,6 +1022,16 @@ impl Application {
     }
 
     fn refresh_view(&mut self) {
+        let previous_reply_focus = match self.view.focused {
+            Some(UiAction::OpenReplies(row)) => self
+                .view
+                .native
+                .detail_reply_links
+                .get(row)
+                .and_then(Option::as_ref)
+                .map(|link| (row, link.video_id.clone(), link.parent_id.clone())),
+            _ => None,
+        };
         let previous_focus = match self.view.focused {
             Some(UiAction::Select(row)) => self
                 .view
@@ -1088,6 +1109,17 @@ impl Application {
         self.view.volume = self.state.session.volume;
         self.view.muted = self.state.session.muted;
         self.refresh_native_view();
+        if let Some((row, video_id, parent_id)) = previous_reply_focus
+            && self
+                .view
+                .native
+                .detail_reply_links
+                .get(row)
+                .and_then(Option::as_ref)
+                .is_none_or(|link| link.video_id != video_id || link.parent_id != parent_id)
+        {
+            self.view.focused = None;
+        }
         self.view_dirty = false;
     }
 
@@ -1266,6 +1298,10 @@ impl Application {
                 }
             }
             UiAction::ShowComments => {
+                if self.view.native.panel == NativePanel::Replies {
+                    self.back_to_comments();
+                    return Ok(());
+                }
                 if self.play_generation.is_some() || self.photo_generation.is_some() {
                     self.view.status =
                         "Trwa przygotowanie materiału. Komentarze możesz otworzyć za chwilę."
@@ -1299,6 +1335,9 @@ impl Application {
                     self.browse(BrowseRequest::MoreComments { video_id, cursor })?;
                 }
             }
+            UiAction::OpenReplies(row) => self.open_replies(row)?,
+            UiAction::BackToComments => self.back_to_comments(),
+            UiAction::MoreReplies => self.more_replies()?,
             UiAction::CopyLink => {
                 if let Some(url) = self
                     .state
@@ -1310,6 +1349,9 @@ impl Application {
                 }
             }
             UiAction::ShowCapabilities | UiAction::ShowDetails => {
+                if self.view.native.panel == NativePanel::Replies {
+                    self.back_to_comments();
+                }
                 self.view.native.panel = if action == UiAction::ShowCapabilities {
                     NativePanel::Capabilities
                 } else {
@@ -1408,6 +1450,27 @@ impl Application {
                 self.player.set_muted(self.state.session.muted)?;
                 self.view_dirty = true;
             }
+            UiAction::CyclePlaybackRate => {
+                if self.active_source
+                    && self.player.is_ready()
+                    && (self.player.has_video() || self.player.has_audio())
+                {
+                    let next = crate::ui::next_playback_rate(self.view.playback_rate);
+                    self.player.set_playback_rate(next)?;
+                    let actual = self.player.playback_rate();
+                    if !actual.is_finite() || (actual - next).abs() > 0.000_001 {
+                        return Err(fail(
+                            "Silnik nie potwierdził wybranej prędkości odtwarzania.",
+                        ));
+                    }
+                    self.view.playback_rate = next;
+                    self.view.status = format!(
+                        "Prędkość {} • R: zmień prędkość",
+                        crate::ui::format_playback_rate(next)
+                    );
+                    self.view_dirty = true;
+                }
+            }
             UiAction::ToggleBookmark => {
                 let added = self.state.toggle_bookmark();
                 if !added && self.state.bookmarks_only {
@@ -1448,7 +1511,7 @@ impl Application {
                     MessageBoxW(
                         Some(self.hwnd),
                         w!(
-                            "Ctrl+T — publiczne posty TikToka\nCtrl+F — szukaj\nCtrl+O — otwórz pliki / playlistę JSON\nCtrl+L — importuj link\nCtrl+V — importuj link ze schowka\nF5 — odśwież bieżący widok\nSpacja / K — odtwarzaj lub pauza\n↑ / ↓ — poprzedni / następny post\n← / → — zdjęcia karuzeli lub przewinięcie filmu o 5 sekund\nM — wyciszenie\nB — lokalna zakładka\n+ / − — głośność\nTab / Shift+Tab — zmiana kontrolki\nEnter — aktywuj kontrolkę\nEsc — anuluj pobieranie\n\nCały interfejs jest natywny. Logowanie QR znajduje się w oknie Konto; odpowiedź serwisu określa jego dostępność. Aktualny zakres funkcji znajduje się w panelu Możliwości."
+                            "Ctrl+T — publiczne posty TikToka\nCtrl+F — szukaj\nCtrl+O — otwórz pliki / playlistę JSON\nCtrl+L — importuj link\nCtrl+V — importuj link ze schowka\nF5 — odśwież bieżący widok\nSpacja / K — odtwarzaj lub pauza\n↑ / ↓ — poprzedni / następny post\n← / → — zdjęcia karuzeli lub przewinięcie filmu o 5 sekund\nM — wyciszenie\nR — prędkość: 0,5× / 1× / 1,5× / 2×\nB — lokalna zakładka\n+ / − — głośność\nTab / Shift+Tab — zmiana kontrolki\nEnter — aktywuj kontrolkę\nEsc — anuluj pobieranie\n\nCały interfejs jest natywny. Logowanie QR znajduje się w oknie Konto; odpowiedź serwisu określa jego dostępność. Aktualny zakres funkcji znajduje się w panelu Możliwości."
                         ),
                         w!("Skróty i możliwości — RustTok"),
                         MB_OK | MB_ICONINFORMATION,
@@ -1536,6 +1599,10 @@ impl Application {
                 }
             }
             0x4d if !repeated => self.action(UiAction::ToggleMute)?,
+            0x52 if !repeated => self.action(UiAction::CyclePlaybackRate)?,
+            0x08 if !repeated && self.view.native.panel == NativePanel::Replies => {
+                self.action(UiAction::BackToComments)?
+            }
             0x42 if !repeated => self.action(UiAction::ToggleBookmark)?,
             0xbb | 0x6b => self.action(UiAction::Volume(self.state.session.volume + 0.05))?,
             0xbd | 0x6d => self.action(UiAction::Volume(self.state.session.volume - 0.05))?,
@@ -1583,6 +1650,7 @@ impl Application {
                 self.browse_generation = None;
                 self.play_generation = None;
                 self.photo_generation = None;
+                self.cancel_reply_request();
                 self.native_data.detail_notice = "Anulowano pobieranie.".into();
                 self.view.is_loading = self.active_source && !self.player.is_ready();
                 self.view.status = "Anulowano import / pobieranie.".into();
@@ -1704,8 +1772,16 @@ impl Application {
                         }
                         return Ok(());
                     }
-                    if self.player.is_ready() && self.wants_play && !self.minimized {
-                        self.player.play()?;
+                    if self.player.is_ready() {
+                        let actual = self.player.playback_rate();
+                        if !actual.is_finite()
+                            || (actual - self.view.playback_rate).abs() > 0.000_001
+                        {
+                            self.player.set_playback_rate(self.view.playback_rate)?;
+                        }
+                        if self.wants_play && !self.minimized && self.player.is_paused() {
+                            self.player.play()?;
+                        }
                     }
                     if self.view.photo.is_some() {
                         self.view.audio_loading = !self.player.is_ready();
@@ -1791,6 +1867,9 @@ impl Application {
                                     if self.options.smoke {
                                         return Err(fail(error));
                                     }
+                                    if matches!(request, BrowseRequest::Replies { .. }) {
+                                        self.cancel_reply_request();
+                                    }
                                     self.native_data.detail_notice = error.clone();
                                     self.view.status = error;
                                     self.view.is_loading =
@@ -1862,7 +1941,10 @@ impl Application {
                                         index + 1,
                                         count
                                     );
-                                    if self.view.native.panel != NativePanel::Comments {
+                                    if !matches!(
+                                        self.view.native.panel,
+                                        NativePanel::Comments | NativePanel::Replies
+                                    ) {
                                         self.native_data.detail_notice.clear();
                                     }
                                     self.start_photo_audio()?;

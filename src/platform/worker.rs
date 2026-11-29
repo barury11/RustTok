@@ -1318,6 +1318,40 @@ mod tests {
     }
 
     #[test]
+    fn reply_requests_keep_thread_identity_without_cancelling_playback() {
+        let mut worker = queued_worker();
+        let playing = worker.prepare(video(1), Vec::new());
+        let playing_cancel = Arc::clone(&worker.stream_cancel);
+        let request = BrowseRequest::Replies {
+            video_id: "6718335390845095173".into(),
+            parent_id: "7625100944061334303".into(),
+            cursor: "20".into(),
+        };
+        let replies = worker.browse(request.clone());
+        assert_ne!(playing, replies);
+        assert!(!playing_cancel.load(Ordering::Acquire));
+        let control = worker.shared.queue.lock().unwrap();
+        let pending = control.pending.as_ref().unwrap();
+        assert_eq!(pending.generation, replies);
+        assert!(matches!(&pending.task, Task::Browse(actual) if actual == &request));
+        drop(control);
+        assert_eq!(
+            worker
+                .transfers
+                .queue
+                .lock()
+                .unwrap()
+                .pending
+                .as_ref()
+                .unwrap()
+                .generation,
+            playing
+        );
+        worker.cancel();
+        assert!(!playing_cancel.load(Ordering::Acquire));
+    }
+
+    #[test]
     fn slide_and_comment_requests_preserve_soundtrack_until_post_change() {
         let mut worker = queued_worker();
         let mut post = video(1);

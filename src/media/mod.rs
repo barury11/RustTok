@@ -281,8 +281,8 @@ impl MediaPlayer {
         unsafe { self.engine.SetVolume(volume.clamp(0.0, 1.0)) }
     }
 
-    /// Changes the current source's playback rate. The UI reapplies its chosen
-    /// rate after a newly loaded source becomes ready.
+    /// Changes the current and default playback rate. The UI reapplies its
+    /// chosen rate after a newly loaded source becomes ready.
     pub fn set_playback_rate(&self, rate: f64) -> Result<()> {
         if !rate.is_finite() || !(0.5..=2.0).contains(&rate) {
             return Err(Error::new(
@@ -290,9 +290,25 @@ impl MediaPlayer {
                 "Playback rate must be finite and between 0.5 and 2.0.",
             ));
         }
-        // SAFETY: The live engine receives a finite, positive supported UI
-        // rate. Any source/decoder refusal is returned to the caller.
-        unsafe { self.engine.SetPlaybackRate(rate) }
+        // The Windows playback smoke observed a current-rate reset during
+        // asynchronous Play. Updating the default as well preserves the chosen
+        // rate while the engine finishes preparing its playback pipeline.
+        // SAFETY: The engine is live and the requested rate is finite and
+        // positive. On failure, previously returned engine values are restored
+        // best-effort, and the original rejection remains visible to the caller.
+        unsafe {
+            let previous_default = self.engine.GetDefaultPlaybackRate();
+            let previous_current = self.engine.GetPlaybackRate();
+            let result = self
+                .engine
+                .SetDefaultPlaybackRate(rate)
+                .and_then(|()| self.engine.SetPlaybackRate(rate));
+            if result.is_err() {
+                let _ = self.engine.SetDefaultPlaybackRate(previous_default);
+                let _ = self.engine.SetPlaybackRate(previous_current);
+            }
+            result
+        }
     }
 
     pub fn playback_rate(&self) -> f64 {

@@ -20,16 +20,182 @@ pub(super) struct NativeData {
     pub comment_video_id: Option<String>,
     pub comment_cursor: Option<String>,
     pub comments_have_more: bool,
+    pub reply_thread: Option<ReplyThread>,
     pub detail_notice: String,
     pub notice: String,
 }
 
+pub(super) struct ReplyThread {
+    video_id: String,
+    parent: Comment,
+    replies: Vec<Comment>,
+    cursor: Option<String>,
+    has_more: bool,
+    requested_cursor: Option<String>,
+    comments_offset: usize,
+    comments_notice: String,
+}
+
+impl ReplyThread {
+    fn accept_page(
+        &mut self,
+        video_id: &str,
+        parent_id: &str,
+        cursor: &str,
+        page: BrowseResult,
+    ) -> std::result::Result<String, String> {
+        if self.video_id != video_id
+            || self.parent.id != parent_id
+            || self.requested_cursor.as_deref() != Some(cursor)
+            || page.reply_parent_id.as_deref() != Some(parent_id)
+            || page.comments.iter().any(|reply| {
+                reply.parent_id.as_deref() != Some(parent_id) || !reply.embedded_replies.is_empty()
+            })
+        {
+            return Err("Odpowiedź nie odpowiada otwartemu wątkowi komentarza.".into());
+        }
+        let mut indexes: BTreeMap<_, _> = self
+            .replies
+            .iter()
+            .enumerate()
+            .map(|(index, reply)| (reply.id.clone(), index))
+            .collect();
+        let mut added = 0;
+        for reply in page.comments {
+            if let Some(&index) = indexes.get(&reply.id) {
+                self.replies[index] = reply;
+            } else if self.replies.len() < 1000 {
+                indexes.insert(reply.id.clone(), self.replies.len());
+                self.replies.push(reply);
+                added += 1;
+            }
+        }
+        self.has_more = page.has_more == Some(true)
+            && page.cursor.is_some()
+            && page.cursor.as_deref() != Some(cursor)
+            && (cursor == "0" || added > 0)
+            && self.replies.len() < 1000;
+        self.cursor = page.cursor;
+        self.requested_cursor = None;
+        Ok(if self.replies.len() == 1000 {
+            "Osiągnięto limit 1000 odpowiedzi w pamięci.".into()
+        } else if cursor != "0" && added == 0 {
+            "Serwis nie zwrócił nowych odpowiedzi. Dalsze pobieranie wstrzymano.".into()
+        } else {
+            page.notice
+        })
+    }
+}
+
 impl Application {
+    pub(super) fn open_replies(&mut self, row: usize) -> Result<()> {
+        if self.view.native.panel != NativePanel::Comments {
+            return Ok(());
+        }
+        if self.play_generation.is_some() || self.photo_generation.is_some() {
+            self.view.status =
+                "Trwa przygotowanie materiału. Odpowiedzi możesz otworzyć za chwilę.".into();
+            self.dirty = true;
+            return Ok(());
+        }
+        let Some(link) = self
+            .view
+            .native
+            .detail_reply_links
+            .get(row)
+            .and_then(Option::as_ref)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        if self
+            .state
+            .current()
+            .is_none_or(|video| video.id != link.video_id)
+            || self.native_data.comment_video_id.as_deref() != Some(link.video_id.as_str())
+        {
+            return Ok(());
+        }
+        let Some(mut parent) = self
+            .native_data
+            .comments
+            .iter()
+            .find(|comment| comment.id == link.parent_id && comment.parent_id.is_none())
+            .cloned()
+        else {
+            return Ok(());
+        };
+        let replies = std::mem::take(&mut parent.embedded_replies);
+        self.native_data.reply_thread = Some(ReplyThread {
+            video_id: link.video_id.clone(),
+            parent,
+            replies,
+            cursor: None,
+            has_more: false,
+            requested_cursor: None,
+            comments_offset: self.view.native.detail_offset,
+            comments_notice: if self.browse_generation.is_some() {
+                "Pobieranie komentarzy przerwano przy otwarciu wątku.".into()
+            } else {
+                self.native_data.detail_notice.clone()
+            },
+        });
+        self.view.focused = Some(UiAction::BackToComments);
+        self.browse(BrowseRequest::Replies {
+            video_id: link.video_id,
+            parent_id: link.parent_id,
+            cursor: "0".into(),
+        })
+    }
+
+    pub(super) fn back_to_comments(&mut self) {
+        let Some(thread) = self.native_data.reply_thread.take() else {
+            return;
+        };
+        if self.browse_generation.take().is_some() {
+            // Image navigation may already have reused the control queue.
+            // Returning from the thread must only cancel its own browse job.
+            self.worker.cancel();
+        }
+        self.view.native.panel = NativePanel::Comments;
+        self.view.native.detail_offset = thread.comments_offset;
+        self.native_data.detail_notice = thread.comments_notice;
+        self.view.focused = Some(UiAction::ShowComments);
+        self.view_dirty = true;
+        self.dirty = true;
+    }
+
+    pub(super) fn more_replies(&mut self) -> Result<()> {
+        if self.view.native.panel != NativePanel::Replies || self.browse_generation.is_some() {
+            return Ok(());
+        }
+        if let Some(thread) = &self.native_data.reply_thread
+            && thread.has_more
+            && let Some(cursor) = &thread.cursor
+        {
+            self.browse(BrowseRequest::Replies {
+                video_id: thread.video_id.clone(),
+                parent_id: thread.parent.id.clone(),
+                cursor: cursor.clone(),
+            })?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn cancel_reply_request(&mut self) {
+        if let Some(thread) = &mut self.native_data.reply_thread {
+            thread.requested_cursor = None;
+            thread.has_more = false;
+        }
+    }
+
     pub(super) fn browse(&mut self, request: BrowseRequest) -> Result<()> {
         request.url().map_err(|error| fail(error.to_string()))?;
         if matches!(
             request,
-            BrowseRequest::Comments { .. } | BrowseRequest::MoreComments { .. }
+            BrowseRequest::Comments { .. }
+                | BrowseRequest::MoreComments { .. }
+                | BrowseRequest::Replies { .. }
         ) && (self.play_generation.is_some() || self.photo_generation.is_some())
         {
             self.view.status =
@@ -38,14 +204,38 @@ impl Application {
             return Ok(());
         }
         self.cancel_slider_drag();
-        let more_comments = matches!(request, BrowseRequest::MoreComments { .. });
+        let more_comments = matches!(request, BrowseRequest::MoreComments { .. })
+            || matches!(&request, BrowseRequest::Replies { cursor, .. } if cursor != "0");
         self.import_generation = None;
         self.cache_generation = None;
         self.play_generation = None;
         self.native_data.detail_notice.clear();
-        if let BrowseRequest::Comments { video_id } | BrowseRequest::MoreComments { video_id, .. } =
-            &request
+        if let BrowseRequest::Replies {
+            video_id,
+            parent_id,
+            cursor,
+        } = &request
         {
+            let Some(thread) = &mut self.native_data.reply_thread else {
+                return Ok(());
+            };
+            if self
+                .state
+                .current()
+                .is_none_or(|video| &video.id != video_id)
+                || &thread.video_id != video_id
+                || &thread.parent.id != parent_id
+                || (cursor != "0" && thread.cursor.as_ref() != Some(cursor))
+            {
+                return Ok(());
+            }
+            thread.requested_cursor = Some(cursor.clone());
+            self.view.native.panel = NativePanel::Replies;
+            self.native_data.detail_notice = "Pobieranie publicznych odpowiedzi…".into();
+        } else if let BrowseRequest::Comments { video_id }
+        | BrowseRequest::MoreComments { video_id, .. } = &request
+        {
+            self.native_data.reply_thread = None;
             if matches!(&request, BrowseRequest::Comments { .. }) {
                 self.native_data.comments.clear();
                 self.native_data.comment_cursor = None;
@@ -91,9 +281,39 @@ impl Application {
         request: BrowseRequest,
         page: BrowseResult,
     ) -> Result<()> {
-        let more_comments = matches!(request, BrowseRequest::MoreComments { .. });
-        if let BrowseRequest::Comments { video_id } | BrowseRequest::MoreComments { video_id, .. } =
-            request
+        let more_comments = matches!(request, BrowseRequest::MoreComments { .. })
+            || matches!(&request, BrowseRequest::Replies { cursor, .. } if cursor != "0");
+        if let BrowseRequest::Replies {
+            video_id,
+            parent_id,
+            cursor,
+        } = &request
+        {
+            if self
+                .state
+                .current()
+                .is_none_or(|video| &video.id != video_id)
+                || self.view.native.panel != NativePanel::Replies
+            {
+                return Ok(());
+            }
+            let Some(thread) = &mut self.native_data.reply_thread else {
+                return Ok(());
+            };
+            match thread.accept_page(video_id, parent_id, cursor, page) {
+                Ok(notice) => {
+                    self.native_data.detail_notice = notice;
+                    self.view.status = format!("Pobrano odpowiedzi: {}.", thread.replies.len());
+                }
+                Err(error) => {
+                    thread.requested_cursor = None;
+                    thread.has_more = false;
+                    self.native_data.detail_notice = error.clone();
+                    self.view.status = error;
+                }
+            }
+        } else if let BrowseRequest::Comments { video_id }
+        | BrowseRequest::MoreComments { video_id, .. } = request
         {
             if self
                 .state
@@ -106,19 +326,39 @@ impl Application {
                     .iter()
                     .map(|comment| comment.id.clone())
                     .collect();
-                self.native_data.comments.extend(
-                    page.comments
-                        .into_iter()
-                        .filter(|comment| seen.insert(comment.id.clone())),
-                );
-                self.native_data.comments.truncate(1000);
+                let mut count = self
+                    .native_data
+                    .comments
+                    .iter()
+                    .map(|comment| 1 + comment.embedded_replies.len())
+                    .sum::<usize>();
+                let mut limited = false;
+                for comment in page.comments {
+                    if seen.contains(&comment.id) {
+                        continue;
+                    }
+                    let records = 1 + comment.embedded_replies.len();
+                    if count + records > 1000 {
+                        limited = true;
+                        break;
+                    }
+                    count += records;
+                    seen.insert(comment.id.clone());
+                    self.native_data.comments.push(comment);
+                }
                 self.native_data.comment_video_id = Some(video_id);
                 self.native_data.comments_have_more = page.has_more == Some(true)
                     && page.cursor.is_some()
                     && page.cursor != self.native_data.comment_cursor
-                    && self.native_data.comments.len() < 1000;
+                    && count < 1000
+                    && !limited;
                 self.native_data.comment_cursor = page.cursor;
-                self.native_data.detail_notice = page.notice;
+                self.native_data.detail_notice = if limited || count == 1000 {
+                    "Osiągnięto limit bufora komentarzy i osadzonych odpowiedzi (1000 rekordów)."
+                        .into()
+                } else {
+                    page.notice
+                };
                 self.view.native.panel = NativePanel::Comments;
                 self.view.status =
                     format!("Pobrano komentarze: {}.", self.native_data.comments.len());
@@ -191,6 +431,7 @@ impl Application {
         self.browse_generation = None;
         self.play_generation = None;
         self.photo_generation = None;
+        self.native_data.reply_thread = None;
         self.state.result_keys = None;
         self.state.bookmarks_only = saved;
         self.native_data.request = None;
@@ -253,6 +494,29 @@ impl Application {
             self.native_data.request.is_some() || self.view.photo.is_some();
         self.view.native.can_more_comments =
             self.native_data.comments_have_more && self.browse_generation.is_none();
+        self.view.native.can_more_replies = self
+            .native_data
+            .reply_thread
+            .as_ref()
+            .is_some_and(|thread| thread.has_more && thread.requested_cursor.is_none())
+            && self.browse_generation.is_none();
+        self.view.native.reply_context = self
+            .native_data
+            .reply_thread
+            .as_ref()
+            .filter(|_| self.view.native.panel == NativePanel::Replies)
+            .map(|thread| crate::ui::ReplyLink {
+                video_id: thread.video_id.clone(),
+                parent_id: thread.parent.id.clone(),
+                author: thread
+                    .parent
+                    .author_handle
+                    .as_deref()
+                    .unwrap_or(&thread.parent.author)
+                    .chars()
+                    .take(80)
+                    .collect(),
+            });
         let (heading, subtitle) = match &self.native_data.request {
             Some(BrowseRequest::Discover) => (
                 "Odkrywaj".into(),
@@ -288,6 +552,7 @@ impl Application {
         // Borrow source paragraphs rather than copying all fetched comments on
         // each media notification. The renderer caches a bounded measured prefix.
         let mut lines: Vec<Cow<'_, str>> = Vec::new();
+        let mut reply_links = BTreeMap::new();
         match self.view.native.panel {
             NativePanel::Capabilities => {
                 self.view.native.detail_title = "Możliwości klienta".into();
@@ -295,6 +560,7 @@ impl Application {
                     "Interfejs, HTTPS, stan i sterowanie: Rust. Grafika: Direct2D / Direct3D. Odtwarzanie: Media Foundation.",
                     "Publiczne filmy: bezpośrednie HTTPS i odtwarzanie w trakcie pobierania, gdy format MP4 na to pozwala. W pozostałych przypadkach najpierw pobierany jest cały plik.",
                     "Karuzele zdjęć: natywne dekodowanie, przyciski ← / → i osobne sterowanie dźwiękiem. Dostępność zależy od publicznych adresów obrazów i muzyki.",
+                    "Prędkość filmu i dźwięku: 0,5×, 1×, 1,5× lub 2×. Przycisk prędkości i klawisz R zachowują wybór przy zmianie źródła w bieżącej sesji.",
                     "Odkrywaj: początkowy publiczny zestaw. Nie jest to potwierdzony spersonalizowany feed konta ani nieskończona lista.",
                     "Profil: publiczne dane. Lista filmów i komentarze zależą od danych udostępnionych przez serwis.",
                     "Wyszukiwanie jest próbą odczytu publicznej odpowiedzi. Brak obsługi w odpowiedzi jest komunikowany jako niedostępność.",
@@ -323,9 +589,100 @@ impl Application {
                     if let Some(likes) = comment.likes {
                         lines.push(format!("Polubienia: {likes}").into());
                     }
+                    if (comment.reply_count.is_some_and(|count| count > 0)
+                        || !comment.embedded_replies.is_empty())
+                        && let Some(video_id) = self
+                            .native_data
+                            .comment_video_id
+                            .as_ref()
+                            .filter(|id| current.is_some_and(|video| &video.id == *id))
+                    {
+                        reply_links.insert(
+                            lines.len(),
+                            crate::ui::ReplyLink {
+                                video_id: video_id.clone(),
+                                parent_id: comment.id.clone(),
+                                author: comment
+                                    .author_handle
+                                    .as_deref()
+                                    .unwrap_or(&comment.author)
+                                    .chars()
+                                    .take(80)
+                                    .collect(),
+                            },
+                        );
+                        let preview = comment.embedded_replies.len();
+                        lines.push(
+                            match comment.reply_count {
+                                Some(count) if count >= preview as u64 => {
+                                    format!("Odpowiedzi: {count}")
+                                }
+                                Some(count) => format!("Odpowiedzi: {count} • podgląd: {preview}"),
+                                None => format!("Zobacz odpowiedzi • podgląd: {preview}"),
+                            }
+                            .into(),
+                        );
+                    }
                 }
                 if lines.is_empty() {
                     lines.push("Odpowiedź nie zawiera komentarzy.".into());
+                }
+            }
+            NativePanel::Replies => {
+                self.view.native.detail_title = "Wątek komentarza".into();
+                if let Some(thread) = &self.native_data.reply_thread {
+                    lines.push(
+                        format!(
+                            "Komentarz @{}",
+                            thread
+                                .parent
+                                .author_handle
+                                .as_deref()
+                                .unwrap_or(&thread.parent.author)
+                        )
+                        .into(),
+                    );
+                    lines.push(thread.parent.text.as_str().into());
+                    if let Some(likes) = thread.parent.likes {
+                        lines.push(format!("Polubienia komentarza: {likes}").into());
+                    }
+                    if !self.native_data.detail_notice.is_empty() {
+                        lines.push(self.native_data.detail_notice.as_str().into());
+                    }
+                    if thread.replies.is_empty() {
+                        lines.push("Brak odpowiedzi udostępnionych w otrzymanych danych.".into());
+                    }
+                    let targets: BTreeMap<_, _> = thread
+                        .replies
+                        .iter()
+                        .map(|reply| (reply.id.as_str(), reply))
+                        .collect();
+                    for reply in &thread.replies {
+                        lines.push(
+                            format!(
+                                "↳ @{}",
+                                reply.author_handle.as_deref().unwrap_or(&reply.author)
+                            )
+                            .into(),
+                        );
+                        if let Some(target) = reply
+                            .reply_to_id
+                            .as_deref()
+                            .and_then(|id| targets.get(id).copied())
+                        {
+                            lines.push(
+                                format!(
+                                    "Do @{}",
+                                    target.author_handle.as_deref().unwrap_or(&target.author)
+                                )
+                                .into(),
+                            );
+                        }
+                        lines.push(reply.text.as_str().into());
+                        if let Some(likes) = reply.likes {
+                            lines.push(format!("Polubienia: {likes}").into());
+                        }
+                    }
                 }
             }
             NativePanel::Details => {
@@ -401,9 +758,16 @@ impl Application {
                     if self.view.native.detail_lines != rows {
                         self.view.native.detail_lines = rows.to_vec();
                     }
+                    self.view.native.detail_reply_links = self
+                        .renderer
+                        .detail_row_sources()
+                        .iter()
+                        .map(|source| source.and_then(|source| reply_links.get(&source)).cloned())
+                        .collect();
                 }
                 Err(error) => {
                     self.view.native.detail_lines = vec!["Nie można ułożyć szczegółów.".into()];
+                    self.view.native.detail_reply_links.clear();
                     self.view.status = format!("Błąd układu tekstu: {error}");
                 }
             }
@@ -411,6 +775,7 @@ impl Application {
             // No detail rows are visible at this size. A resize marks the view
             // dirty and reflows the original source when the panel fits again.
             self.view.native.detail_lines.clear();
+            self.view.native.detail_reply_links.clear();
         }
         self.view.native.detail_offset = self.view.native.detail_offset.min(
             self.view
@@ -419,5 +784,139 @@ impl Application {
                 .len()
                 .saturating_sub(layout.detail_rows.len().max(1)),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply(id: &str, text: &str) -> Comment {
+        Comment {
+            id: id.into(),
+            parent_id: Some("parent".into()),
+            text: text.into(),
+            ..Comment::default()
+        }
+    }
+
+    fn thread() -> ReplyThread {
+        ReplyThread {
+            video_id: "video".into(),
+            parent: Comment {
+                id: "parent".into(),
+                text: "Actual parent".into(),
+                ..Comment::default()
+            },
+            replies: vec![reply("preview", "Embedded preview")],
+            cursor: None,
+            has_more: false,
+            requested_cursor: Some("0".into()),
+            comments_offset: 17,
+            comments_notice: "Original notice".into(),
+        }
+    }
+
+    fn page(comments: Vec<Comment>, cursor: &str) -> BrowseResult {
+        BrowseResult {
+            comments,
+            cursor: Some(cursor.into()),
+            has_more: Some(true),
+            reply_parent_id: Some("parent".into()),
+            ..BrowseResult::default()
+        }
+    }
+
+    #[test]
+    fn reply_pages_merge_embedded_preview_and_stop_later_cursor_without_new_ids() {
+        let mut thread = thread();
+        thread
+            .accept_page(
+                "video",
+                "parent",
+                "0",
+                page(vec![reply("preview", "Fresh preview")], "1"),
+            )
+            .unwrap();
+        assert_eq!(thread.replies.len(), 1);
+        assert_eq!(thread.replies[0].text, "Fresh preview");
+        assert!(
+            thread.has_more,
+            "the first endpoint page may repeat its embedded preview"
+        );
+        assert_eq!(thread.cursor.as_deref(), Some("1"));
+        thread.requested_cursor = Some("1".into());
+        thread
+            .accept_page(
+                "video",
+                "parent",
+                "1",
+                page(vec![reply("second", "Second reply")], "2"),
+            )
+            .unwrap();
+        assert_eq!(thread.replies.len(), 2);
+        assert!(thread.has_more);
+        thread.requested_cursor = Some("2".into());
+        let notice = thread
+            .accept_page(
+                "video",
+                "parent",
+                "2",
+                page(vec![reply("second", "Updated reply")], "3"),
+            )
+            .unwrap();
+        assert_eq!(thread.replies.len(), 2);
+        assert!(!thread.has_more);
+        assert!(thread.requested_cursor.is_none());
+        assert!(notice.contains("nie zwrócił nowych"));
+        assert_eq!(thread.comments_offset, 17);
+        assert_eq!(thread.comments_notice, "Original notice");
+    }
+
+    #[test]
+    fn reply_page_binding_rejects_stale_context_without_replacing_embedded_data() {
+        for invalid in 0..6 {
+            let mut thread = thread();
+            let mut page = page(vec![reply("new", "New reply")], "1");
+            let (mut video_id, mut parent_id, mut cursor) = ("video", "parent", "0");
+            match invalid {
+                0 => video_id = "another-video",
+                1 => parent_id = "another-parent",
+                2 => cursor = "99",
+                3 => page.reply_parent_id = Some("another-parent".into()),
+                4 => page.comments[0].parent_id = Some("another-parent".into()),
+                _ => page.comments[0]
+                    .embedded_replies
+                    .push(reply("nested", "Nested")),
+            }
+            assert!(
+                thread
+                    .accept_page(video_id, parent_id, cursor, page)
+                    .is_err()
+            );
+            assert_eq!(thread.replies, vec![reply("preview", "Embedded preview")]);
+            assert_eq!(thread.requested_cursor.as_deref(), Some("0"));
+            assert!(thread.cursor.is_none());
+        }
+    }
+
+    #[test]
+    fn reply_buffer_stops_at_record_limit_without_enabling_more_pages() {
+        let mut thread = thread();
+        thread.replies = (0..999)
+            .map(|index| reply(&index.to_string(), "Text"))
+            .collect();
+        let notice = thread
+            .accept_page(
+                "video",
+                "parent",
+                "0",
+                page(vec![reply("999", "Last"), reply("1000", "Over limit")], "2"),
+            )
+            .unwrap();
+        assert_eq!(thread.replies.len(), 1000);
+        assert_eq!(thread.replies.last().unwrap().id, "999");
+        assert!(notice.contains("1000"));
+        assert!(!thread.has_more);
     }
 }

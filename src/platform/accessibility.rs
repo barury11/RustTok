@@ -42,7 +42,7 @@ use windows::{
     },
 };
 
-use crate::ui::{Layout, Rect, UiAction, UiSnapshot};
+use crate::ui::{Layout, NativePanel, Rect, UiAction, UiSnapshot};
 
 pub const ACCESSIBILITY_ACTION_MESSAGE: u32 = WM_APP + 4;
 pub const ACCESSIBILITY_FOCUS_MESSAGE: u32 = WM_APP + 5;
@@ -52,6 +52,8 @@ const VOLUME_BASE: usize = 2_000_000;
 const SEEK_ID: usize = 11;
 const VOLUME_ID: usize = 12;
 const TEXT_BASE: usize = 3_000_000;
+const REPLY_BASE: usize = 4_000_000;
+const REPLY_LAST: usize = REPLY_BASE + 2047;
 
 /// Decodes the integer-only messages sent by the providers. Sliders encode a
 /// fraction in thousandths; no allocation or pointer crosses the message queue.
@@ -84,9 +86,13 @@ pub fn action_from_id(id: usize) -> Option<UiAction> {
         112 => Some(UiAction::Account),
         113 => Some(UiAction::PhotoPrevious),
         114 => Some(UiAction::PhotoNext),
+        115 => Some(UiAction::CyclePlaybackRate),
+        116 => Some(UiAction::BackToComments),
+        117 => Some(UiAction::MoreReplies),
         ROW_BASE..SEEK_BASE => Some(UiAction::Select(id - ROW_BASE)),
         SEEK_BASE..=1_001_000 => Some(UiAction::Seek((id - SEEK_BASE) as f32 / 1000.0)),
         VOLUME_BASE..=2_001_000 => Some(UiAction::Volume((id - VOLUME_BASE) as f32 / 1000.0)),
+        REPLY_BASE..=REPLY_LAST => Some(UiAction::OpenReplies(id - REPLY_BASE)),
         _ => None,
     }
 }
@@ -121,6 +127,11 @@ fn id_from_action(action: UiAction) -> usize {
         UiAction::Account => 112,
         UiAction::PhotoPrevious => 113,
         UiAction::PhotoNext => 114,
+        UiAction::CyclePlaybackRate => 115,
+        UiAction::BackToComments => 116,
+        UiAction::MoreReplies => 117,
+        UiAction::OpenReplies(index) if index <= REPLY_LAST - REPLY_BASE => REPLY_BASE + index,
+        UiAction::OpenReplies(_) => usize::MAX,
     }
 }
 
@@ -142,6 +153,18 @@ fn action_name(action: UiAction, view: &UiSnapshot) -> String {
         UiAction::DetailsUp => "Przewiń szczegóły w górę",
         UiAction::DetailsDown => "Przewiń szczegóły w dół",
         UiAction::MoreComments => "Załaduj więcej komentarzy",
+        UiAction::BackToComments => "Powrót do komentarzy",
+        UiAction::MoreReplies => "Załaduj więcej odpowiedzi",
+        UiAction::OpenReplies(index) => {
+            return view
+                .native
+                .detail_reply_links
+                .get(index)
+                .and_then(Option::as_ref)
+                .map_or_else(String::new, |link| {
+                    format!("Otwórz odpowiedzi do komentarza @{}", link.author)
+                });
+        }
         UiAction::OpenFile => "Otwórz plik",
         UiAction::ImportUrl => "Importuj link",
         UiAction::Previous => "Poprzedni film",
@@ -159,6 +182,13 @@ fn action_name(action: UiAction, view: &UiSnapshot) -> String {
             } else {
                 "Wycisz"
             }
+        }
+        UiAction::CyclePlaybackRate => {
+            return format!(
+                "Prędkość odtwarzania: {}. Zmień na {}",
+                crate::ui::format_playback_rate(view.playback_rate),
+                crate::ui::format_playback_rate(crate::ui::next_playback_rate(view.playback_rate))
+            );
         }
         UiAction::ToggleBookmark => {
             if view.bookmarked {
@@ -187,12 +217,14 @@ fn accelerator(action: UiAction) -> &'static str {
         UiAction::Next => "Down",
         UiAction::TogglePlayback => "Space",
         UiAction::ToggleMute => "M",
+        UiAction::CyclePlaybackRate => "R",
         UiAction::ToggleBookmark => "B",
         UiAction::ShowHelp => "F1",
         UiAction::Seek(_) => "Left;Right",
         UiAction::Volume(_) => "+;-",
         UiAction::PhotoPrevious => "Left",
         UiAction::PhotoNext => "Right",
+        UiAction::BackToComments => "Backspace",
         _ => "",
     }
 }
@@ -894,9 +926,21 @@ impl AccessibleWindow {
                         UiAction::Select(index) => {
                             view.entries.get(index).map(|entry| entry.identity.clone())
                         }
+                        UiAction::OpenReplies(index) => view
+                            .native
+                            .detail_reply_links
+                            .get(index)
+                            .and_then(Option::as_ref)
+                            .map(|link| format!("{}:{}", link.video_id, link.parent_id)),
+                        UiAction::BackToComments | UiAction::MoreReplies => view
+                            .native
+                            .reply_context
+                            .as_ref()
+                            .map(|link| format!("{}:{}", link.video_id, link.parent_id)),
                         UiAction::PhotoPrevious
                         | UiAction::PhotoNext
                         | UiAction::TogglePlayback
+                        | UiAction::CyclePlaybackRate
                         | UiAction::ToggleMute => {
                             view.photo.as_ref().map(|photo| photo.post_identity.clone())
                         }
@@ -1025,6 +1069,11 @@ impl AccessibleWindow {
                     ),
                 ),
             ] {
+                if id == TEXT_BASE && view.native.panel == NativePanel::Replies {
+                    // The author rectangle contains the native Back button in
+                    // a thread; do not expose text that is no longer drawn.
+                    continue;
+                }
                 children.push(Element {
                     id,
                     revision: 0,
@@ -1043,6 +1092,17 @@ impl AccessibleWindow {
                 .zip(view.native.detail_lines.iter().skip(offset))
                 .enumerate()
             {
+                if view.native.panel == NativePanel::Comments
+                    && view
+                        .native
+                        .detail_reply_links
+                        .get(offset + index)
+                        .is_some_and(Option::is_some)
+                {
+                    // The fragment is already exposed as a named native
+                    // button, with the actual comment's semantic identity.
+                    continue;
+                }
                 children.push(Element {
                     id: TEXT_BASE + 3 + offset + index,
                     revision: 0,
@@ -1174,6 +1234,15 @@ mod tests {
             Some(UiAction::Volume(1.0))
         );
         assert_eq!(action_from_id(SEEK_BASE + 1001), None);
+        assert_eq!(
+            action_from_id(REPLY_BASE + 2047),
+            Some(UiAction::OpenReplies(2047))
+        );
+        assert_eq!(action_from_id(REPLY_LAST + 1), None);
+        assert_eq!(
+            id_from_action(UiAction::OpenReplies(usize::MAX)),
+            usize::MAX
+        );
         assert_eq!(action_from_id(usize::MAX), None);
         for action in [
             UiAction::Discover,
@@ -1191,6 +1260,9 @@ mod tests {
             UiAction::Account,
             UiAction::PhotoPrevious,
             UiAction::PhotoNext,
+            UiAction::CyclePlaybackRate,
+            UiAction::BackToComments,
+            UiAction::MoreReplies,
         ] {
             let id = id_from_action(action);
             assert!(id < ROW_BASE);
@@ -1428,15 +1500,101 @@ mod tests {
         };
         let seek = revision(SEEK_ID);
         let play = revision(id_from_action(UiAction::TogglePlayback));
+        let rate = revision(id_from_action(UiAction::CyclePlaybackRate));
         view.photo.as_mut().unwrap().index = 1;
         view.current_time = 1.2;
+        view.playback_rate = 1.5;
         accessible.update(&view, &layout);
         assert!(accessible.validate_action(UiAction::Seek(0.5), seek));
         assert!(accessible.validate_action(UiAction::TogglePlayback, play));
+        assert!(accessible.validate_action(UiAction::CyclePlaybackRate, rate));
+        assert!(action_name(UiAction::CyclePlaybackRate, &view).contains("1,5×"));
         view.photo.as_mut().unwrap().post_identity = "photo-b".into();
         accessible.update(&view, &layout);
         assert!(!accessible.validate_action(UiAction::Seek(0.5), seek));
         assert!(!accessible.validate_action(UiAction::TogglePlayback, play));
+        assert!(!accessible.validate_action(UiAction::CyclePlaybackRate, rate));
+        Ok(())
+    }
+
+    #[test]
+    fn reply_controls_reject_recycled_parent_identity_and_hidden_rows() -> Result<()> {
+        use crate::ui::ReplyLink;
+        let accessible = AccessibleWindow::new(HWND::default())?;
+        let layout = Layout::new(1100.0, 760.0);
+        let mut view = UiSnapshot::default();
+        view.native.has_post = true;
+        view.native.panel = NativePanel::Comments;
+        view.native.detail_lines = vec!["Odpowiedzi: 2".into(), "Komentarz".into()];
+        view.native.detail_reply_links = vec![
+            Some(ReplyLink {
+                video_id: "video-a".into(),
+                parent_id: "parent-a".into(),
+                author: "author".into(),
+            }),
+            None,
+        ];
+        accessible.update(&view, &layout);
+        let revision = |id| {
+            accessible
+                .tree
+                .lock()
+                .unwrap()
+                .children
+                .iter()
+                .find(|element| element.id == id)
+                .expect("visible reply control")
+                .revision
+        };
+        let old_revision = revision(REPLY_BASE);
+        let old_provider: IInvokeProvider =
+            current_fragment(&accessible.tree, REPLY_BASE)?.cast()?;
+        assert!(accessible.validate_action(UiAction::OpenReplies(0), old_revision));
+        assert!(
+            !accessible
+                .tree
+                .lock()
+                .unwrap()
+                .children
+                .iter()
+                .any(|element| element.id == TEXT_BASE + 3)
+        );
+
+        view.native.detail_reply_links[0].as_mut().unwrap().author = "renamed".into();
+        accessible.update(&view, &layout);
+        assert_eq!(revision(REPLY_BASE), old_revision);
+        view.native.detail_reply_links[0]
+            .as_mut()
+            .unwrap()
+            .parent_id = "parent-b".into();
+        accessible.update(&view, &layout);
+        let parent_b_revision = revision(REPLY_BASE);
+        assert!(!accessible.validate_action(UiAction::OpenReplies(0), old_revision));
+        // SAFETY: The retained fragment must fail its identity check before
+        // attempting to post anything; no live window is required for this.
+        let stale_invoke = unsafe { old_provider.Invoke() };
+        assert_eq!(stale_invoke.unwrap_err().code(), unavailable().code());
+
+        view.native.panel = NativePanel::Replies;
+        view.native.reply_context = view.native.detail_reply_links[0].clone();
+        view.native.can_more_replies = true;
+        accessible.update(&view, &layout);
+        assert!(!accessible.validate_action(UiAction::OpenReplies(0), parent_b_revision));
+        let more = revision(id_from_action(UiAction::MoreReplies));
+        let back = revision(id_from_action(UiAction::BackToComments));
+        assert!(
+            !accessible
+                .tree
+                .lock()
+                .unwrap()
+                .children
+                .iter()
+                .any(|element| element.id == TEXT_BASE)
+        );
+        view.native.reply_context.as_mut().unwrap().video_id = "video-b".into();
+        accessible.update(&view, &layout);
+        assert!(!accessible.validate_action(UiAction::MoreReplies, more));
+        assert!(!accessible.validate_action(UiAction::BackToComments, back));
         Ok(())
     }
 

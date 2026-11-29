@@ -23,8 +23,20 @@ pub enum BrowseRequest {
     Discover,
     Search(String),
     Profile(String),
-    Comments { video_id: String },
-    MoreComments { video_id: String, cursor: String },
+    Comments {
+        video_id: String,
+    },
+    MoreComments {
+        video_id: String,
+        cursor: String,
+    },
+    /// A public thread; subsequent pages use only a cursor returned for this
+    /// same video and parent comment. The transport never polls automatically.
+    Replies {
+        video_id: String,
+        parent_id: String,
+        cursor: String,
+    },
     Video(String),
 }
 
@@ -71,6 +83,32 @@ impl BrowseRequest {
                     .append_pair("count", "20")
                     .append_pair("cursor", cursor);
             }
+            Self::Replies {
+                video_id,
+                parent_id,
+                cursor,
+            } => {
+                validate_id(video_id)?;
+                validate_id(parent_id)?;
+                if video_id == "0" || parent_id == "0" || video_id == parent_id {
+                    return Err(invalid(
+                        "Wątek wymaga identyfikatora posta i jego komentarza.",
+                    ));
+                }
+                if decimal_u64(cursor).is_none() {
+                    return Err(invalid("Nieprawidłowy kursor odpowiedzi."));
+                }
+                // Public web reply route, also present in the published
+                // TikTok-Api client. item_id is the VIDEO identity, not the
+                // author's user_id. Only ordinary, unsigned query data.
+                url.set_path("/api/comment/list/reply/");
+                url.query_pairs_mut()
+                    .append_pair("aid", "1988")
+                    .append_pair("item_id", video_id)
+                    .append_pair("comment_id", parent_id)
+                    .append_pair("count", "20")
+                    .append_pair("cursor", cursor);
+            }
             Self::Video(input) => {
                 let url = validate_tiktok_url(input.trim())?;
                 let short = matches!(url.host_str(), Some("vm.tiktok.com" | "vt.tiktok.com"));
@@ -94,6 +132,9 @@ pub struct BrowseResult {
     pub metadata: BTreeMap<String, PostMetadata>,
     pub profile: Option<Profile>,
     pub comments: Vec<Comment>,
+    /// Present only for a parsed reply page whose rows were all checked
+    /// against this actual parent ID and the request's video ID.
+    pub reply_parent_id: Option<String>,
     pub notice: String,
     pub cursor: Option<String>,
     pub has_more: Option<bool>,
@@ -132,6 +173,13 @@ pub struct Comment {
     pub text: String,
     pub likes: Option<u64>,
     pub reply_count: Option<u64>,
+    /// The thread's top-level comment; None for a top-level comment itself.
+    pub parent_id: Option<String>,
+    /// Optional reply-to-reply target. "0" is the server's absent sentinel.
+    pub reply_to_id: Option<String>,
+    /// A real preview included in comment/list. This is not the complete
+    /// thread and has no invented pagination cursor. Limited to one level.
+    pub embedded_replies: Vec<Comment>,
 }
 
 pub fn parse_response(
@@ -139,8 +187,11 @@ pub fn parse_response(
     canonical: &Url,
     request: &BrowseRequest,
 ) -> Result<BrowseResult, ImportError> {
-    request.url()?;
+    let requested_url = request.url()?;
     validate_tiktok_url(canonical.as_str())?;
+    if matches!(request, BrowseRequest::Replies { .. }) {
+        validate_reply_response_url(canonical, &requested_url)?;
+    }
     if source.len() > MAX_DOCUMENT_BYTES {
         return Err(ImportError::TooLarge);
     }
@@ -213,6 +264,23 @@ pub fn parse_response(
     Err(missing_data())
 }
 
+fn validate_reply_response_url(canonical: &Url, requested: &Url) -> Result<(), ImportError> {
+    if canonical.origin() != requested.origin() || canonical.path() != requested.path() {
+        return Err(unavailable(
+            "Przekierowanie zmieniło źródło odpowiedzi wątku.",
+        ));
+    }
+    for (key, expected) in requested.query_pairs() {
+        let mut actual = canonical.query_pairs().filter(|(name, _)| *name == key);
+        if actual.next().is_none_or(|(_, value)| value != expected) || actual.next().is_some() {
+            return Err(unavailable(
+                "Przekierowanie zmieniło identyfikator lub stronę wątku.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn parse_universal(
     data: &Value,
     canonical: &Url,
@@ -261,7 +329,7 @@ fn parse_api(
     require_success(data)?;
     match request {
         BrowseRequest::Comments { video_id } | BrowseRequest::MoreComments { video_id, .. } => {
-            let result = parse_comments(data, video_id)?;
+            let result = parse_comments(data, video_id, None)?;
             let previous = match request {
                 BrowseRequest::MoreComments { cursor, .. } => {
                     decimal_u64(cursor).ok_or_else(missing_data)?
@@ -277,6 +345,27 @@ fn parse_api(
             {
                 return Err(unavailable(
                     "TikTok nie udostępnił kolejnej strony komentarzy.",
+                ));
+            }
+            Ok(result)
+        }
+        BrowseRequest::Replies {
+            video_id,
+            parent_id,
+            cursor,
+        } => {
+            let result = parse_comments(data, video_id, Some(parent_id))?;
+            let previous = decimal_u64(cursor).ok_or_else(missing_data)?;
+            if result.has_more == Some(true)
+                && (result.comments.is_empty()
+                    || result
+                        .cursor
+                        .as_deref()
+                        .and_then(decimal_u64)
+                        .is_none_or(|next| next <= previous))
+            {
+                return Err(unavailable(
+                    "TikTok nie udostępnił kolejnej strony tego wątku.",
                 ));
             }
             Ok(result)
@@ -677,7 +766,31 @@ fn parse_profile_embed(data: &Value, request: &BrowseRequest) -> Result<BrowseRe
     Ok(result)
 }
 
-fn parse_comments(data: &Value, expected: &str) -> Result<BrowseResult, ImportError> {
+fn parse_comments(
+    data: &Value,
+    expected_video: &str,
+    expected_parent: Option<&str>,
+) -> Result<BrowseResult, ImportError> {
+    if [
+        "captcha",
+        "verify_center_decision_conf",
+        "verify_center_secondary_decision_conf",
+    ]
+    .iter()
+    .any(|key| {
+        data.get(*key).is_some_and(|value| match value {
+            Value::Null => false,
+            Value::Bool(value) => *value,
+            Value::String(value) => !value.is_empty(),
+            Value::Array(value) => !value.is_empty(),
+            Value::Object(value) => !value.is_empty(),
+            Value::Number(_) => true,
+        })
+    }) {
+        return Err(unavailable(
+            "TikTok wymaga dodatkowej weryfikacji tej odpowiedzi.",
+        ));
+    }
     let comments = data
         .get("comments")
         .and_then(Value::as_array)
@@ -685,40 +798,120 @@ fn parse_comments(data: &Value, expected: &str) -> Result<BrowseResult, ImportEr
     if comments.len() > MAX_ITEMS {
         return Err(ImportError::TooLarge);
     }
-    let mut result = BrowseResult::default();
+    let mut result = BrowseResult {
+        reply_parent_id: expected_parent.map(str::to_owned),
+        ..BrowseResult::default()
+    };
     let mut ids = BTreeSet::new();
     for item in comments {
-        if required_text(item, "aweme_id", 256)? != expected {
-            return Err(unavailable("TikTok zwrócił komentarz do innego filmu."));
-        }
-        let id = required_text(item, "cid", 256)?;
-        validate_id(id)?;
-        if !ids.insert(id) {
-            return Err(unavailable(
-                "TikTok zwrócił powtórzony identyfikator komentarza.",
-            ));
-        }
-        let user = item
-            .get("user")
-            .filter(|v| v.is_object())
-            .ok_or_else(missing_data)?;
-        let handle = optional_text(user, "unique_id", MAX_HANDLE_BYTES)?
-            .filter(|handle| !handle.is_empty())
-            .map(normalized_handle)
-            .transpose()?;
-        let nickname = optional_text(user, "nickname", 1024)?.filter(|text| !text.is_empty());
-        result.comments.push(Comment {
-            id: id.into(),
-            author: nickname.or(handle).unwrap_or("Konto TikTok").into(),
-            author_handle: handle.map(str::to_owned),
-            text: required_text(item, "text", MAX_TEXT_BYTES)?.into(),
-            likes: counter(item, "digg_count")?,
-            reply_count: counter(item, "reply_comment_total")?,
-        });
+        result.comments.push(parse_comment(
+            item,
+            expected_video,
+            expected_parent,
+            expected_parent.is_none(),
+            &mut ids,
+        )?);
     }
     parse_pagination(data, &mut result)?;
-    result.notice = "Publiczne komentarze; dodawanie komentarzy wymaga integracji konta.".into();
+    result.notice = if expected_parent.is_some() {
+        "Publiczne odpowiedzi wątku; dodawanie odpowiedzi wymaga integracji konta."
+    } else {
+        "Publiczne komentarze; osadzone odpowiedzi są podglądem, nie pełnym wątkiem."
+    }
+    .into();
     Ok(result)
+}
+
+/// One shared page budget includes top-level comments and all preview replies.
+/// Replies are flat under their actual root; reply_to_reply_id records an
+/// optional direct addressee without recursively expanding another thread.
+fn parse_comment(
+    item: &Value,
+    expected_video: &str,
+    expected_parent: Option<&str>,
+    allow_embedded: bool,
+    ids: &mut BTreeSet<String>,
+) -> Result<Comment, ImportError> {
+    if ids.len() >= MAX_ITEMS {
+        return Err(ImportError::TooLarge);
+    }
+    if required_text(item, "aweme_id", 256)? != expected_video {
+        return Err(unavailable("TikTok zwrócił komentarz do innego filmu."));
+    }
+    let id = required_text(item, "cid", 256)?;
+    validate_id(id)?;
+    if id == "0" || Some(id) == expected_parent || !ids.insert(id.into()) {
+        return Err(unavailable(
+            "TikTok zwrócił powtórzony lub nieprawidłowy identyfikator komentarza.",
+        ));
+    }
+    let parent_id = optional_comment_id(item, "reply_id")?;
+    if parent_id != expected_parent {
+        return Err(unavailable(
+            "TikTok zwrócił odpowiedź do innego lub nieokreślonego wątku.",
+        ));
+    }
+    let reply_to_id = optional_comment_id(item, "reply_to_reply_id")?;
+    if reply_to_id == Some(id) || (expected_parent.is_none() && reply_to_id.is_some()) {
+        return Err(unavailable("TikTok zwrócił nieprawidłowy cel odpowiedzi."));
+    }
+    let user = item
+        .get("user")
+        .filter(|value| value.is_object())
+        .ok_or_else(missing_data)?;
+    let handle = optional_text(user, "unique_id", MAX_HANDLE_BYTES)?
+        .filter(|handle| !handle.is_empty())
+        .map(normalized_handle)
+        .transpose()?;
+    let nickname = optional_text(user, "nickname", 1024)?.filter(|text| !text.is_empty());
+    let mut comment = Comment {
+        id: id.into(),
+        author: nickname.or(handle).unwrap_or("Konto TikTok").into(),
+        author_handle: handle.map(str::to_owned),
+        text: required_text(item, "text", MAX_TEXT_BYTES)?.into(),
+        likes: counter(item, "digg_count")?,
+        reply_count: counter(item, "reply_comment_total")?,
+        parent_id: parent_id.map(str::to_owned),
+        reply_to_id: reply_to_id.map(str::to_owned),
+        embedded_replies: Vec::new(),
+    };
+    match item.get("reply_comment") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(replies)) if replies.is_empty() => {}
+        Some(Value::Array(replies)) if allow_embedded && replies.len() <= MAX_ITEMS => {
+            for reply in replies {
+                comment.embedded_replies.push(parse_comment(
+                    reply,
+                    expected_video,
+                    Some(id),
+                    false,
+                    ids,
+                )?);
+            }
+        }
+        Some(Value::Array(replies)) if replies.len() > MAX_ITEMS => {
+            return Err(ImportError::TooLarge);
+        }
+        _ => {
+            return Err(unavailable(
+                "TikTok zwrócił nieobsługiwaną strukturę zagnieżdżonych odpowiedzi.",
+            ));
+        }
+    }
+    // Counters and previews can come from different server cache snapshots.
+    // Preserve the reported Option without discarding correctly bound rows
+    // or inventing a new total from this partial preview.
+    Ok(comment)
+}
+
+fn optional_comment_id<'a>(item: &'a Value, field: &str) -> Result<Option<&'a str>, ImportError> {
+    match optional_text(item, field, 256)? {
+        None | Some("0") => Ok(None),
+        Some(value) => {
+            validate_id(value)?;
+            Ok(Some(value))
+        }
+    }
 }
 
 fn parse_pagination(data: &Value, result: &mut BrowseResult) -> Result<(), ImportError> {
@@ -1168,6 +1361,174 @@ mod tests {
             cursor: "20".into(),
         };
         assert_eq!(parse(data, more).unwrap().cursor.as_deref(), Some("40"));
+    }
+
+    fn observed_comment_preview() -> Value {
+        serde_json::from_slice(include_bytes!(
+            "../../tests/fixtures/comments/observed-embedded-reply.json"
+        ))
+        .unwrap()
+    }
+
+    fn reply_request(cursor: &str) -> BrowseRequest {
+        BrowseRequest::Replies {
+            video_id: "6718335390845095173".into(),
+            parent_id: "7625100944061334303".into(),
+            cursor: cursor.into(),
+        }
+    }
+
+    // Schema-validation input only. The row is from the observed embedded
+    // preview, but this reply-endpoint envelope has NOT been observed live.
+    fn reply_schema_case() -> Value {
+        let observed = observed_comment_preview();
+        json!({"status_code":0,"comments":[observed["comments"][0]["reply_comment"][0]],
+            "cursor":20,"has_more":1})
+    }
+
+    #[test]
+    fn archived_public_response_retains_real_embedded_reply_and_parent_identity() {
+        let result = parse(
+            &serde_json::to_vec(&observed_comment_preview()).unwrap(),
+            BrowseRequest::Comments {
+                video_id: "6718335390845095173".into(),
+            },
+        )
+        .unwrap();
+        assert!(result.reply_parent_id.is_none());
+        let parent = &result.comments[0];
+        assert_eq!(parent.id, "7625100944061334303");
+        assert_eq!(parent.reply_count, Some(1));
+        assert!(parent.parent_id.is_none());
+        assert_eq!(parent.embedded_replies.len(), 1);
+        let reply = &parent.embedded_replies[0];
+        assert_eq!(reply.id, "7638307291271578390");
+        assert_eq!(reply.parent_id.as_deref(), Some(parent.id.as_str()));
+        assert!(reply.reply_to_id.is_none());
+        assert!(reply.embedded_replies.is_empty());
+        let mut lagging_counter = observed_comment_preview();
+        lagging_counter["comments"][0]["reply_comment_total"] = json!(0);
+        let result = parse(
+            &serde_json::to_vec(&lagging_counter).unwrap(),
+            BrowseRequest::Comments {
+                video_id: "6718335390845095173".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(result.comments[0].reply_count, Some(0));
+        assert_eq!(result.comments[0].embedded_replies.len(), 1);
+    }
+
+    #[test]
+    fn reply_schema_requires_bound_video_parent_and_advancing_cursor() {
+        let data = reply_schema_case();
+        let result = parse(&serde_json::to_vec(&data).unwrap(), reply_request("0")).unwrap();
+        assert_eq!(
+            result.reply_parent_id.as_deref(),
+            Some("7625100944061334303")
+        );
+        assert_eq!(result.cursor.as_deref(), Some("20"));
+        assert_eq!(result.has_more, Some(true));
+        for field in ["reply_id", "aweme_id"] {
+            let mut wrong = data.clone();
+            wrong["comments"][0][field] = json!("999");
+            assert!(parse(&serde_json::to_vec(&wrong).unwrap(), reply_request("0")).is_err());
+        }
+        let mut missing = data.clone();
+        missing["comments"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("reply_id");
+        assert!(parse(&serde_json::to_vec(&missing).unwrap(), reply_request("0")).is_err());
+        assert!(parse(&serde_json::to_vec(&data).unwrap(), reply_request("20")).is_err());
+        let mut duplicate = data.clone();
+        duplicate["comments"]
+            .as_array_mut()
+            .unwrap()
+            .push(data["comments"][0].clone());
+        assert!(parse(&serde_json::to_vec(&duplicate).unwrap(), reply_request("0")).is_err());
+        let mut empty = data;
+        empty["comments"] = json!([]);
+        assert!(parse(&serde_json::to_vec(&empty).unwrap(), reply_request("0")).is_err());
+        empty["has_more"] = json!(0);
+        assert!(
+            parse(&serde_json::to_vec(&empty).unwrap(), reply_request("0"))
+                .unwrap()
+                .comments
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn reply_requests_and_redirects_cannot_change_the_thread_or_page() {
+        let request = reply_request("0");
+        let url = request.url().unwrap();
+        let query: BTreeMap<_, _> = url.query_pairs().collect();
+        assert_eq!(url.path(), "/api/comment/list/reply/");
+        assert_eq!(query["item_id"], "6718335390845095173");
+        assert_eq!(query["comment_id"], "7625100944061334303");
+        assert_eq!(query["count"], "20");
+        for cursor in ["-1", "1.1", "1&count=500", "18446744073709551616"] {
+            assert!(reply_request(cursor).url().is_err());
+        }
+        for parent in ["0", "6718335390845095173", "123&item_id=1"] {
+            assert!(
+                BrowseRequest::Replies {
+                    video_id: "6718335390845095173".into(),
+                    parent_id: parent.into(),
+                    cursor: "0".into()
+                }
+                .url()
+                .is_err()
+            );
+        }
+        let body = serde_json::to_vec(&reply_schema_case()).unwrap();
+        let mut changed = url.clone();
+        changed.query_pairs_mut().append_pair("comment_id", "999");
+        assert!(parse_response(&body, &changed, &request).is_err());
+        let mut changed = url.clone();
+        changed.set_path("/api/comment/list/");
+        assert!(parse_response(&body, &changed, &request).is_err());
+        let mut changed = url;
+        changed.set_host(Some("m.tiktok.com")).unwrap();
+        assert!(parse_response(&body, &changed, &request).is_err());
+    }
+
+    #[test]
+    fn reply_previews_share_one_budget_and_never_expand_recursively() {
+        let original = observed_comment_preview();
+        let request = BrowseRequest::Comments {
+            video_id: "6718335390845095173".into(),
+        };
+        let mut nested = original.clone();
+        nested["comments"][0]["reply_comment"][0]["reply_comment"] =
+            json!([original["comments"][0]["reply_comment"][0]]);
+        assert!(parse(&serde_json::to_vec(&nested).unwrap(), request.clone()).is_err());
+        let mut oversized = original.clone();
+        let replies = (0..MAX_ITEMS)
+            .map(|index| {
+                let mut reply = original["comments"][0]["reply_comment"][0].clone();
+                reply["cid"] = json!((index + 1000).to_string());
+                reply
+            })
+            .collect::<Vec<_>>();
+        oversized["comments"][0]["reply_comment"] = json!(replies);
+        oversized["comments"][0]["reply_comment_total"] = json!(MAX_ITEMS);
+        assert!(matches!(
+            parse(&serde_json::to_vec(&oversized).unwrap(), request),
+            Err(ImportError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn reply_denials_challenges_and_missing_payloads_never_become_empty_success() {
+        for body in [b"".as_slice(), b"{}", b"<html>Verify</html>",
+            br#"{"status_code":429,"comments":[]}"#,
+            br#"{"status_code":0,"captcha":"verification required","comments":[],"has_more":false}"#,
+            br#"{"status_code":0,"verify_center_decision_conf":{},"has_more":false}"#,
+        ] {
+            assert!(parse(body, reply_request("0")).is_err());
+        }
     }
 
     #[test]

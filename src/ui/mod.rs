@@ -16,6 +16,7 @@ pub enum NativePanel {
     #[default]
     Details,
     Comments,
+    Replies,
     Capabilities,
 }
 
@@ -36,10 +37,22 @@ pub struct NativeView {
     /// Bounded paragraphs prepared by the source/application. Long paragraphs
     /// should be split into short readable portions before entering this model.
     pub detail_lines: Vec<String>,
+    /// Same indexes as detail_lines; identities come from parsed comments,
+    /// never from a reflow row number or a fragment's displayed text.
+    pub detail_reply_links: Vec<Option<ReplyLink>>,
+    pub reply_context: Option<ReplyLink>,
     pub detail_offset: usize,
     pub can_refresh: bool,
     pub can_copy_link: bool,
     pub can_more_comments: bool,
+    pub can_more_replies: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplyLink {
+    pub video_id: String,
+    pub parent_id: String,
+    pub author: String,
 }
 
 impl Default for NativeView {
@@ -59,10 +72,13 @@ impl Default for NativeView {
                 "Wklej publiczny link do filmu lub otwórz plik z dysku.".into(),
                 "Opis i dostępne statystyki pojawią się tutaj.".into(),
             ],
+            detail_reply_links: Vec::new(),
+            reply_context: None,
             detail_offset: 0,
             can_refresh: false,
             can_copy_link: false,
             can_more_comments: false,
+            can_more_replies: false,
         }
     }
 }
@@ -77,6 +93,7 @@ pub enum UiAction {
     Previous,
     Next,
     TogglePlayback,
+    CyclePlaybackRate,
     ToggleMute,
     ToggleBookmark,
     Seek(f32),
@@ -97,6 +114,9 @@ pub enum UiAction {
     DetailsUp,
     DetailsDown,
     MoreComments,
+    OpenReplies(usize),
+    BackToComments,
+    MoreReplies,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -132,6 +152,7 @@ pub struct UiSnapshot {
     pub paused: bool,
     pub muted: bool,
     pub volume: f32,
+    pub playback_rate: f64,
     pub has_video: bool,
     pub has_audio: bool,
     pub audio_loading: bool,
@@ -161,6 +182,7 @@ impl Default for UiSnapshot {
             paused: true,
             muted: false,
             volume: 1.0,
+            playback_rate: 1.0,
             has_video: false,
             has_audio: false,
             audio_loading: false,
@@ -220,6 +242,7 @@ pub struct Layout {
     pub next: Rect,
     pub bookmark: Rect,
     pub playback: Rect,
+    pub playback_rate: Rect,
     pub progress: Rect,
     pub mute: Rect,
     pub volume: Rect,
@@ -314,6 +337,12 @@ impl Layout {
         let bookmark = Rect::new(rail, middle + 34.0, rail + 44.0, middle + 78.0);
         let progress = Rect::new(main_left, height - 100.0, player_right, height - 84.0);
         let playback = Rect::new(main_left, height - 77.0, main_left + 36.0, height - 41.0);
+        let playback_rate = Rect::new(
+            player_right - 196.0,
+            height - 77.0,
+            player_right - 150.0,
+            height - 41.0,
+        );
         let mute = Rect::new(
             player_right - 138.0,
             height - 77.0,
@@ -421,6 +450,7 @@ impl Layout {
             next,
             bookmark,
             playback,
+            playback_rate,
             progress,
             mute,
             volume,
@@ -489,6 +519,11 @@ impl Layout {
                 UiAction::ToggleMute,
                 view.has_video || view.has_audio,
             ),
+            (
+                self.playback_rate,
+                UiAction::CyclePlaybackRate,
+                view.has_video || view.has_audio,
+            ),
             (self.help, UiAction::ShowHelp, true),
             (
                 self.photo_previous,
@@ -518,6 +553,8 @@ impl Layout {
         if self.details.is_some() {
             let offset = self.detail_offset(view);
             let more = view.native.panel == NativePanel::Comments && view.native.can_more_comments;
+            let more_replies =
+                view.native.panel == NativePanel::Replies && view.native.can_more_replies;
             for (rect, action, enabled) in [
                 (self.detail_tabs[0], UiAction::ShowDetails, true),
                 (
@@ -536,14 +573,33 @@ impl Layout {
                     self.copy_link,
                     if more {
                         UiAction::MoreComments
+                    } else if more_replies {
+                        UiAction::MoreReplies
                     } else {
                         UiAction::CopyLink
                     },
-                    more || view.native.can_copy_link,
+                    more || more_replies || view.native.can_copy_link,
                 ),
             ] {
                 if enabled && rect.contains(x, y) {
                     return Some(action);
+                }
+            }
+            if view.native.panel == NativePanel::Replies && self.detail_author.contains(x, y) {
+                return Some(UiAction::BackToComments);
+            }
+            if view.native.panel == NativePanel::Comments {
+                for (row, bounds) in self.detail_rows.iter().enumerate() {
+                    let index = offset + row;
+                    if view
+                        .native
+                        .detail_reply_links
+                        .get(index)
+                        .is_some_and(Option::is_some)
+                        && bounds.contains(x, y)
+                    {
+                        return Some(UiAction::OpenReplies(index));
+                    }
                 }
             }
         }
@@ -594,7 +650,11 @@ impl Layout {
             actions.extend([UiAction::Previous, UiAction::Next, UiAction::ToggleBookmark]);
         }
         if view.has_video || view.has_audio {
-            actions.extend([UiAction::TogglePlayback, UiAction::ToggleMute]);
+            actions.extend([
+                UiAction::TogglePlayback,
+                UiAction::CyclePlaybackRate,
+                UiAction::ToggleMute,
+            ]);
         }
         if let Some(photo) = &view.photo {
             if photo.index > 0 {
@@ -611,10 +671,26 @@ impl Layout {
             }
             if view.native.panel == NativePanel::Comments && view.native.can_more_comments {
                 actions.push(UiAction::MoreComments);
+            } else if view.native.panel == NativePanel::Replies && view.native.can_more_replies {
+                actions.push(UiAction::MoreReplies);
             } else if view.native.can_copy_link {
                 actions.push(UiAction::CopyLink);
             }
             let offset = self.detail_offset(view);
+            if view.native.panel == NativePanel::Replies {
+                actions.push(UiAction::BackToComments);
+            } else if view.native.panel == NativePanel::Comments {
+                for index in offset..offset + self.detail_rows.len() {
+                    if view
+                        .native
+                        .detail_reply_links
+                        .get(index)
+                        .is_some_and(Option::is_some)
+                    {
+                        actions.push(UiAction::OpenReplies(index));
+                    }
+                }
+            }
             if offset > 0 {
                 actions.push(UiAction::DetailsUp);
             }
@@ -626,7 +702,7 @@ impl Layout {
         actions
     }
 
-    pub fn action_bounds_view(&self, _view: &UiSnapshot, action: UiAction) -> Option<Rect> {
+    pub fn action_bounds_view(&self, view: &UiSnapshot, action: UiAction) -> Option<Rect> {
         Some(match action {
             UiAction::Account => self.account,
             UiAction::PhotoPrevious => self.photo_previous,
@@ -642,6 +718,7 @@ impl Layout {
             UiAction::Next => self.next,
             UiAction::ToggleBookmark => self.bookmark,
             UiAction::TogglePlayback => self.playback,
+            UiAction::CyclePlaybackRate => self.playback_rate,
             UiAction::ToggleMute => self.mute,
             UiAction::Seek(_) => self.progress,
             UiAction::Volume(_) => self.volume,
@@ -656,9 +733,27 @@ impl Layout {
                 self.details?;
                 self.detail_tabs[1]
             }
-            UiAction::CopyLink | UiAction::MoreComments => {
+            UiAction::CopyLink | UiAction::MoreComments | UiAction::MoreReplies => {
                 self.details?;
                 self.copy_link
+            }
+            UiAction::BackToComments => {
+                self.details?;
+                if view.native.panel != NativePanel::Replies {
+                    return None;
+                }
+                self.detail_author
+            }
+            UiAction::OpenReplies(index) => {
+                self.details?;
+                if view.native.panel != NativePanel::Comments
+                    || view.native.detail_reply_links.get(index)?.is_none()
+                {
+                    return None;
+                }
+                *self
+                    .detail_rows
+                    .get(index.checked_sub(self.detail_offset(view))?)?
             }
             UiAction::DetailsUp => {
                 self.details?;
@@ -716,6 +811,26 @@ pub fn format_time(seconds: f64) -> String {
     }
 }
 
+pub fn next_playback_rate(rate: f64) -> f64 {
+    match rate {
+        0.5 => 1.0,
+        1.0 => 1.5,
+        1.5 => 2.0,
+        2.0 => 0.5,
+        _ => 1.0,
+    }
+}
+
+pub fn format_playback_rate(rate: f64) -> &'static str {
+    match rate {
+        0.5 => "0,5×",
+        1.0 => "1×",
+        1.5 => "1,5×",
+        2.0 => "2×",
+        _ => "—",
+    }
+}
+
 pub fn format_count(value: Option<u64>) -> String {
     let Some(value) = value else {
         return "—".into();
@@ -753,7 +868,15 @@ mod tests {
             let l = Layout::new(w, h);
             let details = l.details.expect("minimum application window fits details");
             for r in [
-                l.video, l.previous, l.next, l.bookmark, l.volume, l.progress, l.playback, l.mute,
+                l.video,
+                l.previous,
+                l.next,
+                l.bookmark,
+                l.volume,
+                l.progress,
+                l.playback,
+                l.playback_rate,
+                l.mute,
             ] {
                 assert!(
                     r.left >= l.sidebar.right
@@ -768,6 +891,7 @@ mod tests {
             assert!(l.rows.iter().all(|row| row.bottom < l.account.top));
             assert!(!overlap(l.refresh, l.capabilities));
             assert!(!l.detail_rows.is_empty());
+            assert!(l.playback_rate.left - 8.0 - (l.playback.right + 12.0) >= 64.0);
         }
     }
 
@@ -851,6 +975,7 @@ mod tests {
                 layout.photo_next,
                 layout.progress,
                 layout.playback,
+                layout.playback_rate,
                 layout.mute,
                 layout.volume,
             ];
@@ -870,6 +995,7 @@ mod tests {
                 (layout.photo_previous, UiAction::PhotoPrevious),
                 (layout.photo_next, UiAction::PhotoNext),
                 (layout.playback, UiAction::TogglePlayback),
+                (layout.playback_rate, UiAction::CyclePlaybackRate),
                 (layout.mute, UiAction::ToggleMute),
                 (layout.progress, UiAction::Seek(0.5)),
                 (layout.volume, UiAction::Volume(0.5)),
@@ -890,6 +1016,11 @@ mod tests {
                 !pending
                     .focusable_actions_view(&view)
                     .contains(&UiAction::TogglePlayback)
+            );
+            assert!(
+                !pending
+                    .focusable_actions_view(&view)
+                    .contains(&UiAction::CyclePlaybackRate)
             );
         }
     }
@@ -955,5 +1086,70 @@ mod tests {
         assert!(!actions.contains(&UiAction::CopyLink));
         view.native.can_more_comments = false;
         assert_eq!(layout.hit_test_view(&view, x, y), Some(UiAction::CopyLink));
+    }
+
+    #[test]
+    fn reply_links_follow_visible_fragment_indices_and_thread_navigation() {
+        for (width, height) in [(760.0, 520.0), (1100.0, 760.0)] {
+            let layout = Layout::new(width, height);
+            let mut view = UiSnapshot::default();
+            view.native.has_post = true;
+            view.native.panel = NativePanel::Comments;
+            view.native.can_copy_link = true;
+            view.native.detail_lines = (0..30).map(|index| format!("Fragment {index}")).collect();
+            view.native.detail_reply_links = vec![None; 30];
+            for index in [0, 3, 29] {
+                view.native.detail_reply_links[index] = Some(ReplyLink {
+                    video_id: "video".into(),
+                    parent_id: format!("parent-{index}"),
+                    author: "author".into(),
+                });
+            }
+            view.native.detail_offset = 3;
+            let (x, y) = center(layout.detail_rows[0]);
+            assert_eq!(
+                layout.hit_test_view(&view, x, y),
+                Some(UiAction::OpenReplies(3))
+            );
+            assert!(
+                layout
+                    .action_bounds_view(&view, UiAction::OpenReplies(0))
+                    .is_none()
+            );
+            assert!(
+                layout
+                    .action_bounds_view(&view, UiAction::OpenReplies(29))
+                    .is_none()
+            );
+            assert!(
+                layout
+                    .action_bounds_view(&view, UiAction::OpenReplies(4))
+                    .is_none()
+            );
+            for action in layout.focusable_actions_view(&view) {
+                let (x, y) = center(layout.action_bounds_view(&view, action).unwrap());
+                assert_eq!(layout.hit_test_view(&view, x, y), Some(action));
+            }
+
+            view.native.panel = NativePanel::Replies;
+            view.native.reply_context = view.native.detail_reply_links[3].clone();
+            view.native.can_more_replies = true;
+            let actions = layout.focusable_actions_view(&view);
+            assert!(actions.contains(&UiAction::BackToComments));
+            assert!(actions.contains(&UiAction::MoreReplies));
+            assert!(!actions.contains(&UiAction::CopyLink));
+            assert!(
+                !actions
+                    .iter()
+                    .any(|action| matches!(action, UiAction::OpenReplies(_)))
+            );
+            for action in actions {
+                let (x, y) = center(layout.action_bounds_view(&view, action).unwrap());
+                assert_eq!(layout.hit_test_view(&view, x, y), Some(action));
+            }
+            view.native.can_more_replies = false;
+            let (x, y) = center(layout.copy_link);
+            assert_eq!(layout.hit_test_view(&view, x, y), Some(UiAction::CopyLink));
+        }
     }
 }

@@ -19,11 +19,20 @@ Dokumentacja Microsoft: [Cookie handling in WinHTTP](https://learn.microsoft.com
 | Post zdjęciowy | Publiczny `/photo/id`, ewentualnie `/video/id` tego samego posta | `itemStruct.imagePost.images`, tytuł, adresy obrazów i metadane muzyki |
 | Profil | `GET /embed/@handle` | `__FRONTITY_CONNECT_STATE__.source.data[route].userInfo/videoList` |
 | Komentarze | `GET /api/comment/list/` z ID filmu i kursorem | `status_code`, `comments`, `cursor`, `has_more` |
+| Odpowiedzi na komentarze | Osadzone `reply_comment`; adapter `GET /api/comment/list/reply/` | `item_id` oznacza post, `comment_id` komentarz główny; odpowiedzi zawierają `aweme_id`, `reply_id`, opcjonalnie `reply_to_reply_id` |
 | Wyszukiwanie | `GET /api/search/item/full/` | Typowana lista wyników tylko wtedy, gdy serwer faktycznie ją zwróci |
 
 JSON jest danymi. Aplikacja nigdy nie wykonuje zawartych w stronach skryptów i nigdy nie tworzy kontrolki przeglądarki. Parser dopasowuje żądany film/profil do odpowiedzi, ogranicza rozmiary, rozróżnia brak danych od pustej listy i wymaga prawidłowego statusu usługi.
 
 W profilu wpis bez opublikowanego strumienia jest jawnie pomijany; nie powoduje udawanego odtwarzania. Brak licznika daje `None`, a nie zero. Statystyki są tylko odczytem publicznej odpowiedzi — klient nie generuje własnych polubień ani liczników wyświetleń.
+
+Osadzoną odpowiedź `reply_comment` zaobserwowano w zachowanej rzeczywistej odpowiedzi `comment/list`; fixture sprawdza powiązanie posta, komentarza głównego i odpowiedzi. Adapter osobnej listy rozpoczyna od `cursor=0`, sprawdza tożsamości oraz przyjmuje wyłącznie kursor i `has_more`/`hasMore` zwrócone przez serwer. Sam endpoint listy odpowiedzi i jego paginacja nie zostały jeszcze potwierdzone na żywo; panel wątków jest w trakcie integracji. Licznik `reply_comment_total` może być opóźniony względem osadzonego podglądu: klient zachowuje wartość serwera i poprawne odpowiedzi, nie wylicza z częściowej listy nowego totalu.
+
+### Obserwacja paginacji profilu
+
+2026-11-29 wykonano jedną niezalogowaną próbę `GET /api/post/item_list/` dla `@scout2015`, z rzeczywistym `secUid` odczytanym z wcześniej zachowanego JSON tego autora, `aid=1988`, `count=20` i `cursor=0`. Zwykłe żądanie HTTPS z User-Agent `RustTok/0.4 (Windows native client)` i odnośnikiem do profilu w Referer zwróciło HTTP 200, `Content-Type: application/json` oraz **0 bajtów treści**. Był to lokalny odczyt badawczy przez Python `urllib`, nie test natywnego transportu WinHTTP.
+
+Po pustej odpowiedzi nie wykonano ponowienia, przekierowania ani próby innym transportem. Serwer wystawił własne cookie `msToken`; jego wartości nie zapisano ani nie użyto do kolejnego żądania. Nie generowano podpisów, fingerprintów ani identyfikatorów urządzenia. Nie uzyskano listy postów ani następnego kursora, więc pełna paginacja pozostaje niepotwierdzona. Ta pojedyncza obserwacja nie dowodzi, że każdy publiczny profil wymaga zalogowania; działający podgląd embed nadal udostępnia tylko swoją ograniczoną listę.
 
 ## Strumienie
 

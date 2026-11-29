@@ -67,6 +67,7 @@ jobs:
       - name: Check native code
         run: cargo clippy --locked --target ${{ matrix.target }} --all-targets -- -D warnings
       - name: Install Windows media support for runtime tests
+        id: windows_media
         if: matrix.arch == 'x64'
         shell: pwsh
         run: |
@@ -76,6 +77,7 @@ jobs:
             if (-not $result.Success) { throw 'Media Foundation installation failed.' }
           }
       - name: Prepare Windows audio output for runtime tests
+        id: windows_audio
         if: matrix.arch == 'x64'
         timeout-minutes: 3
         shell: pwsh
@@ -85,8 +87,10 @@ jobs:
         timeout-minutes: 5
         run: cargo test --locked --target ${{ matrix.target }} --lib -- --nocapture
       - name: Build portable executable
+        id: native_build
         run: cargo build --locked --release --target ${{ matrix.target }}
       - name: Download synthetic streaming fixture
+        id: fixtures
         if: matrix.arch == 'x64'
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
@@ -101,7 +105,9 @@ jobs:
           cargo test --locked --target ${{ matrix.target }} --lib native_media_smoke -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Native media regression test failed.' }
       - name: Prove playback before download completes
-        if: matrix.arch == 'x64'
+        # Independent local regressions still produce diagnostics if a sibling
+        # smoke fails. Their failures remain mandatory workflow failures.
+        if: ${{ !cancelled() && matrix.arch == 'x64' && steps.native_build.outcome == 'success' && steps.windows_media.outcome == 'success' && steps.windows_audio.outcome == 'success' && steps.fixtures.outcome == 'success' }}
         timeout-minutes: 3
         shell: pwsh
         run: |
@@ -111,7 +117,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Progressive Media Foundation regression test failed.' }
           if (-not (Test-Path $env:RUSTTOK_PROGRESSIVE_TEST_REPORT)) { throw 'Progressive playback produced no evidence report.' }
       - name: Native photo soundtrack regression
-        if: matrix.arch == 'x64'
+        if: ${{ !cancelled() && matrix.arch == 'x64' && steps.native_build.outcome == 'success' && steps.windows_media.outcome == 'success' && steps.windows_audio.outcome == 'success' && steps.fixtures.outcome == 'success' }}
         timeout-minutes: 3
         shell: pwsh
         run: |
