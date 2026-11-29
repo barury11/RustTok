@@ -25,7 +25,7 @@ Statyczna karuzela nie uruchamia timera wideo. WIC dekoduje wybrane zdjęcie, na
 
 Ręczna zmiana jakości otwiera właściwe źródło ponownie i przywraca bieżącą pozycję przez seek. Może wymagać nowego transferu; nie jest bezszwowym adaptacyjnym przełączaniem bitrate. Auto zachowuje zwykły dobór opublikowanych źródeł i dostępnego cache. Brak wybranego wariantu po odświeżeniu danych kończy się jawnym błędem, bez pobierania innej jakości pod tą samą etykietą.
 
-Pełny ekran, wybór jakości i ręczne czyszczenie cache dodano po kodzie `1f8511c`. Ich nowe wykonanie i koszty na Windows oczekują na następny CI. Zapisane obserwacje poniżej pozostają wynikami wcześniejszego kodu i nie dowodzą kosztu tych zmian ani udanego przełączenia jakości.
+Przebieg kodu `475f3b1` potwierdził pełny ekran i rzeczywistą zmianę opublikowanej jakości oraz regresje plików i kolejki czyszczenia cache. Nie wyznacza osobnego kosztu każdej funkcji, a pełnej interakcji z akcją czyszczenia w menu nie testowano. Poniżej nowa obserwacja jest oddzielona od historycznych pomiarów `1f8511c` i 0.3.
 
 Początkowy publiczny feed obecnie zawiera mało filmów i nie daje potwierdzonego kursora następnej strony. Nie jest to ograniczenie szybkości renderera ani dowód wydajnego pełnego feedu konta.
 
@@ -43,7 +43,42 @@ Są to pojedyncze obserwacje współdzielonego runnera, nie benchmark porównawc
 
 `native-photo.json` wymaga dwóch odmiennych zdjęć publicznego posta, rzeczywistej akcji UI i dwóch zrzutów. Test audio wymaga rzeczywistego `HasAudio`, braku wideo, postępu zegara i jednego ładowania muzyki podczas zmiany slajdu. `native-audio.json` oddzielnie sprawdza pauzę, seek, wznowienie i zatrzymanie z syntetycznym MP3. Testy są wyciszone i nie potwierdzają odsłuchu głośników. Funkcje konta pozostają niezweryfikowane; sekcje wyników poniżej są przypisane do konkretnych rewizji.
 
-## Zapisana obserwacja 0.4 — kod 1f8511c
+## Zapisana obserwacja 0.4 — natywne sterowanie, kod 475f3b1
+
+Źródło: [przebieg 46223787006](https://github.com/barury11/RustTok/actions/runs/46223787006), kod [`475f3b1b3499cff4728b5c805ebd8fe3fbfbe42f`](https://github.com/barury11/RustTok/commit/475f3b1b3499cff4728b5c805ebd8fe3fbfbe42f), [pełny raport natywnych kontrolek](verification-0.4-native-controls.json). To jedna obserwacja współdzielonego Windows x64, bez porównania z wcześniejszymi wersjami lub innymi klientami. Wszystkie liczby w tej sekcji pochodzą z tego przebiegu.
+
+| Sytuacja | Private bytes | Working set | Peak working set | Wątki |
+|---|---:|---:|---:|---:|
+| Gotowe puste okno | 20,89 MiB | 43,91 MiB | 43,91 MiB | 15 |
+| Odtwarzanie publicznego TikToka | 129,14 MiB | 154,02 MiB | 165,58 MiB | 34 |
+
+Surowe wartości pamięci dla pustego okna to 21 905 408, 46 047 232 i 46 047 232 bajty; dla publicznego wideo: 135 409 664, 161 501 184 i 173 625 344 bajty. Proces obserwujący nie jest doliczany. Nie stwierdzono procesów potomnych; odczyt modułów podczas publicznego wideo nie wykazał silnika przeglądarki. Urządzenie D3D11 było sprzętowe, ale `hardware_decode_verified=false`: nie potwierdza to sprzętowego dekodowania kodeka.
+
+Próbka pustego okna trwała 1 089,133 ms i objęła 15,625 ms czasu CPU, czyli 1,435% jednego rdzenia. W tym czasie równolegle działał zewnętrzny odczyt UIA. Pierwszy Present pustego okna nastąpił po 451,5129 ms. Nie jest to długoterminowy pomiar bezczynności ani obciążenia podczas odtwarzania.
+
+Publiczny film `6718335390845095173`: pierwszy Present po 28,7357 ms, pierwsza klatka po 964,9645 ms, łącznie 96 przekazanych klatek. Pierwsze źródło było `progressive_stream`, bez fallbacku; przy pierwszej klatce transport miał już wszystkie 1 307 586 z 1 307 586 bajtów. `first_frame_before_download_complete=false` pozostaje wynikiem tego odczytu. Zastosowanie źródła progresywnego nie jest samo w sobie dowodem wcześniejszej klatki.
+
+Osobny kontrolowany producent przekazał pierwszą klatkę po 156 ms przy 262 144 z 9 433 690 bajtów. Dekoder pokazał 23 klatki; zaliczono seek, anulowanie i usunięcie pliku. Ten test potwierdza dekodowanie przed EOF dla kontrolowanego źródła, nie czas transferu z CDN TikToka.
+
+### Jakość, pełny ekran i wznowienie w tym przebiegu
+
+Rzeczywisty publiczny film przełączono do opublikowanego wariantu H.264 o rozmiarze 576×1024 i bitrate 1 376 802 bit/s. ID posta pozostało to samo, adres źródła zmienił się na adres z wybranej grupy, a liczba ładowań wzrosła z 1 do 2; dekoder potwierdził podane wymiary. Zegar przed wyborem wskazywał 2,018771 s. Cel przywrócenia wyniósł 2,0188335 s, pierwsza nowa prezentacja miała czas 2,0372918 s, a następnie 2,5520211 s po 16 nowych klatkach. Nie użyto fallbacku. Są to pozycje czasu mediów, nie pomiar opóźnienia całej zmiany jakości.
+
+W lokalnym teście wznowienia zapisano przez DPAPI 1,0399985 s i przywrócono taki sam cel seek. Pierwsza nowa prezentacja nastąpiła przy 1,0582902 s; końcowy czas wyniósł 2,374684 s, z 59 nowymi klatkami po wznowieniu. W ramach tej samej próby pełny ekran przeszedł sześć faz obejmujących zwykłe i zmaksymalizowane okno. Potwierdzono 24 nowe klatki, postęp zegara i stałą liczbę ładowań źródła 2 → 2. Początkowy i przywrócony zewnętrzny prostokąt okna to [0, 0, 1024, 728], przy monitorze [0, 0, 1024, 768] i DPI 96. Rzeczywistych przejść między monitorami o różnych DPI nie testowano.
+
+Publiczny post zdjęciowy miał 16 zdjęć. WIC i własny UI potwierdziły dwa odmienne obrazy 0 i 1 oraz normalną akcję nawigacji. Muzyka miała `HasAudio=true`, `HasVideo=false` i jedno ładowanie źródła. Zegar przeszedł z 0,6867501 s przed zmianą zdjęcia do 0,6867709 s po akcji i 0,9375418 s po prezentacji drugiego obrazu. Timer wynosił 250 ms, a transferów klatek wideo było 0. Test był wyciszony; nie potwierdza słyszalności fizycznego wyjścia audio.
+
+Przy żądanym 1,5× rzeczywisty stosunek postępu czasu mediów do zegara monotonicznego wyniósł około 1,49815× dla wideo i 1,51307× dla lokalnego MP3. Zaliczone zostały gettery tempa bieżącego i domyślnego oraz przywrócenie 1×. Oddzielny test audio potwierdził pauzę, zakończony seek, wznowienie i stop. Nie jest to długoterminowy pomiar synchronizacji dźwięku.
+
+### Paczki i granice pomiaru
+
+Skrypt wykonany na Windows podał EXE x64 o rozmiarze 1 839 104 bajtów i EXE ARM64 o rozmiarze 1 647 104 bajtów oraz sprawdził ich rzeczywiste nagłówki PE. Metadane GitHub i zgodne logi uploadu podają ZIP x64 965 225 bajtów i ZIP ARM64 915 973 bajty. W tym przeglądzie nie pobrano ponownie archiwów do lokalnego sprawdzenia ich zawartości i SHA-256; dokładny sposób weryfikacji opisują [raport](verification-0.4-native-controls.json) i [walidacja](validation.md).
+
+Każda paczka zawiera sześć plików: EXE, krótką instrukcję, dane kompilacji, sumę EXE i dwa pliki notices. Generator w CI objął 65 zależności rejestrowych; notices mają 152 352 oraz 1 512 515 bajtów przed kompresją. Te dokumenty nie są wczytywane przez działającą aplikację. Zrzuty i filmy testowe znajdują się w osobnych artefaktach.
+
+Rozmiar pliku nie jest pomiarem RAM. Nie potwierdzono wykonania ARM64, sprzętowego dekodowania kodeka, fizycznej słyszalności audio ani przewagi nad innymi klientami. Testy czyszczenia cache obejmują pliki, ochronę aktywnego źródła i synchronizację, ale nie są pomiarem czasu kliknięcia i wykonania całej akcji menu.
+
+## Historyczna obserwacja 0.4 — kod 1f8511c
 
 Źródło: [workflow 46215165343](https://github.com/barury11/RustTok/actions/runs/46215165343), kod [`1f8511c2aae9397e1c52d815f2e0caaf76d2f731`](https://github.com/barury11/RustTok/commit/1f8511c2aae9397e1c52d815f2e0caaf76d2f731), [pełny raport](verification-0.4.json). Wszystkie poniższe wartości dotyczą tej jednej rewizji i jednego przebiegu Windows x64. Nie są porównaniem z innym klientem ani z wersją 0.3.
 

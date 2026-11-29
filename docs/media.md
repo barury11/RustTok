@@ -29,9 +29,13 @@ Local sources retain file URLs in the application model. At the Media Foundation
 
 ## Fullscreen, quality and cache controls
 
-These controls were added after the recorded `1f8511c` run. Their new Windows
-execution is pending the next CI run; the existing [verification report](validation.md)
-does not establish their runtime behavior.
+Code `475f3b1b3499cff4728b5c805ebd8fe3fbfbe42f` passed
+[Windows CI 46223787006](https://github.com/barury11/RustTok/actions/runs/46223787006).
+The [native-controls evidence](verification-0.4-native-controls.json) records
+actual fullscreen round trips and a public quality switch, plus Windows cache
+filesystem, queue-handshake and source-change-guard regressions. The complete
+cache-menu interaction was not tested. The earlier
+[`1f8511c` evidence](verification-0.4.json) remains historical.
 
 ### Fullscreen and the native settings menu
 
@@ -49,11 +53,17 @@ published video qualities and **Wyczyść nieużywany cache**. Playback is pause
 while the synchronous native menu is open, then resumes according to the current
 playback intent. No additional rendering engine or polling timer is involved.
 
-The new fullscreen smoke requires new presented frames and advancing playback
-through fullscreen entry and exit, restoration of normal and maximized window
-state, and an unchanged source-load count. Compilation and geometry-only tests
-are not substitutes for that execution. Physical multi-monitor and DPI-change
-coverage remains a separate test.
+The local resume smoke completed six fullscreen phases with 24 new presented
+frames and six advancing clock samples, from 1.5586019 to 2.3546632 seconds.
+Both normal and maximized round trips passed; source loads remained 2 → 2.
+The normal outer rectangle was exactly restored to [0,0,1024,728] on a
+1024×768 monitor, with DPI 96 before and after. Before its first show, the
+application now fits the hidden window's outer rectangle to the monitor's work
+area; later resizing and fullscreen retain their own policies. Physical
+multi-monitor and DPI-change coverage remains a separate test.
+
+The quality smoke invokes the normal source-selection handler. It does not
+constitute a separate automated click-through of the settings popup.
 
 ### Published H.264 qualities
 
@@ -77,12 +87,29 @@ Changing quality records the current playback position, loads the chosen source
 and restores its position through the ordinary bounded seek path while preserving
 playback intent. A new transfer may be required. Auto retains the ordinary source
 and cache selection policy; neither mode performs adaptive bitrate switching.
-The live quality smoke can run only when the returned post has at least two
-distinct selectable encodings. It requires the same post, a different published
-source group, a new load, a restored seek, new frames, advancing playback and
-matching decoder dimensions when provided. Fewer than two suitable encodings
-leave the switch explicitly unverified; they must not set
-`quality_switch_verified=true`.
+`--smoke-native` opens the fixed public post
+[@scout2015/6718335390845095173](https://www.tiktok.com/@scout2015/video/6718335390845095173)
+through the ordinary `BrowseRequest::Video` path. It requires the expected post
+ID both at the first frame and after switching, a different published source
+group, a new load, a restored seek, new frames, advancing playback and matching
+decoder dimensions when provided. The script fails if two distinct selectable
+encodings are unavailable or the actual switch is unverified. It does not use
+a changing first Discover result; the separate service probe checks Discover.
+
+The current run selected a real 576×1024 encoding at 1,376,802 bit/s and confirmed
+the same dimensions in Media Foundation. The position before selection was
+2.018771 seconds; the resume target was 2.0188335, the first new Present was at
+2.0372918, and the final clock was 2.5520211. Sixteen new frames were presented;
+source loads changed from 1 to 2 without fallback, and both post IDs remained
+6718335390845095173. These are observations of this post and run, not a guarantee
+that another post exposes the same qualities.
+
+The `first_frame_*` fields describe the initial source; `quality_switch_*`
+describes the later switch, and `media_source_kind` describes the final source.
+Both sources in this run used `progressive_stream`, but the initial transfer
+was already complete at the first frame: 1,307,586 of 1,307,586 bytes. Therefore
+this public playback does not prove a frame before EOF; the separate controlled
+progressive test supplies that evidence.
 
 ### Safe asynchronous cache cleanup
 
@@ -111,9 +138,10 @@ The final report distinguishes completed cleanup, partial cleanup, Busy,
 cancellation before deletion and failure. Removed byte counts describe deleted
 media files, not guaranteed physical free-space recovery. Tests cover fresh
 pins after a queued Prepared result, cancellation before ACK, timeout, shutdown,
-partial work, foreign files and directory errors; the Windows locked-file test
-and new UI integration still need the pending Windows run. These helper tests
-alone are not an end-to-end click test of the settings action.
+partial work, foreign files and directory errors. These regressions, the
+Windows locked-file test and the source-change-guard tests passed in the current
+run. They are not an end-to-end click test of the settings action; that complete
+menu interaction remains unverified.
 
 ## Validation boundaries
 
@@ -180,6 +208,21 @@ Building for Windows verifies the generated COM signatures and Windows dependenc
 Windows N installations need the Media Feature Pack. Microsoft lists Windows Server 2012 as the minimum server for the [Media Engine factory](https://learn.microsoft.com/en-us/windows/win32/api/mfmediaengine/nf-mfmediaengine-imfmediaengineclassfactory-createinstance); Server CI still does not substitute for Windows 10/11 hardware and driver testing. The opt-in native smoke test in `src/media/smoke.rs` exercises actual pipeline creation, loading and a GPU frame transfer when supplied with a local test video. It also publishes that fixture through the real disk-cache transaction, checks the container-derived `.mp4` suffix, converts the canonical cache path containing spaces and Polish characters into a file URL, then loads and plays the cached copy using a fresh native engine. The cache transport in this test is local and makes no network request.
 
 Audio playback needs a working Windows output endpoint. The CI-only `scripts/ci-audio.ps1` starts Windows Audio and, if the disposable runner has no output device, installs the pinned official [VB-CABLE](https://vb-audio.com/Cable/) base driver after SHA-256, publisher and Windows Authenticode checks. VB-CABLE is VB-Audio donationware; contributions are welcome under its [licensing model](https://vb-audio.com/Services/licensing.htm). The script changes no driver signature enforcement and installs no certificate. This dependency is not bundled with RustTok and is never installed on the user's computer. The native smoke separately requires a real Media Foundation audio clock, pause, seek, resume and stop; successful device installation alone is not playback evidence. CI cannot establish that a human heard sound through physical speakers.
+
+### Evidence scope of the current run
+
+The current run passed 111 portable tests, 182 Windows tests and three separately
+executed native Media Foundation probes. The [evidence record](verification-0.4-native-controls.json)
+binds observations to the source commit, individual CI steps and artifact
+metadata. Package preflight checked PE architecture and emitted executable and
+notice hashes; Actions digests were checked against upload logs. The ZIP files
+were not independently downloaded and rehashed during this review.
+
+Only the current empty-UI and local-resume PNGs received direct visual review.
+The public-video capture and both photo captures remain in the smoke artifact;
+their presence and runtime checks do not claim a manual review of those images.
+Photo navigation and its muted audio clock passed, without a physical listening
+test. See [validation](validation.md) for the complete observations and limits.
 
 ## Primary references
 

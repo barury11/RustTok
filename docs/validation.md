@@ -1,5 +1,7 @@
 # Weryfikacja wersji 0.4
 
+Bieżące dowody dotyczą kodu `475f3b1` i [przebiegu 46223787006](https://github.com/barury11/RustTok/actions/runs/46223787006); pełny zapis zawiera [raport natywnych kontrolek](verification-0.4-native-controls.json). Wyniki `1f8511c` i 0.3 pozostają niżej jako oddzielna historia.
+
 ## Obowiązkowe bramki deterministyczne
 
 1. `cargo fmt --check`, Clippy z `-D warnings`, testy przenośne.
@@ -15,12 +17,16 @@
 11. Prędkość 1,5× dla filmu i muzyki: rzeczywisty postęp czasu mediów względem zegara monotonicznego, zgodny getter oraz przywrócenie 1×. Ustawienie samego pola w interfejsie nie zalicza testu.
 12. Historia i wznowienie: faktyczna prezentacja klatki, asynchroniczny zapis przez worker i DPAPI, odczyt tego pliku, ponowne wybranie źródła, zakończony seek i nowe klatki z postępem zegara. Osobno migracja starszej sesji, limity MRU, stabilna kolejność widoku historii, zachowanie biblioteki przy czyszczeniu oraz błąd końcowego zapisu.
 13. Granice transportu: HTTP 401/403, rozpoznana weryfikacja, limit oraz nieprawidłowy typ mediów kończą bieżącą operację bez próby kolejnego kandydata i bez odświeżenia metadanych. Testy audio sprawdzają też fragmentację nagłówka, ucięty plik i błędy częściowego zapisu.
+14. Warianty jakości: rzeczywiście opublikowane deskryptory, grupy lustrzanych adresów, wiązanie z ID posta, odświeżenie signed URL, brak cichego Auto po utracie wyboru oraz wspólny limit adresów. Nieprawidłowe opcjonalne deskryptory nie mogą odebrać wcześniejszej możliwości odtwarzania w Auto.
+15. Czyszczenie cache: ochrona aktywnego pliku i wyniku przygotowanego po kliknięciu, osobna kolejka, Busy, timeout, anulowanie, shutdown, częściowy wynik, obce pliki i zablokowany plik Windows. Testy guardu UI i helpera nie są pełną próbą kliknięcia menu.
+16. Pełny ekran podczas lokalnego wznowienia: wejście i wyjście dla zwykłego i zmaksymalizowanego okna, nowe klatki oraz postęp zegara, zgodne przywrócenie geometrii i niezmieniona liczba ładowań źródła. Zmiana monitora i DPI pozostaje osobną próbą.
+17. Pakowanie: generator notices z obu grafów Cargo, zablokowany lockfile i przypięty Rust, kontrola SHA-256 dokumentów, rzeczywiste nagłówki MZ/PE/PE32+ i architektura EXE, zgodność commita oraz dokładnie sześć deklarowanych plików przed uploadem.
 
 Przed testami audio CI sprawdza usługi i urządzenia Windows. Gdy tymczasowy runner nie ma wyjścia, skrypt CI instaluje przypięty oficjalny VB-CABLE po sprawdzeniu SHA-256 oraz ważnych podpisów instalatora i katalogu sterownika. Raport `audio-environment.json` dokumentuje tę konfigurację. Nie jest to zależność aplikacji na komputerze użytkownika; nie zmienia się egzekwowania podpisów sterowników. Osobny raport `native-audio.json` nadal musi potwierdzić rzeczywiste odtwarzanie.
 
 ## Niezależne próby publicznego serwisu
 
-- `native-smoke.ps1`: rzeczywiste `/foryou` przez WinHTTP, parser Rust, progresywne źródło lub cache, ponad dwie sekundy Media Foundation, zrzut własnego UI i obserwacja procesu. Licznik pierwszej klatki nie zakłada, że CDN będzie wolniejszy od dekodera.
+- `native-smoke.ps1`: stały publiczny post `@scout2015/video/6718335390845095173` przez WinHTTP, parser Rust, progresywne źródło lub cache, Media Foundation i własny UI. Próba wymaga rzeczywistego przełączenia do innego opublikowanego wariantu H.264 tego samego posta, nowego źródła, przywróconej pozycji, nowych klatek i postępu zegara. Mniej niż dwa odpowiednie warianty nie zalicza tego testu. Początkowe `/foryou` jest osobno sprawdzane przez `service_probe`; licznik pierwszej klatki nie zakłada, że CDN będzie wolniejszy od dekodera.
 - `service_probe`: rzeczywiste odczyty feedu, profilu, pierwszej i kolejnej strony komentarzy. Wyszukiwanie jest zapisywane jako osobna obserwacja, również gdy serwis nie zwróci danych. Odpowiedzi komentarza są próbą najwyżej dwóch stron rzeczywistego rodzica; druga wymaga udanej pierwszej i prawdziwego kursora. Odmowa nie powoduje ponowienia ani zaliczenia funkcji.
 - `photo_probe` i `photo-smoke.ps1`: publiczna karuzela, WinHTTP/WIC, dwie odmienne bitmapy Direct2D i przejście przez normalną akcję UI. Próba UI wymaga audio-only MF, postępu zegara i zachowania jednej ścieżki muzyki przez zmianę zdjęcia; niezależny probe WIC sprawdza tylko obrazy. Odtwarzanie jest wyciszone — test nie potwierdza dźwięku usłyszanego z fizycznych głośników.
 
@@ -37,7 +43,69 @@ Te kroki nie są deterministyczne: serwis, sieć i region mogą odmówić dostę
 
 Wcześniejszy `verification-0.2.json` opisuje historyczny wariant hybrydowy i nie stanowi weryfikacji obecnej architektury. Bieżące dowody należy wiązać z dokładnym SHA nowego kodu i jego uruchomieniem GitHub Actions.
 
-## Zweryfikowana obserwacja 0.4 — kod 1f8511c
+## Bieżąca zweryfikowana obserwacja 0.4 — kod 475f3b1
+
+[Przebieg 46223787006](https://github.com/barury11/RustTok/actions/runs/46223787006) dla kodu [`475f3b1b3499cff4728b5c805ebd8fe3fbfbe42f`](https://github.com/barury11/RustTok/commit/475f3b1b3499cff4728b5c805ebd8fe3fbfbe42f) zakończył się sukcesem. Sprawdzono SHA źródła w logach wszystkich trzech zadań, ich wyniki oraz każdy wymagany krok osobno. [verification-0.4-native-controls.json](verification-0.4-native-controls.json) zawiera raporty, 76 kontroli dowodów, związki źródło–run–artefakt i ograniczenia interpretacji. Późniejszy commit dodający samą dokumentację i obrazy nie zmienia kodu tych paczek.
+
+| Zakres | Wynik tego przebiegu |
+|---|---|
+| Przenośne testy | 111 zaliczonych, 0 błędów; formatowanie i strict Clippy zaliczone |
+| Windows x64 | 182 zwykłe testy zaliczone; trzy pominięte w tej serii testy Media Foundation uruchomiono następnie jawnie i wszystkie zaliczono |
+| Windows ARM64 | Clippy, kompilacja, kontrola architektury PE i pakowanie zaliczone; bez wykonania na urządzeniu ARM64 |
+| Własne okno i UIA | Rzeczywisty renderer, natywne kontrolki i brak providerów przeglądarki; brak procesów potomnych, a w próbie publicznego wideo także brak modułów przeglądarki |
+| Publiczny film | Post `6718335390845095173`, 96 przekazanych klatek, źródło `progressive_stream`, bez fallbacku |
+| Rzeczywista zmiana jakości | Opublikowany H.264 576×1024 przy 1 376 802 bit/s; to samo ID posta, inny adres z wybranej grupy, 1 → 2 ładowania, zakończony seek i 16 nowych klatek |
+| Pełny ekran | Sześć faz podczas lokalnego odtwarzania; przywrócono zwykłe i zmaksymalizowane okno, 24 nowe klatki, postęp zegara i stałe 2 → 2 ładowania |
+| Początkowe rozmiary okna | Zewnętrzny prostokąt [0, 0, 1024, 728] mieści się w monitorze [0, 0, 1024, 768]; DPI 96. Nie wykonano przejścia między różnymi monitorami/DPI |
+| Cache | Regresje plików, świeżych przypięć, kolejki, Busy, timeoutu, anulowania i zamknięcia zaliczone na Windows; osobny pełny test interakcji z akcją menu nadal niewykonany |
+| Kontrolowany strumień przed EOF | Pierwsza klatka przy 262 144 z 9 433 690 bajtów; seek, anulowanie i usunięcie pliku zaliczone |
+| Odkrywaj i profil | 2 początkowe posty Odkrywaj i 9 dostępnych wpisów profilu; brak potwierdzenia pełnej paginacji |
+| Komentarze | 20 + 20 rekordów; 18 nowych ID na drugiej stronie; zgodny post i kursory 0 → 20 → 40 |
+| Odpowiedzi na komentarz | 20 + 20 rekordów; 20 nowych ID na drugiej stronie; poprawny post i rodzic `6718335906996502534`, kursory 0 → 20 → 40 |
+| Panel wątku | Testy stanu i tożsamości UIA; pełnej interakcji z panelem na żywym wątku nie wykonano |
+| Wyszukiwanie serwisu | `unavailable_or_unsupported_response`, 101 ms, `parsed=false`, `passed=false`. Raport nie podaje HTTP 403 ani innego kodu HTTP; nie potwierdza wyników ani przyczyny braku danych |
+| Karuzela i muzyka | 16 zdjęć, odmienne obrazy 0 i 1, rzeczywista nawigacja; audio-only Media Foundation, jedno ładowanie i ciągłość zegara, timer 250 ms, bez transferu klatek wideo |
+| Lokalne audio i tempo | MP3: cache, HasAudio/HasVideo, pauza, seek, wznowienie i stop; rzeczywisty zegar 1,5× dla filmu oraz muzyki i przywrócenie 1× |
+| Historia i wznowienie | DPAPI round-trip, zakończony seek, 59 nowych klatek po wznowieniu i dalszy postęp zegara |
+| Konto i pozostałe ograniczenia | Brak potwierdzonego logowania użytkownika, mutacji konta, fizycznego odsłuchu audio, sprzętowego dekodowania kodeka i wykonania ARM64 |
+
+### Co dokładnie potwierdziło odtwarzanie
+
+Pierwsza klatka publicznego filmu pojawiła się po 964,9645 ms, gdy pobrano już wszystkie 1 307 586 bajtów. `first_frame_before_download_complete=false` jest rzeczywistym wynikiem tej próby. Osobny kontrolowany producent pokazał klatkę po 156 ms przy częściowym źródle; nie jest to pomiar CDN TikToka.
+
+Zmiana jakości zachowała post `6718335390845095173` i użyła źródła z wybranego wariantu. Zegar przed wyborem wskazywał 2,018771 s, cel przywrócenia wyniósł 2,0188335 s, pierwsza nowa prezentacja 2,0372918 s, a końcowa 2,5520211 s. Dekoder potwierdził rozmiar 576×1024. Próba korzysta z normalnego handlera wyboru jakości i rzeczywistego dekodera; nie jest deklaracją osobnego testu wszystkich interakcji z natywnym popupem.
+
+Test lokalnego wznowienia zapisał i odczytał przez DPAPI 1,0399985 s. Pierwsza nowa prezentacja miała czas 1,0582902 s, a końcowy zegar 2,374684 s. Pełny ekran był sprawdzany w tej samej próbie: przywrócenie obu stanów okna nie przeładowało źródła. Czasy mediów nie są pomiarem opóźnienia sieci ani benchmarkiem porównawczym.
+
+Publiczna karuzela zachowała jedno źródło muzyki. Zegar przeszedł z 0,6867501 s przed nawigacją do 0,6867709 s po akcji i 0,9375418 s po pokazaniu drugiego zdjęcia. Próby były wyciszone; `photo_audio_audibility_verified=false` pozostaje niezmienione. Oddzielny `photo_probe` potwierdza WIC i dane zdjęć, a jego `audio_playback_verified=false` nie zastępuje niezależnego udanego testu UI z dźwiękiem.
+
+### Paczki, informacje licencyjne i sposób sprawdzenia
+
+Skrypt pakowania wykonany na Windows sprawdził MZ, zakres nagłówków PE, Machine 0x8664 dla x64 lub 0xAA64 dla ARM64, Magic PE32+, wersję Rust, `Cargo.lock`, notices i tożsamość źródłowego commita. Obliczył SHA-256 EXE i wymusił sześć plików: `RustTok.exe`, `README.md`, `build-info.json`, `SHA256SUMS.txt`, `THIRD_PARTY_NOTICES.txt` i `RUST-STANDARD-LIBRARY-NOTICES.html`. Manifesty budowania i sumy wypisał także do logów.
+
+Metadane GitHub powiązano z tym samym commitem i przebiegiem; digesty ZIP porównano z logami uploadu. **W tym końcowym przeglądzie nie pobrano ponownie ZIP-ów do lokalnego przeliczenia SHA-256 i przeglądu ich zawartości.** Sposób sprawdzenia jest więc inny niż opisany niżej dla historycznego kodu `1f8511c`. Nie przenosi się mocniejszych twierdzeń ze starej paczki na nowe archiwa.
+
+| Artefakt tego przebiegu | Rozmiar ZIP według GitHub | Ważność według metadanych UTC |
+|---|---:|---|
+| [Windows x64](https://github.com/barury11/RustTok/actions/runs/46223787006/artifacts/15295142114) | 965 225 bajtów | 2026-12-29 04:18:06 |
+| [Windows ARM64](https://github.com/barury11/RustTok/actions/runs/46223787006/artifacts/15294987967) | 915 973 bajty | 2026-12-29 04:16:49 |
+| [Raporty i zrzuty smoke](https://github.com/barury11/RustTok/actions/runs/46223787006/artifacts/15295381435) | 1 344 762 bajty | 2026-12-29 04:18:07 |
+| [Informacje licencyjne](https://github.com/barury11/RustTok/actions/runs/46223787006/artifacts/15294803189) | 58 647 bajtów | 2026-12-29 04:13:19 |
+| [Syntetyczne materiały testowe](https://github.com/barury11/RustTok/actions/runs/46223787006/artifacts/15295121614) | 9 412 477 bajtów | 2026-12-04 04:13:39 |
+
+EXE x64 ma 1 839 104 bajty i SHA-256 `f64b81b5e199a17500a8c8c6592db9f115eb29cede4858a9e36aa9bce23705bc`. EXE ARM64 ma 1 647 104 bajty i SHA-256 `d46f0222d06a0045d7b2b32df5409df1f88bcffb496464f771187e87dc6b504c`. To wartości skryptu pakowania Windows, a nie niezależnego ponownego odczytu lokalnie pobranych archiwów. Pakiety nie mają podpisu Authenticode.
+
+CI wygenerował informacje dla 65 zależności rejestrowych z grafów x64 i ARM64. `THIRD_PARTY_NOTICES.txt` ma 152 352 bajty; dokument biblioteki standardowej Rust 1.100.1 ma 1 512 515 bajtów. Ich hashe zgadzają się w obu paczkach. Oryginalne bajty notices są zachowane, duże pliki powstają jako artefakt i nie są przechowywane jako wygenerowany kod w Git. Szczegóły hashy zawiera nowy raport.
+
+### Przegląd obrazów i niezaliczone funkcje
+
+Bezpośrednio obejrzano dokładne PNG [pustego okna](screenshots/native-ui-0.4-controls.png) i [wznowionego filmu lokalnego](screenshots/native-resume-0.4-controls.png), oba 1008×689 pikseli. Powstały z rzeczywistych BMP D3D11 bez skalowania, rysowania lub składania i zostały przekazane ograniczonym eksportem do logu. Ich SHA-256 i zakres przeglądu znajdują się w `capture_review` raportu. Automatyczny manifest eksportu zachowuje własne `manual_visual_review_performed=false`; późniejszy odczyt obrazów jest zapisany osobno.
+
+Aktualny PNG publicznego filmu ma 301 162 bajty i nie został objęty tym bezpośrednim przeglądem. Zrzuty publicznej karuzeli również nie były w tym przebiegu obejrzane; testy sprawdziły ich istnienie, odmienne odciski pikseli, nawigację i ciągłość audio. Oryginalne obrazy pozostają w artefakcie smoke. Starsze obrazy poniżej nie są prezentowane jako zrzuty nowego kodu.
+
+**Pełny klient wszystkich funkcji TikToka pozostaje nieukończony.** Publiczne wyszukiwanie, pełna paginacja feedu i profilu, autoryzacja E2E użytkownika, prywatne feedy i listy konta, reakcje i inne mutacje, DM, powiadomienia, publikacja, LIVE oraz edytor/Duet/Stitch nie są zaliczone jako kompletne. Zielony workflow ani udane publiczne odtwarzanie nie dowodzą tych funkcji.
+
+## Historyczna zweryfikowana obserwacja 0.4 — kod 1f8511c
 
 [Przebieg 46215165343](https://github.com/barury11/RustTok/actions/runs/46215165343) dla kodu [`1f8511c2aae9397e1c52d815f2e0caaf76d2f731`](https://github.com/barury11/RustTok/commit/1f8511c2aae9397e1c52d815f2e0caaf76d2f731) zakończył się sukcesem. Sprawdzono wszystkie trzy zadania oraz osobno wymagane kroki publicznego wideo, danych i zdjęć. Pełne powiązanie źródła, raporty, wyniki i sumy paczek znajdują się w [verification-0.4.json](verification-0.4.json). Późniejsze zmiany kodu wymagają osobnego przebiegu; zmiany samej dokumentacji nie zmieniają przetestowanego EXE.
 

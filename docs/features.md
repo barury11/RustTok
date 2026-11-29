@@ -2,24 +2,24 @@
 
 Implementacja i potwierdzone działanie na serwerze to osobne statusy. Brak danych, odmowa i potwierdzona pusta lista są rozróżniane. Niedokończona funkcja konta nie zmienia lokalnego licznika, udając sukces serwera.
 
-Zapisane wyniki Windows dotyczą kodu `1f8511c` i [przebiegu 46215165343](https://github.com/barury11/RustTok/actions/runs/46215165343). Dodane później pełny ekran, menu Ustawienia, wybór jakości i ręczne czyszczenie cache są zaimplementowane, ale ich wykonanie na Windows oczekuje na najbliższy CI. Wiersze tych funkcji nie są deklaracją zaliczonego testu całego UI.
+Bieżące wyniki dotyczą kodu `475f3b1b3499cff4728b5c805ebd8fe3fbfbe42f` i [przebiegu 46223787006](https://github.com/barury11/RustTok/actions/runs/46223787006): 111 testów przenośnych, 182 testy Windows oraz trzy oddzielnie uruchomione próby Media Foundation. [Raport natywnych kontrolek](verification-0.4-native-controls.json) potwierdza wykonanie pełnego ekranu i rzeczywiste przełączenie jakości. Testy plików cache, kolejki i blokady zmiany źródła przeszły; całego kliknięcia akcji czyszczenia w menu nie przetestowano. Poprzedni [raport 1f8511c](verification-0.4.json) pozostaje zapisem historycznym.
 
 | Funkcja | Implementacja | Granica i weryfikacja |
 |---|---|---|
 | Własny UI | Tak | Direct2D/DirectWrite, klawiatura, UIA; rzeczywiste okno w CI |
 | Wideo lokalne i HTTPS | Tak | Media Foundation i kodeki Windows |
 | Prędkość odtwarzania | Tak | 0,5× / 1× / 1,5× / 2×; bieżący Windows CI potwierdził rzeczywisty zegar przy 1,5× dla filmu i muzyki oraz przywrócenie 1× |
-| Pełny ekran | Zaimplementowany; Windows oczekuje na CI | Przycisk, F11 i powrót Esc; okno bez ramek na bieżącym monitorze, przywrócenie zwykłego lub zmaksymalizowanego okna, bez zmiany źródła mediów |
-| Natywne Ustawienia | Zaimplementowane; Windows oczekuje na CI | Przycisk i Ctrl+, otwierają menu jakości oraz czyszczenia cache; nie są ustawieniami konta TikTok |
-| Wybór jakości wideo | Zaimplementowany; próba na żywo oczekuje na CI | Auto oraz rzeczywiste warianty H.264 posta; wymiary/bitrate tylko z opublikowanych danych. Zmiana ma zachować pozycję i zamiar odtwarzania; brak wybranego wariantu jest błędem. Mniej niż dwa odrębne warianty oznaczają nieprzetestowane przełączenie, nie sukces |
-| Czyszczenie nieużywanego cache | Zaimplementowane; integracja Windows oczekuje na CI | Jedno żądanie w istniejącym workerze, świeża ochrona aktywnego pliku, zachowanie plików progresywnych, limit 4096 wpisów i wynik częściowy. Stan zajętości nie usuwa plików i nie uruchamia ponowienia; biblioteka, historia, konto i oryginalne pliki są poza zakresem |
+| Pełny ekran | Tak; wykonanie Windows potwierdzone | F11/Esc, zwykłe i zmaksymalizowane okno: sześć faz, 24 nowe klatki i postęp zegara przy liczbie ładowań 2 → 2. Przywrócono dokładny prostokąt [0,0,1024,728] na monitorze 1024×768, DPI 96. Przenoszenie między monitorami o różnym DPI pozostaje niezweryfikowane |
+| Natywne Ustawienia | Tak; bez osobnego testu całej interakcji z menu | Przycisk i Ctrl+, otwierają menu jakości oraz czyszczenia cache; to lokalne ustawienia odtwarzacza. Próba jakości wywołała normalną obsługę wyboru, bez osobnego automatycznego kliknięcia popupu |
+| Wybór jakości wideo | Tak; rzeczywiste przełączenie potwierdzone | Auto oraz opublikowane warianty H.264. Próba stałego posta 6718335390845095173 potwierdziła inną grupę źródeł tego samego posta, 576×1024 / 1 376 802 bit/s, przywrócenie pozycji, 16 nowych klatek i ładowania 1 → 2. Brak drugiego wariantu powoduje błąd tej bramki smoke; Auto nie oznacza adaptacyjnego bitrate |
+| Czyszczenie nieużywanego cache | Tak; testy Windows zaliczone, całe menu E2E nieprzetestowane | Testy rzeczywistych plików, świeżej ochrony po Prepared, ACK, anulowania, timeoutu, blokady pliku i blokady zmiany źródła przeszły. Limit 4096 wpisów i wynik częściowy; aktywny plik oraz pliki progresywnego pobierania pozostają chronione. Biblioteka, historia, konto i oryginalne pliki są poza zakresem |
 | Progresywne wideo | Tak | IMFByteStream, znana długość, MP4 faststart; osobny test klatki przed EOF |
 | Pełne pobranie awaryjne | Tak | Inny kontener, nieznana długość lub pojedyncza odmowa Media Foundation |
 | Karuzele zdjęć | Tak | imagePost, WIC, EXIF, Direct2D, nawigacja i licznik; WebP zależy od kodeka Windows |
 | Muzyka karuzeli | Tak | Ograniczony transfer z kontrolą nagłówka binarnego, Media Foundation audio-only, pauza/seek/mute/volume. Publiczny test potwierdził jedno ładowanie i ciągłość zegara po zmianie zdjęcia; wyciszony test nie jest odsłuchem głośników |
 | Publiczne Odkrywaj | Tak | Początkowe posty, brak potwierdzonego kursora dalszego feedu |
 | Profil i posty | Tak | Częściowa lista embed; brak paginacji pełnego konta |
-| Komentarze | Odczyt | Kursor serwera; do 1000 komentarzy, 128 KiB tekstu i 2048 fragmentów z komunikatem o limicie |
+| Komentarze | Odczyt | Bieżący WinHTTP: dwie strony po 20 komentarzy, 18 nowych ID na drugiej stronie, zgodny post i kursor. Do 1000 komentarzy, 128 KiB tekstu i 2048 fragmentów z komunikatem o limicie |
 | Odpowiedzi na komentarze | Odczyt i natywny panel wątku | Bieżący WinHTTP potwierdził dwie strony po 20 odpowiedzi, 20 nowych ID na drugiej stronie, kursory 0 → 20 → 40 i poprawny post oraz rodzica. UI ma testy stanów i tożsamości UIA; nie wykonano osobnego testu interakcji z całym panelem na żywym wątku |
 | Opis i liczniki | Tak | Brak pola nie jest zastępowany zerem |
 | Lokalne zapisane | Tak | Bez synchronizacji kolekcji TikTok |
@@ -29,7 +29,7 @@ Zapisane wyniki Windows dotyczą kodu `1f8511c` i [przebiegu 46215165343](https:
 | Zapis zmian w tle | Zaimplementowany | Jedna aktywna i jedna najnowsza oczekująca migawka, atomowy zapis DPAPI, potwierdzenie końcowego zapisu przy wyjściu |
 | Kopiowanie linku | Tak | Lokalna operacja |
 | Pliki i playlisty | Tak | HTTPS i JSON projektu |
-| Wyszukiwanie | Adapter i UI | Bieżący WinHTTP: HTTP 403 / access_denied. Oddzielna pojedyncza próba general/full: HTTP 200 z pustym ciałem, innym transportem. Żadna z prób nie potwierdziła wyników |
+| Wyszukiwanie | Adapter i UI; wyniki niepotwierdzone | Bieżący WinHTTP: unavailable_or_unsupported_response po 101 ms; raport nie podaje kodu HTTP. Brak potwierdzonego wyniku wyszukiwania |
 | Natywny QR | Przepływ zaimplementowany | Własne okno i encoder; inicjalizacja była obserwowana, ale cały login użytkownika nie został potwierdzony |
 | Sesja konta | Cykl życia zaimplementowany | Jar, nonce, account/info, odnowienie, błędy i logout; schemat SDK wymaga zalogowanej odpowiedzi E2E |
 | Zapamiętanie konta | Tak, opcjonalne | DPAPI użytkownika Windows, test round-trip; odtworzenie cookies nie oznacza zalogowania |
@@ -41,15 +41,17 @@ Zapisane wyniki Windows dotyczą kodu `1f8511c` i [przebiegu 46215165343](https:
 | LIVE/interakcje LIVE | Nieukończone | Osobne media i komunikaty |
 | Duet, Stitch, efekty, edycja | Nieukończone | Brak natywnego procesu tworzenia treści |
 
+Historycznie kod `1f8511c` w [przebiegu 46215165343](https://github.com/barury11/RustTok/actions/runs/46215165343) otrzymał przy wyszukiwaniu HTTP 403 / access_denied. Oddzielna wcześniejsza pojedyncza próba general/full innym transportem zwróciła HTTP 200 z pustym ciałem. Są to wcześniejsze obserwacje, nie kod HTTP bieżącej próby; żadna nie potwierdziła wyników.
+
 ## Plan pozostałych funkcji i warunki zaliczenia
 
-**Pełny klient wszystkich funkcji TikToka nie jest jeszcze ukończony.** Poniżej jest plan dalszej implementacji i walidacji. Publiczne wyszukiwanie, dalszy feed, pełny profil i LIVE pozostają nieukończonymi integracjami; nie ma dowodu, że każda z nich wymaga zalogowania. Odczyt dwóch stron odpowiedzi ma już potwierdzenie serwera, a pełna interakcja z natywnym panelem nadal wymaga osobnej próby. Bieżące wyniki są związane z kodem `1f8511c` i [przebiegiem 46215165343](https://github.com/barury11/RustTok/actions/runs/46215165343).
+**Pełny klient wszystkich funkcji TikToka nie jest jeszcze ukończony.** Poniżej jest plan dalszej implementacji i walidacji. Publiczne wyszukiwanie, dalszy feed, pełny profil i LIVE pozostają nieukończonymi integracjami; nie ma dowodu, że każda z nich wymaga zalogowania. Odczyt dwóch stron odpowiedzi ma już potwierdzenie serwera, a pełna interakcja z natywnym panelem nadal wymaga osobnej próby. Bieżące wyniki są związane z kodem `475f3b1b` i [przebiegiem 46223787006](https://github.com/barury11/RustTok/actions/runs/46223787006). Pełny ekran i przełączenie opublikowanej jakości mają już dowód rzeczywistego odtwarzania; pozostałe granice tych kontrolek opisano poniżej.
 
 | Następny zakres | Co trzeba zaimplementować lub dokończyć | Warunek potwierdzenia |
 |---|---|---|
-| Weryfikacja pełnego ekranu | Uruchomić nową próbę Windows dla gotowego przełączania i odtwarzania | Wejście i wyjście dla zwykłego oraz zmaksymalizowanego okna, przywrócona geometria, nowe klatki i postęp zegara bez nowego ładowania źródła; zmiany DPI i wielu monitorów pozostają osobnym sprawdzeniem sprzętowym |
-| Weryfikacja wyboru jakości | Uruchomić nową próbę publicznego filmu z co najmniej dwoma odrębnymi wariantami H.264 | Zmiana do innej opublikowanej grupy adresów tego samego posta, nowy load, przywrócony seek, nowe klatki i dalszy zegar; brak drugiego wariantu ma pozostać jawnie nieprzetestowany |
-| Weryfikacja czyszczenia cache | Wykonać nowe testy Windows właściciela cache i kolejki oraz sprawdzić akcję Ustawienia w działającym UI | Aktywny plik, oczekujący wynik i otwarty spool pozostają chronione; zajętość, anulowanie, zablokowany plik i zamknięcie kończą się jawnym wynikiem bez zakleszczenia. Test helpera nie zastępuje próby kliknięcia całej akcji UI |
+| Pełny ekran na różnych monitorach | Uzupełnić zaliczoną próbę jednego monitora o fizyczne przejścia między monitorami i zmianę DPI | Poprawna geometria, skala i powrót do okna przy zachowanym odtwarzaniu; bieżące sześć faz przy DPI 96 nie dowodzi takiego przejścia |
+| Interakcja z menu jakości | Uzupełnić zaliczone przełączenie normalną obsługą wyboru o osobną próbę otwarcia popupu i wskazania pozycji | Wybór rzeczywistego wariantu klawiaturą lub wskaźnikiem, właściwa etykieta i zachowany stan; obecny smoke dowodzi przełączenia źródła, pozycji i klatek, lecz nie całej interakcji z popupem |
+| Interakcja z czyszczeniem cache | Uzupełnić zaliczone testy systemu plików, kolejki i blokady źródła o akcję Ustawienia w działającym UI | Kliknięcie, świeża ochrona źródła, blokada zmiany materiału, anulowanie i końcowy komunikat. Testy backendu nie zastępują całego przepływu menu |
 | Publiczne wyszukiwanie | Ustalić przyjmowany schemat zwykłego żądania; osobno parsować obsługiwane rodzaje wyników i pokazać je we własnym UI | Rzeczywista niepusta odpowiedź powiązana z zapytaniem, wybór wyniku i otwarcie właściwego posta/profilu; puste ciało HTTP 200 nadal jest brakiem obsługi |
 | Dalszy publiczny feed i pełny profil | Ustalić kursor lub rzeczywisty mechanizm kolejnej porcji; dodać pobieranie, deduplikację i anulowanie starego widoku | Dwie rzeczywiste porcje z nowymi ID i zgodnym źródłem; ponowne pokazanie tych samych początkowych postów nie zalicza paginacji |
 | Interakcja z wątkiem odpowiedzi | Odczyt endpointu i dalszej strony już potwierdzony; wykonać dodatkową próbę otwarcia, stronicowania i powrotu we własnym panelu | Rzeczywiste kliknięcie właściwego rodzica, zgodne odpowiedzi, brak mieszania wątków i zachowany scroll po powrocie. Test serwera i testy stanów nie zastępują całego przepływu UI |

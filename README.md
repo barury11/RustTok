@@ -4,16 +4,16 @@ RustTok jest klientem Windows z własnym interfejsem Direct2D / DirectWrite, kom
 
 Wersja 0.4 dodaje progresywne odtwarzanie, natywne karuzele zdjęć ze ścieżką dźwiękową, prędkość odtwarzania, publiczne wątki komentarzy oraz lokalną historię z wznawianiem. Ekran logowania QR korzysta ze wspólnej własnej sesji HTTPS i opcjonalnego zapisu DPAPI. **Pełne logowanie na koncie użytkownika i działania konta nie zostały jeszcze potwierdzone w teście rzeczywistej sesji.** Samo wyświetlenie QR, otrzymanie cookies lub HTTP 200 nie jest traktowane jako zalogowanie.
 
-**Nowszy kod dodaje pełny ekran, natywne Ustawienia, wybór opublikowanej jakości H.264 i czyszczenie nieużywanego cache w tle. Wykonanie tych zmian na Windows oczekuje na następny przebieg CI.** Paczki, zrzut i zapisane wyniki `1f8511c` poniżej dotyczą wcześniejszego kodu.
+**Windows CI potwierdził rzeczywiste przełączenie opublikowanej jakości H.264 z przywróceniem pozycji oraz pełny ekran bez ponownego ładowania materiału.** Natywne **Ustawienia** zawierają wybór jakości i czyszczenie cache. Regresje plików, kolejki i anulowania czyszczenia przeszły; osobnej próby kliknięcia całej akcji czyszczenia w menu jeszcze nie wykonano.
 
 ## Pobieranie i uruchomienie
 
-Zweryfikowane paczki dla kodu [`1f8511c`](https://github.com/barury11/RustTok/commit/1f8511c2aae9397e1c52d815f2e0caaf76d2f731) pochodzą z [przebiegu 46215165343](https://github.com/barury11/RustTok/actions/runs/46215165343):
+Paczki dla przetestowanego kodu [`475f3b1`](https://github.com/barury11/RustTok/commit/475f3b1b3499cff4728b5c805ebd8fe3fbfbe42f) pochodzą z [przebiegu 46223787006](https://github.com/barury11/RustTok/actions/runs/46223787006):
 
-| Paczka | Rozmiar EXE | Weryfikacja |
-|---|---:|---|
-| [Windows x64](https://github.com/barury11/RustTok/actions/runs/46215165343/artifacts/15291762467) | 1 780 736 bajtów, około 1,70 MiB | Kompilacja oraz rzeczywiste wykonanie na Windows |
-| [Windows ARM64](https://github.com/barury11/RustTok/actions/runs/46215165343/artifacts/15291667217) | 1 597 440 bajtów, około 1,52 MiB | Kompilacja i pakowanie; bez wykonania na ARM64 |
+| Paczka | Rozmiar EXE według CI | ZIP według GitHub | Weryfikacja |
+|---|---:|---:|---|
+| [Windows x64](https://github.com/barury11/RustTok/actions/runs/46223787006/artifacts/15295142114) | 1 839 104 bajty, około 1,75 MiB | 965 225 bajtów | Kompilacja oraz rzeczywiste wykonanie na Windows x64 |
+| [Windows ARM64](https://github.com/barury11/RustTok/actions/runs/46223787006/artifacts/15294987967) | 1 647 104 bajty, około 1,57 MiB | 915 973 bajty | Kompilacja, kontrola PE i pakowanie; bez wykonania na ARM64 |
 
 Rozpakuj odpowiedni ZIP i uruchom `RustTok.exe`. Windows 10/11 potrzebuje składników Media Foundation; Windows N wymaga Media Feature Pack. Artefakty tego przebiegu mają retencję do 2026-12-29; źródło i raport pozostają w repozytorium. Kolejne paczki powstają w [GitHub Actions](https://github.com/barury11/RustTok/actions).
 
@@ -28,24 +28,26 @@ Rozpakuj odpowiedni ZIP i uruchom `RustTok.exe`. Windows 10/11 potrzebuje skład
 
 Dokładny stan testów i dowody opisuje [dokumentacja weryfikacji](https://github.com/barury11/RustTok/blob/main/docs/validation.md). ARM64 jest kompilowany i pakowany; wykonanie na fizycznym urządzeniu ARM64 pozostaje osobną bramką. Pakiety nie mają podpisu Authenticode.
 
-Przebieg potwierdził 101 testów przenośnych, 161 testów Windows i trzy dodatkowe jawne testy Media Foundation. Osobno przeszły publiczne wideo, dwie strony odpowiedzi na komentarz, karuzela z ciągłością muzyki oraz rzeczywiste wznowienie po zapisie DPAPI. Wyszukiwanie serwisu nadal zwróciło błąd dostępu i nie jest zaliczane jako działające. **Pełna zgodność ze wszystkimi funkcjami TikToka nie jest ukończona.**
+Przebieg potwierdził 111 testów przenośnych, 182 testy Windows i trzy dodatkowe jawne testy Media Foundation. Osobno przeszły publiczne wideo ze zmianą jakości, pełny ekran podczas wznowionego filmu, dwie strony odpowiedzi na komentarz i karuzela z ciągłością muzyki. [Nowy raport](docs/verification-0.4-native-controls.json) wiąże wyniki z dokładnym kodem, zawiera 76 kontroli dowodów i opisuje sposób weryfikacji paczek. EXE, PE i notices sprawdził skrypt wykonany na Windows; metadane ZIP porównano z logami uploadu, bez ponownego lokalnego pobrania i hashowania archiwów. Wyszukiwanie zwróciło `unavailable_or_unsupported_response` i pozostaje niepotwierdzone. **Pełna zgodność ze wszystkimi funkcjami TikToka nie jest ukończona.**
 
-![Rzeczywisty interfejs RustTok podczas odtwarzania publicznego filmu](docs/screenshots/native-tiktok-0.4.png)
+![Rzeczywisty RustTok po wznowieniu lokalnego filmu testowego i przełączeniach pełnego ekranu](docs/screenshots/native-resume-0.4-controls.png)
+
+Zrzut pochodzi z tego samego przebiegu i przedstawia lokalny film testowy. Osobno obejrzano [gotowe natywne okno](docs/screenshots/native-ui-0.4-controls.png). Aktualne zrzuty publicznego filmu i zdjęć są w artefakcie smoke, ale nie były objęte tym bezpośrednim przeglądem wizualnym.
 
 ## Obecny zakres
 
 | Funkcja | Zachowanie 0.4 |
 |---|---|
 | Publiczne wideo | Dane posta, niezmienione adresy CDN, własny odtwarzacz, pauza, głośność, przewijanie, zapętlenie i prędkość 0,5× / 1× / 1,5× / 2× |
-| Pełny ekran | Przycisk lub F11; powrót przez F11 albo Esc, z przywróceniem okna i bez ponownego otwierania materiału. Weryfikacja nowej ścieżki na Windows oczekuje na CI |
-| Ustawienia i jakość | Natywne menu pod przyciskiem Ustawienia i Ctrl+,; Auto oraz warianty H.264 rzeczywiście opublikowane dla posta, z rozmiarem i bitrate, jeśli serwis je podał. Zmiana jakości przywraca pozycję odtwarzania; test na żywo wymaga co najmniej dwóch odrębnych wariantów i jeszcze nie jest zaliczony |
-| Czyszczenie cache | Jedna operacja w tle, chroniąca odtwarzany materiał; wynik podaje liczbę usuniętych plików i bajtów oraz ewentualne częściowe wykonanie. Historia, biblioteka i konto pozostają. Nowa integracja Windows oczekuje na CI |
+| Pełny ekran | Przycisk lub F11; powrót przez F11 albo Esc. Rzeczywisty test potwierdził przywrócenie zwykłego i zmaksymalizowanego okna, nowe klatki i brak ponownego ładowania materiału |
+| Ustawienia i jakość | Natywne menu pod przyciskiem Ustawienia i Ctrl+,; Auto oraz warianty H.264 opublikowane dla posta. Na publicznym filmie potwierdzono zmianę do wariantu 576×1024 przy 1 376 802 bit/s, właściwy post, przywrócenie pozycji i 16 nowych klatek |
+| Czyszczenie cache | Jedna operacja w tle, chroniąca odtwarzany materiał; wynik podaje usunięte pliki i bajty oraz częściowe wykonanie. Regresje ochrony plików, zajętości, anulowania i zamknięcia zaliczone; pełna interakcja z akcją menu pozostaje osobną bramką |
 | Odtwarzanie w trakcie pobierania | Własny IMFByteStream nad ograniczonym plikiem; zgodny MP4 z metadanymi na początku i znaną długością |
 | Plan B odtwarzania | Pełne pobranie do cache dla pozostałych kontenerów; pojedynczy fallback, gdy Media Foundation odrzuci źródło progresywne |
 | Karuzele zdjęć | imagePost, WIC, Direct2D, poprzednie/następne zdjęcie, licznik, EXIF i klawiatura; Media Foundation odtwarza opublikowaną ścieżkę dźwiękową bez restartu przy zmianie zdjęcia |
 | Odkrywaj | Początkowy publiczny zestaw /foryou; bez deklaracji pełnego spersonalizowanego feedu i nieskończonej paginacji |
 | Profile | Publiczne dane i częściowa lista postów z /embed/@użytkownik |
-| Komentarze | Odczyt i kolejne strony z prawdziwym kursorem serwera; osadzone odpowiedzi i własny panel wątku. W bieżącej próbie endpoint odpowiedzi zwrócił 20 + 20 nowych ID; interakcja z panelem wątku ma osobne testy kodu, bez niezależnego testu UI całego przepływu |
+| Komentarze | Odczyt i kursory serwera; w bieżącej próbie 20 + 20 rekordów, w tym 18 nowych ID na drugiej stronie. Odpowiedzi: 20 + 20 rekordów i 20 nowych ID na drugiej stronie. Własny panel wątku ma testy stanów, bez osobnego pełnego testu interakcji na żywym wątku |
 | Opisy i statystyki | Rzeczywiste wartości, jeśli są w odpowiedzi; brak pola pozostaje brakiem danych |
 | Zapisane i udostępnianie | Lokalne zakładki oraz kopiowanie oryginalnego linku |
 | Historia na tym komputerze | Do 1000 rzeczywiście pokazanych materiałów, kolejność ostatniego oglądania, wznowienie filmu i zdjęcia; osobne czyszczenie historii zachowuje bibliotekę i zakładki |
@@ -81,7 +83,7 @@ Historia powstaje po faktycznym pokazaniu klatki lub zdjęcia. Sam import, zazna
 - UI nie wykonuje synchronicznych żądań sieciowych. Pauza i minimalizacja wyłączają ciągłe odświeżanie. Dla muzyki zdjęć wystarcza aktualizacja kontrolek co 250 ms, bez odpytywania klatek wideo; nieruchome zdjęcie bez audio nie potrzebuje tego timera.
 - Transfer używa bufora 64 KiB. Skompresowany film trafia na dysk, a Media Foundation przekazuje klatki do współdzielonego D3D11.
 - Cache i pliki progresywne mieszczą się w 512 MiB; pojedynczy film ma limit 128 MiB. Seek do niepobranego fragmentu czeka na pobranie prefiksu — nie jest to transport HTTP Range.
-- Ręczne czyszczenie cache korzysta z istniejącego workera transferu, z limitem 4096 odwiedzonych wpisów na operację; nie dodaje wątku ani timera odpytywania. Pełny ekran zachowuje ten sam odtwarzacz. Te zmiany nie mają jeszcze nowych pomiarów Windows.
+- Ręczne czyszczenie cache korzysta z istniejącego workera transferu, z limitem 4096 odwiedzonych wpisów na operację; nie dodaje wątku ani timera odpytywania. Pełny ekran zachowuje ten sam odtwarzacz. Nowy przebieg obejmuje pełny ekran i zmianę jakości, ale nie wyznacza osobnego kosztu czyszczenia ani przewagi nad innymi klientami.
 - Zdjęcie: do 12 MiB wejścia, 16 megapikseli przed skalowaniem i bok do 2048 pikseli w teksturze. WIC działa poza UI.
 - Audio zdjęć: pełne pobranie do 16 MiB w tym samym cache, przez własny WinHTTP i kontekst posta. Pauza, przewijanie, wyciszenie i głośność używają tego samego silnika co filmy. CI sprawdza zegar i stany odtwarzania z wyciszonym wyjściem; nie jest odsłuchem fizycznych głośników.
 - Nie ma zewnętrznego proxy pobierającego treści ani ukrytej przeglądarki. Podpisane adresy mediów pozostają niezmienione.
@@ -121,6 +123,7 @@ Repozytorium i artefakty nie zawierają cookies konta, tokenów QR, podpisanych 
 - [Macierz funkcji](docs/features.md)
 - [Wydajność](docs/performance.md)
 - [Weryfikacja i dowody](docs/validation.md)
-- [Bieżący raport 0.4 z wynikami i sumami paczek](docs/verification-0.4.json)
+- [Bieżący raport 0.4 — natywne sterowanie, wyniki i paczki](docs/verification-0.4-native-controls.json)
+- [Historyczny raport 0.4 — kod 1f8511c](docs/verification-0.4.json)
 - [Natywny tor mediów](docs/media.md)
 - [Historyczny pomiar 0.3](docs/verification-0.3.json)
