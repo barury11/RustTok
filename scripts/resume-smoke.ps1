@@ -69,6 +69,39 @@ try {
         [double]$result.playback_seconds + 0.02 -lt $final) {
         throw 'The native playback clock did not resume from its persisted position and continue advancing.'
     }
+    if (-not $result.fullscreen_verified -or -not $result.fullscreen_windowed_restore_verified -or
+        -not $result.fullscreen_maximized_restore_verified -or -not $result.fullscreen_source_unchanged -or
+        $result.fullscreen_source_load_count_before -ne $result.fullscreen_source_load_count_after -or
+        $result.fullscreen_source_load_count_before -lt 2 -or $result.fullscreen_new_frames_presented -lt 15 -or
+        $result.fullscreen_dpi_before -ne $result.fullscreen_dpi_after -or $result.fullscreen_dpi_before -le 0) {
+        throw 'Fullscreen did not preserve source, new frames, window placement, maximization and DPI.'
+    }
+    if ($result.fullscreen_seconds_samples.Count -ne 6 -or
+        $result.fullscreen_window_rect_before.Count -ne 4 -or
+        $result.fullscreen_window_rect_after.Count -ne 4 -or
+        $result.fullscreen_monitor_rect.Count -ne 4) {
+        throw 'Missing fullscreen clock or actual Win32 geometry observations.'
+    }
+    $previous = $null
+    foreach ($sample in $result.fullscreen_seconds_samples) {
+        if ($null -eq $sample) { throw 'Missing fullscreen media clock sample.' }
+        $seconds = [double]$sample
+        if ([double]::IsNaN($seconds) -or [double]::IsInfinity($seconds) -or $seconds -lt $target -or
+            ($null -ne $previous -and $seconds + 0.000001 -lt $previous + 0.15)) {
+            throw 'Playback failed to advance continuously through fullscreen and both restoration paths.'
+        }
+        $previous = $seconds
+    }
+    if ($final + 0.02 -lt $previous) { throw 'Final media clock predates the fullscreen playback proof.' }
+    for ($index = 0; $index -lt 4; $index++) {
+        if ($result.fullscreen_window_rect_before[$index] -ne $result.fullscreen_window_rect_after[$index]) {
+            throw 'Fullscreen changed the original window position or size.'
+        }
+    }
+    if ($result.fullscreen_monitor_rect[2] -le $result.fullscreen_monitor_rect[0] -or
+        $result.fullscreen_monitor_rect[3] -le $result.fullscreen_monitor_rect[1]) {
+        throw 'Fullscreen monitor bounds are invalid.'
+    }
     if (-not (Test-Path -LiteralPath $capture)) { throw 'Native local resume produced no frame capture.' }
     Get-Content -LiteralPath $report
 } finally {

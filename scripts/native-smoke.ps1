@@ -63,10 +63,55 @@ try {
         $result.public_video_count -lt 1) {
         throw 'The report does not prove native HTTPS retrieval and real native video playback.'
     }
-    if ($result.media_source_kind -eq 'progressive_stream' -and
+    if ($result.first_frame_media_source_kind -notin @('disk_cache', 'progressive_stream') -or
+        $result.first_frame_video_id -ne $result.current_video_id) {
+        throw 'Initial startup observations are not bound to the played public post and its initial source type.'
+    }
+    if ($result.first_frame_media_source_kind -eq 'progressive_stream' -and
         ($null -eq $result.first_frame_downloaded_bytes -or $null -eq $result.first_frame_total_bytes -or
          $result.first_frame_downloaded_bytes -gt $result.first_frame_total_bytes)) {
         throw 'Progressive playback did not record a consistent first-frame byte observation.'
+    }
+    if ($result.quality_switch_available -isnot [bool] -or $result.quality_switch_verified -isnot [bool]) {
+        throw 'Public playback did not report whether a real alternate encoding was available.'
+    }
+    if ($result.quality_switch_available) {
+        if (-not $result.quality_switch_verified -or $result.quality_switch_status -ne 'verified' -or
+            $result.quality_switch_new_frames -lt 8 -or
+            -not $result.quality_switch_actual_source_in_selected_variant -or -not $result.quality_switch_source_url_changed -or
+            $result.quality_switch_initial_post_id -ne $result.current_video_id -or
+            $result.quality_switch_final_post_id -ne $result.current_video_id -or
+            $result.quality_switch_decoder_width -le 0 -or $result.quality_switch_decoder_height -le 0) {
+            throw 'Selecting a published alternate encoding did not produce a verified new source and frames.'
+        }
+        $expectedLoads = [long]$result.quality_switch_source_load_count_before + $(if ($result.quality_switch_fallback_used) { 2 } else { 1 })
+        if ([long]$result.quality_switch_source_load_count_after -ne $expectedLoads) {
+            throw 'Quality selection performed an unexpected number of source loads or fallback attempts.'
+        }
+        foreach ($name in @('quality_switch_seconds_before', 'quality_switch_resume_target',
+                            'quality_switch_first_present_seconds', 'quality_switch_final_seconds')) {
+            if ($null -eq $result.$name) { throw "Missing quality switch clock: $name." }
+            $number = [double]$result.$name
+            if ([double]::IsNaN($number) -or [double]::IsInfinity($number)) {
+                throw "Invalid quality switch clock: $name."
+            }
+        }
+        $before = [double]$result.quality_switch_seconds_before
+        $target = [double]$result.quality_switch_resume_target
+        $first = [double]$result.quality_switch_first_present_seconds
+        $final = [double]$result.quality_switch_final_seconds
+        if ($before -le 2 -or [Math]::Abs($target - $before) -gt 0.1 -or $first + 0.1 -lt $target -or
+            $final -lt $target + 0.5 -or $final -lt $first + 0.25 -or
+            [double]$result.playback_seconds + 0.02 -lt $final) {
+            throw 'Changing quality reset the playback position or failed to continue the actual media clock.'
+        }
+        if ($null -ne $result.quality_switch_width -and $null -ne $result.quality_switch_height -and
+            ($result.quality_switch_width -ne $result.quality_switch_decoder_width -or
+             $result.quality_switch_height -ne $result.quality_switch_decoder_height)) {
+            throw 'The decoded dimensions differ from the selected published encoding.'
+        }
+    } elseif ($result.quality_switch_verified -or $result.quality_switch_status -ne 'fewer_than_two_distinct_variants') {
+        throw 'Unavailable alternate encodings must not be reported as a verified quality switch.'
     }
     if (-not $observed -or -not (Test-Path $capture)) {
         throw 'Native process evidence or GPU frame capture is missing.'
