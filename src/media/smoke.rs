@@ -599,3 +599,181 @@ fn native_progressive_media_smoke() -> Result<()> {
     println!("{}", serde_json::to_string(&report).expect("JSON report"));
     result
 }
+
+fn audio_wait(
+    player: &MediaPlayer,
+    stage: &str,
+    mut condition: impl FnMut() -> bool,
+) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if condition() {
+            return Ok(());
+        }
+        if let Some(error) = player.error_description() {
+            return Err(smoke_failure(format!("{stage}: {error}")));
+        }
+        if Instant::now() >= deadline {
+            return Err(smoke_failure(format!(
+                "{stage}: audio clock/decoder timed out"
+            )));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn photo_audio_smoke_run(report: &mut serde_json::Value) -> Result<()> {
+    report["stage"] = "fixture".into();
+    let input = std::env::var_os("RUSTTOK_AUDIO_TEST_FILE")
+        .ok_or_else(|| smoke_failure("Set RUSTTOK_AUDIO_TEST_FILE to an audio-only MP3 fixture"))?;
+    let input = fs::canonicalize(input).map_err(|error| smoke_failure(error.to_string()))?;
+    let directory = TestDirectory::new();
+    let limit = 16 * 1024 * 1024;
+    let mut cache = DiskCache::new(directory.0.clone(), 2 * limit)
+        .map_err(|error| smoke_failure(error.to_string()))?;
+    let identity = "https://example.com/rusttok-audio-smoke.mp3";
+    let path = cache
+        .store_bounded_with(identity, &[], limit, |file, allowed| {
+            let input = File::open(&input)?;
+            if input.metadata()?.len() > allowed {
+                return Err(ImportError::TooLarge);
+            }
+            Ok(io::copy(&mut input.take(allowed), file)?)
+        })
+        .map_err(|error| smoke_failure(error.to_string()))?;
+    if cache.lookup(identity).as_ref() != Some(&path) {
+        return Err(smoke_failure(
+            "Audio fixture was not published through the bounded cache",
+        ));
+    }
+    report["cache_verified"] = true.into();
+    let _com = TestCom::new()?;
+    let _mf = MediaFoundationGuard::startup()?;
+    let device = test_device()?;
+    let player = MediaPlayer::new(&device, HWND::default())?;
+    player.set_muted(true)?;
+    player.set_volume(0.37)?;
+    player.set_loop(false)?;
+    report["stage"] = "load audio-only source".into();
+    player.load(&MediaSource::Local(path).as_player_source())?;
+    audio_wait(&player, "audio metadata", || {
+        player.is_ready() && player.has_audio()
+    })?;
+    report["has_audio"] = player.has_audio().into();
+    report["has_video"] = player.has_video().into();
+    report["duration_seconds"] = player.duration().into();
+    report["muted"] = player.is_muted().into();
+    report["volume_verified"] = ((player.volume() - 0.37).abs() < 0.001).into();
+    if !player.has_audio() || player.has_video() || player.duration() < 3.0 {
+        return Err(smoke_failure(
+            "Fixture must expose an audio-only track of at least three seconds",
+        ));
+    }
+    if !player.is_muted() || (player.volume() - 0.37).abs() >= 0.001 {
+        return Err(smoke_failure(
+            "Audio mute or volume control did not retain its value",
+        ));
+    }
+    // No OnVideoStreamTick or TransferVideoFrame is used by this audio test.
+    report["stage"] = "audio clock advances".into();
+    player.play()?;
+    audio_wait(&player, "audio playback clock", || {
+        player.current_time() >= 0.6
+    })?;
+    report["playback_seconds"] = player.current_time().into();
+    report["audio_clock_verified"] = true.into();
+
+    report["stage"] = "pause audio".into();
+    player.pause()?;
+    let paused_at = player.current_time();
+    thread::sleep(Duration::from_millis(250));
+    let pause_drift = (player.current_time() - paused_at).abs();
+    report["pause_drift_seconds"] = pause_drift.into();
+    if !player.is_paused() || pause_drift > 0.1 {
+        return Err(smoke_failure("Paused audio clock kept advancing"));
+    }
+    report["pause_passed"] = true.into();
+
+    report["stage"] = "seek audio".into();
+    let target = player.duration() * 0.5;
+    report["seek_target_seconds"] = target.into();
+    player.seek(target)?;
+    audio_wait(&player, "audio seek completion", || {
+        // SAFETY: This read-only native getter is called on the creating COM
+        // thread. Waiting for IsSeeking=false verifies completion, not merely
+        // that SetCurrentTime accepted a new requested position.
+        let complete = unsafe { !player.engine.IsSeeking().as_bool() };
+        complete && (player.current_time() - target).abs() <= 0.15
+    })?;
+    report["seek_time_seconds"] = player.current_time().into();
+    report["seek_passed"] = true.into();
+    report["stage"] = "resume audio".into();
+    let resumed_at = player.current_time();
+    player.play()?;
+    audio_wait(&player, "audio resume clock", || {
+        player.current_time() - resumed_at >= 0.35
+    })?;
+    report["resume_progress_seconds"] = (player.current_time() - resumed_at).into();
+    report["resume_passed"] = true.into();
+
+    report["stage"] = "stop audio and release engine".into();
+    player.pause()?;
+    let stopped_at = player.current_time();
+    thread::sleep(Duration::from_millis(250));
+    let stop_drift = (player.current_time() - stopped_at).abs();
+    report["stop_drift_seconds"] = stop_drift.into();
+    if !player.is_paused() || stop_drift > 0.1 {
+        return Err(smoke_failure("Stopped audio clock kept advancing"));
+    }
+    if let Some(error) = player.error_description() {
+        return Err(smoke_failure(error));
+    }
+    report["stop_passed"] = true.into();
+    drop(player);
+    report["engine_dropped"] = true.into();
+    report["stage"] = "complete".into();
+    Ok(())
+}
+
+/// Real audio-only Media Foundation playback, deliberately muted. It proves
+/// decoding/clock/control behavior, not sound emitted by a physical speaker.
+#[test]
+#[ignore = "requires Windows MF and RUSTTOK_AUDIO_TEST_FILE pointing to an audio-only MP3"]
+fn native_photo_audio_smoke() -> Result<()> {
+    let mut report = serde_json::json!({
+        "passed": false, "stage": "starting", "source": "local_audio_fixture",
+        "browser_used": false, "has_audio": false, "has_video": false,
+        "duration_seconds": 0.0, "cache_verified": false,
+        "playback_seconds": 0.0, "audio_clock_verified": false,
+        "pause_drift_seconds": null, "pause_passed": false,
+        "seek_target_seconds": null, "seek_time_seconds": null, "seek_passed": false,
+        "resume_progress_seconds": 0.0, "resume_passed": false,
+        "stop_drift_seconds": null, "stop_passed": false, "engine_dropped": false,
+        "muted": false, "volume_verified": false, "audio_output_verified": false,
+        "error": null
+    });
+    let result = photo_audio_smoke_run(&mut report);
+    report["passed"] = result.is_ok().into();
+    if let Err(error) = &result {
+        report["error"] = error.to_string().into();
+    }
+    if let Some(path) = std::env::var_os("RUSTTOK_AUDIO_TEST_REPORT") {
+        let path = PathBuf::from(path);
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent).map_err(|error| smoke_failure(error.to_string()))?;
+        }
+        fs::write(
+            path,
+            serde_json::to_vec_pretty(&report).expect("JSON audio report"),
+        )
+        .map_err(|error| smoke_failure(error.to_string()))?;
+    }
+    println!(
+        "{}",
+        serde_json::to_string(&report).expect("JSON audio report")
+    );
+    result
+}

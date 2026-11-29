@@ -1,4 +1,4 @@
-//! A bounded disk cache for compressed video, with transactional publication.
+//! A bounded disk cache for compressed media, with transactional publication.
 //!
 //! Call this only from the single network worker. A cache file becomes visible
 //! only after a complete successful transfer and `sync_all`. Partial downloads
@@ -135,6 +135,26 @@ impl DiskCache {
     where
         F: FnOnce(&mut File, u64) -> Result<u64, ImportError>,
     {
+        self.store_bounded_with(url, protected, MAX_MEDIA_BYTES, transfer)
+    }
+
+    /// Use the media-specific bound when reserving disk space. A short photo
+    /// soundtrack should not evict a video's full 128 MiB reservation.
+    pub fn store_bounded_with<F>(
+        &mut self,
+        url: &str,
+        protected: &[PathBuf],
+        max_bytes: u64,
+        transfer: F,
+    ) -> Result<PathBuf, ImportError>
+    where
+        F: FnOnce(&mut File, u64) -> Result<u64, ImportError>,
+    {
+        if max_bytes == 0 {
+            return Err(ImportError::InvalidInput(
+                "The media size limit must be greater than zero.".into(),
+            ));
+        }
         let normalized = validate_media_url(url)?;
         let base = self.entry_base(normalized.as_str());
         let metadata_path = base.with_extension("json");
@@ -147,14 +167,14 @@ impl DiskCache {
                 "This cache entry is currently in use.".into(),
             ));
         }
-        let limit = self.quota_bytes.min(MAX_MEDIA_BYTES);
+        let limit = self.quota_bytes.min(MAX_MEDIA_BYTES).min(max_bytes);
         self.prune_to(self.quota_bytes - limit, protected)?;
         let partial = self.temporary_file("media")?;
         let mut file = OpenOptions::new().write(true).open(&partial.0)?;
         let bytes = transfer(&mut file, limit)?;
         if bytes == 0 || bytes > limit || file.metadata()?.len() != bytes {
             return Err(ImportError::Unavailable(
-                "The transfer did not produce a complete, nonempty video file.".into(),
+                "The transfer did not produce a complete, nonempty media file.".into(),
             ));
         }
         file.sync_all()?;
@@ -349,7 +369,7 @@ fn is_cache_filename(path: &Path) -> bool {
 fn supported_extension(extension: &str) -> bool {
     matches!(
         extension,
-        "mp4" | "m4v" | "mov" | "wmv" | "avi" | "mkv" | "webm"
+        "mp4" | "m4v" | "mov" | "wmv" | "avi" | "mkv" | "webm" | "mp3" | "m4a" | "aac" | "wav"
     )
 }
 
@@ -372,6 +392,20 @@ fn container_extension(path: &Path, source: &url::Url) -> Result<&'static str, I
     }
     if header.len() >= 12 && &header[..4] == b"RIFF" && &header[8..12] == b"AVI " {
         return Ok("avi");
+    }
+    if header.len() >= 12 && &header[..4] == b"RIFF" && &header[8..12] == b"WAVE" {
+        return Ok("wav");
+    }
+    if header.starts_with(b"ID3")
+        || (header.len() >= 4
+            && header[0] == 0xff
+            && header[1] & 0xe0 == 0xe0
+            && header[1] & 0x06 != 0)
+    {
+        return Ok("mp3");
+    }
+    if header.len() >= 7 && header[0] == 0xff && header[1] & 0xf6 == 0xf0 {
+        return Ok("aac");
     }
     if header.starts_with(&[
         0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce,
@@ -399,6 +433,7 @@ fn container_extension(path: &Path, source: &url::Url) -> Result<&'static str, I
     match suffix.as_deref() {
         Some("mp4") => Ok("mp4"), Some("m4v") => Ok("m4v"), Some("mov") => Ok("mov"),
         Some("wmv") => Ok("wmv"), Some("avi") => Ok("avi"), Some("mkv") => Ok("mkv"), Some("webm") => Ok("webm"),
+        Some("mp3") => Ok("mp3"), Some("m4a") => Ok("m4a"), Some("aac") => Ok("aac"), Some("wav") => Ok("wav"),
         _ => Err(ImportError::Unavailable("Prefetch was skipped because the media container could not be identified. Direct playback remains available.".into())),
     }
 }
@@ -469,6 +504,57 @@ mod tests {
         assert_eq!(cache.lookup(url), Some(path.clone()));
         fs::write(&path, b"truncated").unwrap();
         assert!(cache.lookup(url).is_none());
+    }
+
+    #[test]
+    fn smaller_audio_reservation_preserves_pinned_video_and_enforces_its_bound() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), 1024).unwrap();
+        let video = write_video(&mut cache, "https://example.com/video.mp4", 600, &[]).unwrap();
+        let audio_url = "https://example.com/signed-soundtrack";
+        let audio = cache
+            .store_bounded_with(
+                audio_url,
+                std::slice::from_ref(&video),
+                256,
+                |file, limit| {
+                    assert_eq!(limit, 256);
+                    file.write_all(b"ID3\x04\x00\x00\x00\x00\x00\x00")?;
+                    Ok(10)
+                },
+            )
+            .unwrap();
+        assert_eq!(audio.extension().unwrap(), "mp3");
+        assert_eq!(cache.lookup(audio_url), Some(audio.clone()));
+        assert!(video.is_file());
+        let excessive = cache.store_bounded_with(
+            "https://example.com/too-large.mp3",
+            &[video.clone(), audio.clone()],
+            256,
+            |file, _| {
+                file.write_all(&[0; 257])?;
+                Ok(257)
+            },
+        );
+        assert!(excessive.is_err());
+        assert!(cache.lookup("https://example.com/too-large.mp3").is_none());
+        assert!(video.is_file() && audio.is_file());
+        assert_eq!(cache.partial_bytes().unwrap(), 0);
+    }
+
+    #[test]
+    fn audio_container_handlers_do_not_confuse_mp3_and_adts() {
+        let temp = TestDir::new();
+        let path = temp.0.join("sample");
+        let source = url::Url::parse("https://example.com/opaque").unwrap();
+        for (bytes, extension) in [
+            (&b"\xff\xfb\x90\x64"[..], "mp3"),
+            (&b"\xff\xf1\x50\x80\x00\x1f\xfc"[..], "aac"),
+            (&b"RIFF\x00\x00\x00\x00WAVE"[..], "wav"),
+        ] {
+            fs::write(&path, bytes).unwrap();
+            assert_eq!(container_extension(&path, &source).unwrap(), extension);
+        }
     }
 
     #[test]

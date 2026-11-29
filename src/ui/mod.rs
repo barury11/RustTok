@@ -133,6 +133,9 @@ pub struct UiSnapshot {
     pub muted: bool,
     pub volume: f32,
     pub has_video: bool,
+    pub has_audio: bool,
+    pub audio_loading: bool,
+    pub audio_status: String,
     pub is_loading: bool,
     pub bookmarked: bool,
     pub bookmarks_only: bool,
@@ -159,6 +162,9 @@ impl Default for UiSnapshot {
             muted: false,
             volume: 1.0,
             has_video: false,
+            has_audio: false,
+            audio_loading: false,
+            audio_status: String::new(),
             is_loading: false,
             bookmarked: false,
             bookmarks_only: false,
@@ -244,6 +250,36 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Photos keep separate navigation and media-control rows, including while
+    /// audio is loading. Geometry therefore does not jump when MF becomes ready.
+    pub fn with_view(mut self, view: &UiSnapshot) -> Self {
+        if view.photo.is_some() {
+            self.player_area.bottom -= 66.0;
+            let card_height = self.player_area.height().max(32.0);
+            let card_width =
+                (card_height * 9.0 / 16.0).min((self.player_area.width() - 76.0).max(32.0));
+            let card_height = card_width * 16.0 / 9.0;
+            let left = self.player_area.left + (self.player_area.width() - card_width - 68.0) * 0.5;
+            let top =
+                self.player_area.top + ((self.player_area.height() - card_height) * 0.5).max(0.0);
+            self.video = Rect::new(left, top, left + card_width, top + card_height);
+            let rail = self.video.right + 14.0;
+            let middle = self.video.top + self.video.height() * 0.5;
+            self.previous = Rect::new(rail, middle - 100.0, rail + 44.0, middle - 56.0);
+            self.next = Rect::new(rail, middle - 42.0, rail + 44.0, middle + 2.0);
+            self.bookmark = Rect::new(rail, middle + 34.0, rail + 44.0, middle + 78.0);
+            for rect in [
+                &mut self.photo_previous,
+                &mut self.photo_next,
+                &mut self.photo_counter,
+            ] {
+                rect.top -= 66.0;
+                rect.bottom -= 66.0;
+            }
+        }
+        self
+    }
+
     pub fn new(width: f32, height: f32) -> Self {
         let width = width.max(320.0);
         let height = height.max(360.0);
@@ -443,8 +479,16 @@ impl Layout {
             (self.previous, UiAction::Previous, has_post),
             (self.next, UiAction::Next, has_post),
             (self.bookmark, UiAction::ToggleBookmark, has_post),
-            (self.playback, UiAction::TogglePlayback, view.has_video),
-            (self.mute, UiAction::ToggleMute, view.has_video),
+            (
+                self.playback,
+                UiAction::TogglePlayback,
+                view.has_video || view.has_audio,
+            ),
+            (
+                self.mute,
+                UiAction::ToggleMute,
+                view.has_video || view.has_audio,
+            ),
             (self.help, UiAction::ShowHelp, true),
             (
                 self.photo_previous,
@@ -511,8 +555,8 @@ impl Layout {
                 return Some(UiAction::ImportUrl);
             }
         }
-        if view.has_video {
-            if self.video.contains(x, y) {
+        if view.has_video || view.has_audio {
+            if view.has_video && self.video.contains(x, y) {
                 return Some(UiAction::TogglePlayback);
             }
             if self.progress.contains(x, y) {
@@ -549,7 +593,7 @@ impl Layout {
         if view.native.has_post || view.has_video {
             actions.extend([UiAction::Previous, UiAction::Next, UiAction::ToggleBookmark]);
         }
-        if view.has_video {
+        if view.has_video || view.has_audio {
             actions.extend([UiAction::TogglePlayback, UiAction::ToggleMute]);
         }
         if let Some(photo) = &view.photo {
@@ -747,7 +791,6 @@ mod tests {
     #[test]
     fn photo_navigation_has_native_hit_targets_without_video_controls() {
         for (width, height) in [(760.0, 520.0), (900.0, 520.0), (1200.0, 800.0)] {
-            let layout = Layout::new(width, height);
             let mut view = UiSnapshot {
                 photo: Some(PhotoView {
                     post_identity: "photo-123".into(),
@@ -758,6 +801,7 @@ mod tests {
                 ..UiSnapshot::default()
             };
             view.native.has_post = true;
+            let layout = Layout::new(width, height).with_view(&view);
             let actions = layout.focusable_actions_view(&view);
             assert!(actions.contains(&UiAction::Account));
             assert!(actions.contains(&UiAction::PhotoNext));
@@ -777,6 +821,76 @@ mod tests {
             );
             view.photo = None;
             assert_eq!(layout.hit_test_view(&view, x, y), None);
+        }
+    }
+
+    #[test]
+    fn photo_audio_controls_remain_distinct_from_image_navigation_at_small_sizes() {
+        for (width, height) in [
+            (744.0, 520.0),
+            (760.0, 560.0),
+            (900.0, 520.0),
+            (1280.0, 800.0),
+        ] {
+            let mut view = UiSnapshot {
+                photo: Some(PhotoView {
+                    post_identity: "photo-a".into(),
+                    index: 1,
+                    count: 3,
+                    ready: true,
+                }),
+                has_audio: true,
+                duration: 29.0,
+                ..UiSnapshot::default()
+            };
+            view.native.has_post = true;
+            let layout = Layout::new(width, height).with_view(&view);
+            let controls = [
+                layout.photo_previous,
+                layout.photo_counter,
+                layout.photo_next,
+                layout.progress,
+                layout.playback,
+                layout.mute,
+                layout.volume,
+            ];
+            for (index, rect) in controls.iter().enumerate() {
+                assert!(rect.left >= layout.sidebar.right && rect.right <= width);
+                assert!(rect.top >= layout.video.bottom && rect.bottom <= height - 36.0);
+                assert!(
+                    !layout
+                        .details
+                        .is_some_and(|details| overlap(*rect, details))
+                );
+                for other in &controls[index + 1..] {
+                    assert!(!overlap(*rect, *other));
+                }
+            }
+            for (rect, action) in [
+                (layout.photo_previous, UiAction::PhotoPrevious),
+                (layout.photo_next, UiAction::PhotoNext),
+                (layout.playback, UiAction::TogglePlayback),
+                (layout.mute, UiAction::ToggleMute),
+                (layout.progress, UiAction::Seek(0.5)),
+                (layout.volume, UiAction::Volume(0.5)),
+            ] {
+                let (x, y) = center(rect);
+                assert_eq!(layout.hit_test_view(&view, x, y), Some(action));
+            }
+            let (x, y) = center(layout.video);
+            assert_eq!(layout.hit_test_view(&view, x, y), None);
+            view.has_audio = false;
+            view.audio_loading = true;
+            let pending = Layout::new(width, height).with_view(&view);
+            assert_eq!(layout.video, pending.video);
+            assert_eq!(layout.photo_next, pending.photo_next);
+            let (x, y) = center(pending.playback);
+            assert_eq!(pending.hit_test_view(&view, x, y), None);
+            assert!(
+                !pending
+                    .focusable_actions_view(&view)
+                    .contains(&UiAction::TogglePlayback)
+            );
         }
     }
 

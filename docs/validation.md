@@ -11,12 +11,13 @@
 7. Odczyt pamięci i CPU rzeczywistego procesu klienta oraz wymagany brak jego procesów potomnych.
 8. IMFByteStream: niepełny odczyt, callback COM, seek/cancellation, close, ucięty transfer, limity i lifetime. Osobny jawny test rzeczywistego dekodera musi rozpocząć klatki przed końcem transferu i zapisać `native-progressive.json`.
 9. WIC: syntetyczne JPEG/PNG, EXIF, downscale i limity. Sesja: własny RFC6265 jar, scope/expiry, odrzucenie starego Set-Cookie po logout, DPAPI round-trip i parser stanów QR z testowymi danymi.
+10. Audio-only MP3 przez rzeczywisty Media Foundation: cache, wykrycie toru audio, postęp zegara, pauza, zakończony seek, wznowienie i zatrzymanie. Osobne testy QR wymagają zatrzymania po odmowie, wygaśnięciu lub nieznanym stanie nawet przy sprzecznym potwierdzeniu.
 
 ## Niezależne próby publicznego serwisu
 
 - `native-smoke.ps1`: rzeczywiste `/foryou` przez WinHTTP, parser Rust, progresywne źródło lub cache, ponad dwie sekundy Media Foundation, zrzut własnego UI i obserwacja procesu. Licznik pierwszej klatki nie zakłada, że CDN będzie wolniejszy od dekodera.
 - `service_probe`: rzeczywiste odczyty feedu, profilu, pierwszej i kolejnej strony komentarzy. Wyszukiwanie jest zapisywane jako osobna obserwacja, również gdy serwis nie zwróci danych.
-- `photo_probe` i `photo-smoke.ps1`: publiczna karuzela, WinHTTP/WIC, dwie odmienne bitmapy Direct2D i przejście przez normalną akcję UI. Audio ma status niezweryfikowany.
+- `photo_probe` i `photo-smoke.ps1`: publiczna karuzela, WinHTTP/WIC, dwie odmienne bitmapy Direct2D i przejście przez normalną akcję UI. Próba UI wymaga audio-only MF, postępu zegara i zachowania jednej ścieżki muzyki przez zmianę zdjęcia; niezależny probe WIC sprawdza tylko obrazy. Odtwarzanie jest wyciszone — test nie potwierdza dźwięku usłyszanego z fizycznych głośników.
 
 Te kroki nie są deterministyczne: serwis, sieć i region mogą odmówić dostępu. Dlatego wynik każdej próby znajduje się w jej raporcie. Flaga `continue-on-error` w workflow nie zamienia niepowodzenia publicznego testu w potwierdzone działanie.
 
@@ -30,6 +31,31 @@ Te kroki nie są deterministyczne: serwis, sieć i region mogą odmówić dostę
 - Funkcje zalogowanego konta, wysyłanie wiadomości i publikacja nie są testowane ani oznaczane jako działające.
 
 Wcześniejszy `verification-0.2.json` opisuje historyczny wariant hybrydowy i nie stanowi weryfikacji obecnej architektury. Bieżące dowody należy wiązać z dokładnym SHA nowego kodu i jego uruchomieniem GitHub Actions.
+
+## Zweryfikowana obserwacja 0.4 — baza d63c197
+
+[Przebieg 46209906023](https://github.com/barury11/RustTok/actions/runs/46209906023) dla kodu [`d63c19750a47d2e99778952c7aa8e38867adb567`](https://github.com/barury11/RustTok/commit/d63c19750a47d2e99778952c7aa8e38867adb567) zakończył się sukcesem. Poniższe wyniki dotyczą dokładnie tej rewizji, przed późniejszymi zmianami odtwarzania muzyki karuzeli i obsługi terminalnych stanów QR. Nie potwierdzają wykonania późniejszego kodu.
+
+Sprawdzono nie tylko wynik całego workflow, ale też wszystkie trzy zadania i osobne kroki publicznego wideo, danych oraz zdjęć. Pełny zapis, powiązania SHA, raporty procesu i wyniki kontroli paczek znajdują się w [verification-0.4.json](verification-0.4.json).
+
+| Zakres | Zaobserwowany wynik |
+|---|---|
+| Przenośne testy | 65 zaliczonych, 0 błędów; formatowanie i Clippy zaliczone |
+| Windows x64 | 103 testy zaliczone; dwa pominięte w zwykłej serii testy Media Foundation uruchomiono następnie osobno i oba zaliczono |
+| Windows ARM64 | Kompilacja, Clippy i pakowanie zaliczone; wykonanie testów oraz aplikacji na ARM64 nie było sprawdzane |
+| Własne okno i UIA | Rzeczywisty renderer i natywne kontrolki; brak procesów potomnych i modułów przeglądarki |
+| Publiczne wideo | 2,031083 s odtwarzania, 76 przekazanych klatek, źródło `progressive_stream`, bez pełnego pobrania awaryjnego |
+| Progresywny dekoder z kontrolowanym źródłem | Pierwsza klatka przy 589 824 z 9 432 387 bajtów; seek, anulowanie i usunięcie pliku zaliczone |
+| Publiczne dane | 2 wpisy Odkrywaj, 9 dostępnych wpisów profilu, 20 komentarzy i kolejnych 20 nowych ID; kursory 0 → 20 → 40 |
+| Wyszukiwanie | `passed=false`, `status=unavailable`; poprawne zarejestrowanie odmowy/braku obsługi nie oznacza działających wyników |
+| Publiczna karuzela | Post zawierał 16 zdjęć; dwa pierwsze zdekodowano przez WIC i pokazano w natywnym UI po normalnej akcji nawigacji 0 → 1; odciski pikseli i zrzuty są różne |
+| Audio karuzeli i konto | `photo_audio_verified=false`, `account_features_verified=false`; inicjalizacja QR i testy parsera nie są zalogowaniem użytkownika |
+
+W publicznej próbie pierwsza klatka pojawiła się po 966,3635 ms, ale w tej chwili pobrano już całe 1 068 196 bajtów. Jej `first_frame_before_download_complete=false` nie jest zastępowane wynikiem osobnego testu. W kontrolowanym teście rzeczywistego Media Foundation pierwsza klatka pojawiła się po 351 ms, gdy źródło nadal było niepełne; są to dwa różne rodzaje dowodu.
+
+Pobrano trzy ZIP-y — x64, ARM64 oraz smoke — i sprawdzono ich rozmiary oraz SHA-256 względem metadanych artefaktów tego przebiegu. EXE zgadzają się z `build-info.json`, `SHA256SUMS.txt` i architekturą PE; paczki nie mają podpisu Authenticode. Odtwarzanie, dekodowanie i UI potwierdzono tylko na x64.
+
+Zrzuty z tego samego przebiegu: [puste okno](screenshots/native-ui-0.4.png), [publiczne wideo](screenshots/native-tiktok-0.4.png), [pierwsze zdjęcie](screenshots/native-photo-first-0.4.png) i [drugie zdjęcie](screenshots/native-photo-0.4.png). Konwersja BMP do PNG zachowała wszystkie widoczne piksele, bez retuszu, skalowania ani składania. Po automatycznym złożeniu raportu wykonano również osobny przegląd wizualny czterech obrazów: spójny własny interfejs, film oraz licznik zdjęć 1/16 i 2/16. Pole `capture_checks.manual_visual_review_performed=false` w JSON opisuje wcześniejszy etap automatyczny; raportu nie zmieniano wstecz.
 
 ## Historyczny zweryfikowany kod i artefakty 0.3
 

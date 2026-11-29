@@ -430,6 +430,41 @@ impl HttpClient {
         self.copy_response(&response, destination, limit, cancel, started)
     }
 
+    /// Downloads a published photo soundtrack through RustTok's own scoped
+    /// session. The complete, bounded file is later opened by Media Foundation;
+    /// the media engine never receives a signed CDN URL or account cookies.
+    pub fn download_audio<W: Write>(
+        &self,
+        url: &Url,
+        referrer: Option<&Url>,
+        limit: u64,
+        cancel: &AtomicBool,
+        destination: &mut W,
+    ) -> Result<u64, ImportError> {
+        let referrer = referrer.ok_or_else(|| {
+            ImportError::InvalidInput("Brak adresu posta dla ścieżki dźwiękowej.".into())
+        })?;
+        validate_tiktok_url(referrer.as_str())?;
+        validate_audio_target(url)?;
+        let started = Instant::now();
+        let response = self.open(
+            url,
+            RequestPolicy::PublicHttps,
+            Some(referrer),
+            cancel,
+            started,
+        )?;
+        validate_audio_target(&response.canonical)?;
+        require_audio_type(&response.content_type)?;
+        self.copy_response(
+            &response,
+            destination,
+            limit.min(16 * 1024 * 1024),
+            cancel,
+            started,
+        )
+    }
+
     /// Starts a bounded body consumer only after validating response headers.
     /// The caller can publish a progressive stream at this point while this
     /// worker continues to feed it. A failed copy drops the consumer so its
@@ -749,6 +784,37 @@ fn require_media_type(content_type: &str) -> Result<(), ImportError> {
     Err(ImportError::Unavailable("This URL did not return a direct video file. Use a TikTok video link, a direct HTTPS video, or a local playlist.".into()))
 }
 
+fn validate_audio_target(url: &Url) -> Result<(), ImportError> {
+    validate_media_url(url.as_str())?;
+    if url.port_or_known_default() != Some(443) || !url.host_str().is_some_and(is_tiktok_media_host)
+    {
+        return Err(ImportError::InvalidInput(
+            "Adres dźwięku nie należy do rozpoznanej sieci TikToka.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn require_audio_type(content_type: &str) -> Result<(), ImportError> {
+    let mime = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if (mime.starts_with("audio/") && mime.len() > "audio/".len())
+        || matches!(
+            mime.as_str(),
+            "application/octet-stream" | "binary/octet-stream"
+        )
+    {
+        return Ok(());
+    }
+    Err(ImportError::Unavailable(
+        "Serwer nie zwrócił bezpośredniego pliku dźwiękowego.".into(),
+    ))
+}
+
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(Some(0)).collect()
 }
@@ -860,6 +926,35 @@ fn check_deadline(cancel: &AtomicBool, started: Instant) -> Result<(), ImportErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn photo_audio_rejects_pages_video_and_unrelated_destinations() {
+        for mime in [
+            "audio/mpeg",
+            "Audio/MP4; charset=binary",
+            "application/octet-stream",
+        ] {
+            assert!(require_audio_type(mime).is_ok());
+        }
+        for mime in ["text/html", "application/json", "video/mp4", "audio/", ""] {
+            assert!(require_audio_type(mime).is_err());
+        }
+        assert!(
+            validate_audio_target(&url(
+                "https://v16.tiktokcdn.com/music.mp3?signature=unchanged"
+            ))
+            .is_ok()
+        );
+        for address in [
+            "https://example.com/music.mp3",
+            "https://tiktokcdn.com.example.com/music.mp3",
+            "https://v16.tiktokcdn.com:8443/music.mp3",
+            "http://v16.tiktokcdn.com/music.mp3",
+            "https://user:pass@v16.tiktokcdn.com/music.mp3",
+        ] {
+            assert!(validate_audio_target(&url(address)).is_err());
+        }
+    }
 
     fn url(value: &str) -> Url {
         Url::parse(value).expect("valid test URL")

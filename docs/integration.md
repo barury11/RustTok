@@ -33,6 +33,8 @@ Zgodny MP4 z początkowym `moov` i znaną długością jest udostępniany Media 
 
 Pusta poprawna odpowiedź HTTP `/photo/id` może zostać zastąpiona zwykłym `/video/id` tego samego posta. To zaobserwowana alternatywa danych; po 401, 403, 429 lub błędzie transportu taki fallback nie jest wykonywany. URL-e zdjęć pozostają niezmienione. WIC dekoduje poza UI, a Direct2D otrzymuje ograniczoną bitmapę.
 
+Opublikowany `music.playUrl` jest pobierany przez WinHTTP do wspólnego cache z limitem 16 MiB. Transport wymaga HTTPS, rozpoznanej domeny mediów i poprawnego odnośnika do posta; odrzuca HTML, JSON oraz typ wideo jako odpowiedź ścieżki dźwiękowej. Media Foundation otrzymuje lokalny plik. Zmiana slajdu nie zmienia generacji audio; wybór innego posta i wylogowanie anulują tę pracę.
+
 ## Oficjalne API i konto
 
 Istniejący moduł `tiktok::display_api` obsługuje ograniczone metadane oficjalnego API. Nie jest tokenem do pełnego konsumenckiego klienta.
@@ -44,7 +46,7 @@ W 0.4 jest implementacja natywnego cyklu autoryzacji. Nie ma potwierdzonej sesji
 
 ## Natywny QR — implementacja i granica weryfikacji
 
-Aktualny publiczny kod login SDK ujawnił prawidłowe `/passport/web/get_qrcode/` i `/passport/web/check_qrconnect/`; starsza ścieżka `/passport/web/qr/get_code/` z badanej biblioteki była błędna. W zwykłej świeżej sesji HTTPS udało się uzyskać niepusty token, URL i obraz QR. Nie skanowano ani nie potwierdzano logowania.
+Aktualny publiczny kod login SDK ujawnił prawidłowe `/passport/web/get_qrcode/` i `/passport/web/check_qrconnect/`; starsza ścieżka `/passport/web/qr/get_code/` z badanej biblioteki była błędna. W zwykłej świeżej sesji HTTPS udało się uzyskać niepusty token, adres skanowania `qrcode_index_url` i pole `qrcode`. Nie potwierdzono formatu tego ostatniego pola ani nie skanowano kodu. Natywny klient generuje własną macierz QR z adresu skanowania związanego z nonce; nie polega na niezbadanym payloadzie obrazu.
 
 Odczyt stanu na oficjalnym hoście wskazanym w konfiguracji serwisu zwrócił `error_code=7`, „Maximum number of attempts reached. Try again later.” Dalsze próby przerwano. Nie jest to potwierdzona CAPTCHA ani dowód zalogowania. Tokeny i obrazy QR z prób nie są zapisywane w repozytorium.
 

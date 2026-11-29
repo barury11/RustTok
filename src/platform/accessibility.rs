@@ -894,20 +894,27 @@ impl AccessibleWindow {
                         UiAction::Select(index) => {
                             view.entries.get(index).map(|entry| entry.identity.clone())
                         }
-                        UiAction::PhotoPrevious | UiAction::PhotoNext => {
+                        UiAction::PhotoPrevious
+                        | UiAction::PhotoNext
+                        | UiAction::TogglePlayback
+                        | UiAction::ToggleMute => {
                             view.photo.as_ref().map(|photo| photo.post_identity.clone())
                         }
                         _ => None,
                     },
                     name: action_name(action, view),
-                    accelerator: accelerator(action),
+                    accelerator: if view.photo.is_some() && matches!(action, UiAction::Seek(_)) {
+                        ""
+                    } else {
+                        accelerator(action)
+                    },
                     bounds,
                     value: None,
                     interactive: true,
                 });
             }
         }
-        if view.has_video {
+        if view.has_video || view.has_audio {
             let progress = if view.duration.is_finite()
                 && view.duration > 0.0
                 && view.current_time.is_finite()
@@ -927,9 +934,13 @@ impl AccessibleWindow {
                 children.push(Element {
                     id: id_from_action(action),
                     revision: 0,
-                    identity: None,
+                    identity: view.photo.as_ref().map(|photo| photo.post_identity.clone()),
                     name: action_name(action, view),
-                    accelerator: accelerator(action),
+                    accelerator: if view.photo.is_some() && matches!(action, UiAction::Seek(_)) {
+                        ""
+                    } else {
+                        accelerator(action)
+                    },
                     bounds,
                     value: Some(value),
                     interactive: true,
@@ -951,6 +962,23 @@ impl AccessibleWindow {
                 value: None,
                 interactive: false,
             });
+            if !view.audio_status.is_empty() {
+                children.push(Element {
+                    id: TEXT_BASE + 65_537,
+                    revision: 0,
+                    identity: Some(photo.post_identity.clone()),
+                    name: view.audio_status.clone(),
+                    accelerator: "",
+                    bounds: Rect::new(
+                        layout.progress.left,
+                        layout.progress.top,
+                        layout.progress.right,
+                        layout.playback.bottom,
+                    ),
+                    value: None,
+                    interactive: false,
+                });
+            }
         }
         // Real displayed metadata is readable text, never an invented action.
         if let Some(panel) = layout.details {
@@ -1357,6 +1385,58 @@ mod tests {
             stale_reintroduced.expect_err("reintroduced row").code(),
             unavailable().code()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn photo_audio_controls_exist_without_video_and_keep_identity_across_slides() -> Result<()> {
+        let accessible = AccessibleWindow::new(HWND::default())?;
+        let mut view = UiSnapshot {
+            photo: Some(crate::ui::PhotoView {
+                post_identity: "photo-a".into(),
+                index: 0,
+                count: 2,
+                ready: true,
+            }),
+            ..UiSnapshot::default()
+        };
+        let layout = Layout::new(760.0, 560.0).with_view(&view);
+        accessible.update(&view, &layout);
+        assert!(
+            !accessible
+                .tree
+                .lock()
+                .unwrap()
+                .children
+                .iter()
+                .any(|element| element.id == SEEK_ID)
+        );
+        view.has_audio = true;
+        view.duration = 29.0;
+        view.current_time = 0.75;
+        accessible.update(&view, &layout);
+        let revision = |id| {
+            accessible
+                .tree
+                .lock()
+                .unwrap()
+                .children
+                .iter()
+                .find(|element| element.id == id)
+                .expect("audio control")
+                .revision
+        };
+        let seek = revision(SEEK_ID);
+        let play = revision(id_from_action(UiAction::TogglePlayback));
+        view.photo.as_mut().unwrap().index = 1;
+        view.current_time = 1.2;
+        accessible.update(&view, &layout);
+        assert!(accessible.validate_action(UiAction::Seek(0.5), seek));
+        assert!(accessible.validate_action(UiAction::TogglePlayback, play));
+        view.photo.as_mut().unwrap().post_identity = "photo-b".into();
+        accessible.update(&view, &layout);
+        assert!(!accessible.validate_action(UiAction::Seek(0.5), seek));
+        assert!(!accessible.validate_action(UiAction::TogglePlayback, play));
         Ok(())
     }
 

@@ -56,7 +56,23 @@ WIC decodes bounded JPEG/PNG off the UI thread; WebP depends on installed Window
 codecs. Dimensions and allocations are checked, EXIF orientation applied, and the
 maximum edge is 2048 pixels. The worker returns owned PBGRA8 bytes, not COM
 interfaces. The UI validates the frame and uploads it once to Direct2D. Photo
-navigation is separate from post navigation. Photo-post audio is not yet played.
+navigation is separate from post navigation.
+
+Published photo soundtracks use a bounded 16 MiB WinHTTP download in the same
+disk cache, including the post's scoped cookie/referrer context. Media Foundation
+opens the complete local audio file; no additional playback engine is created.
+Audio generation belongs to the post, so changing an image does not cancel or
+reload its soundtrack. Leaving the post cancels the transfer and stops playback.
+Audio-only UI updates use a 250 ms timer without video-frame polling, and pause
+or minimization disables that timer. The player exposes separate HasAudio and
+HasVideo states so image navigation and media controls remain independent.
+
+The explicit `native_photo_audio_smoke` test uses `RUSTTOK_AUDIO_TEST_FILE` and
+writes `RUSTTOK_AUDIO_TEST_REPORT`. CI generates an audio-only synthetic MP3 and
+checks native track detection, playback-clock progress, pause, seek, resume and
+stop. The public photo UI smoke also checks one audio load and clock continuity
+across the normal next-photo action. These tests use muted playback and do not
+claim that a human listened to a physical audio output.
 
 ### Runtime coverage
 

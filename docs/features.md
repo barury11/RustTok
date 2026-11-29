@@ -9,7 +9,7 @@ Implementacja i potwierdzone działanie na serwerze to osobne statusy. Brak dany
 | Progresywne wideo | Tak | IMFByteStream, znana długość, MP4 faststart; osobny test klatki przed EOF |
 | Pełne pobranie awaryjne | Tak | Inny kontener, nieznana długość lub pojedyncza odmowa Media Foundation |
 | Karuzele zdjęć | Tak | imagePost, WIC, EXIF, Direct2D, nawigacja i licznik; WebP zależy od kodeka Windows |
-| Muzyka karuzeli | Metadane | Brak odtwarzania muzyki przy zdjęciach |
+| Muzyka karuzeli | Tak | Własny bounded download, Media Foundation audio-only, pauza/seek/mute/volume; zmiana zdjęcia zachowuje źródło. Test zegara nie jest odsłuchem głośników |
 | Publiczne Odkrywaj | Tak | Początkowe posty, brak potwierdzonego kursora dalszego feedu |
 | Profil i posty | Tak | Częściowa lista embed; brak paginacji pełnego konta |
 | Komentarze | Odczyt | Kursor serwera; do 1000 komentarzy, 128 KiB tekstu i 2048 fragmentów z komunikatem o limicie |
@@ -32,7 +32,7 @@ Implementacja i potwierdzone działanie na serwerze to osobne statusy. Brak dany
 ## Kolejne bramki wymagające zewnętrznego potwierdzenia
 
 1. Użytkownik skanuje QR w gotowym kliencie Windows. Dopiero odpowiedź konta potwierdza login, a następnie ponowne otwarcie, odnowienie i logout.
-2. Odczyty konta i paginacja wymagają odpowiedzi ze zweryfikowanej sesji. Schemat z SDK jest hipotezą do sprawdzenia, nie wynikiem E2E.
+2. Odczyty prywatnych danych konta i ich paginacja wymagają odpowiedzi ze zweryfikowanej sesji. Schemat konta z SDK jest hipotezą do sprawdzenia, nie wynikiem E2E. Publiczne komentarze już mają paginację bez logowania; dalszy publiczny feed, pełny profil, wyszukiwanie i LIVE pozostają nieukończonymi integracjami, a nie udowodnioną blokadą logowania.
 3. Mutacja wymaga potwierdzenia serwera. Test wysłania komentarza, wiadomości lub publikacji wymaga określonej treści i celu.
 4. Brak dostępu nie jest zastępowany WebView, proxy ani domyślnym success. Oficjalne API pozostaje alternatywą dla funkcji dostępnych zatwierdzonej aplikacji.
 

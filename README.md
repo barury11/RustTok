@@ -2,7 +2,7 @@
 
 RustTok jest klientem Windows z własnym interfejsem Direct2D / DirectWrite, kompozycją Direct3D 11, odtwarzaniem Media Foundation i komunikacją WinHTTP. Nie zawiera WebView, Chromium, Electron, Node ani renderera strony TikToka. HTML służy wyłącznie do odczytu opublikowanych danych JSON; skrypty strony nie są wykonywane.
 
-Wersja 0.4 dodaje progresywne odtwarzanie, natywne karuzele zdjęć i ekran logowania QR ze wspólną własną sesją HTTPS oraz opcjonalnym zapisem DPAPI. **Pełne logowanie na koncie użytkownika i działania konta nie zostały jeszcze potwierdzone w teście rzeczywistej sesji.** Samo wyświetlenie QR, otrzymanie cookies lub HTTP 200 nie jest traktowane jako zalogowanie.
+Wersja 0.4 dodaje progresywne odtwarzanie, natywne karuzele zdjęć ze ścieżką dźwiękową i ekran logowania QR ze wspólną własną sesją HTTPS oraz opcjonalnym zapisem DPAPI. **Pełne logowanie na koncie użytkownika i działania konta nie zostały jeszcze potwierdzone w teście rzeczywistej sesji.** Samo wyświetlenie QR, otrzymanie cookies lub HTTP 200 nie jest traktowane jako zalogowanie.
 
 ## Pobieranie i uruchomienie
 
@@ -26,7 +26,7 @@ Dokładny stan testów i dowody opisuje [dokumentacja weryfikacji](https://githu
 | Publiczne wideo | Dane posta, niezmienione adresy CDN, własny odtwarzacz, pauza, głośność, przewijanie i zapętlenie |
 | Odtwarzanie w trakcie pobierania | Własny IMFByteStream nad ograniczonym plikiem; zgodny MP4 z metadanymi na początku i znaną długością |
 | Plan B odtwarzania | Pełne pobranie do cache dla pozostałych kontenerów; pojedynczy fallback, gdy Media Foundation odrzuci źródło progresywne |
-| Karuzele zdjęć | imagePost, WIC, Direct2D, poprzednie/następne zdjęcie, licznik, EXIF i klawiatura; muzyka posta nie jest jeszcze odtwarzana |
+| Karuzele zdjęć | imagePost, WIC, Direct2D, poprzednie/następne zdjęcie, licznik, EXIF i klawiatura; Media Foundation odtwarza opublikowaną ścieżkę dźwiękową bez restartu przy zmianie zdjęcia |
 | Odkrywaj | Początkowy publiczny zestaw /foryou; bez deklaracji pełnego spersonalizowanego feedu i nieskończonej paginacji |
 | Profile | Publiczne dane i częściowa lista postów z /embed/@użytkownik |
 | Komentarze | Odczyt i kolejne strony z prawdziwym kursorem serwera |
@@ -54,10 +54,11 @@ Ctrl+T — Odkrywaj; Ctrl+F — wyszukiwanie; Ctrl+O — pliki; Ctrl+L — link;
 ## Wydajność i zasoby
 
 - Jeden proces. Dwa ograniczone workery rozdzielają żądania danych i transfer filmu; komentarze nie anulują odtwarzanego strumienia. Krótkotrwały worker konta działa przy operacjach logowania.
-- UI nie wykonuje synchronicznych żądań sieciowych. Pauza i minimalizacja wyłączają ciągłe odświeżanie. Statyczna karuzela nie wymaga timera wideo.
+- UI nie wykonuje synchronicznych żądań sieciowych. Pauza i minimalizacja wyłączają ciągłe odświeżanie. Dla muzyki zdjęć wystarcza aktualizacja kontrolek co 250 ms, bez odpytywania klatek wideo; nieruchome zdjęcie bez audio nie potrzebuje tego timera.
 - Transfer używa bufora 64 KiB. Skompresowany film trafia na dysk, a Media Foundation przekazuje klatki do współdzielonego D3D11.
 - Cache i pliki progresywne mieszczą się w 512 MiB; pojedynczy film ma limit 128 MiB. Seek do niepobranego fragmentu czeka na pobranie prefiksu — nie jest to transport HTTP Range.
 - Zdjęcie: do 12 MiB wejścia, 16 megapikseli przed skalowaniem i bok do 2048 pikseli w teksturze. WIC działa poza UI.
+- Audio zdjęć: pełne pobranie do 16 MiB w tym samym cache, przez własny WinHTTP i kontekst posta. Pauza, przewijanie, wyciszenie i głośność używają tego samego silnika co filmy. CI sprawdza zegar i stany odtwarzania z wyciszonym wyjściem; nie jest odsłuchem fizycznych głośników.
 - Nie ma zewnętrznego proxy pobierającego treści ani ukrytej przeglądarki. Podpisane adresy mediów pozostają niezmienione.
 
 Szybki start zależy także od kontenera, kodeka, sieci i serwera. Rozmiar EXE nie jest pomiarem RAM ani dowodem najszybszego klienta. Test progresywny sprawdza start przed końcem transferu; nie jest benchmarkiem innych aplikacji. Zobacz [wydajność](docs/performance.md).

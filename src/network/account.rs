@@ -950,13 +950,14 @@ fn run_worker(
                     if confirmed && let Ok(host) = host {
                         logout_host = host;
                     }
-                    let stop = parsed
-                        .as_ref()
-                        .is_err_and(|error| error.kind != AuthErrorKind::ServerUnavailable);
+                    let stop = match &parsed {
+                        Ok(value) => value.phase.ends_poll_batch(),
+                        Err(error) => error.kind != AuthErrorKind::ServerUnavailable,
+                    };
                     observations.push(parsed);
-                    if stop || confirmed {
+                    if stop {
                         break;
-                    } // Never rotate after a denial or a bound confirmation.
+                    } // Never continue after refusal, expiry, unknown state or confirmation.
                 }
                 Err(error) => {
                     transport_error = Some(error);

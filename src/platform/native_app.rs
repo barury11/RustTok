@@ -294,7 +294,7 @@ impl Application {
                 for text in [
                     "Interfejs, HTTPS, stan i sterowanie: Rust. Grafika: Direct2D / Direct3D. Odtwarzanie: Media Foundation.",
                     "Publiczne filmy: bezpośrednie HTTPS i odtwarzanie w trakcie pobierania, gdy format MP4 na to pozwala. W pozostałych przypadkach najpierw pobierany jest cały plik.",
-                    "Karuzele zdjęć: natywne dekodowanie i przyciski ← / →. Dostępność zależy od publicznych adresów obrazów. Dźwięk karuzeli nie jest jeszcze odtwarzany.",
+                    "Karuzele zdjęć: natywne dekodowanie, przyciski ← / → i osobne sterowanie dźwiękiem. Dostępność zależy od publicznych adresów obrazów i muzyki.",
                     "Odkrywaj: początkowy publiczny zestaw. Nie jest to potwierdzony spersonalizowany feed konta ani nieskończona lista.",
                     "Profil: publiczne dane. Lista filmów i komentarze zależą od danych udostępnionych przez serwis.",
                     "Wyszukiwanie jest próbą odczytu publicznej odpowiedzi. Brak obsługi w odpowiedzi jest komunikowany jako niedostępność.",
@@ -369,8 +369,12 @@ impl Application {
                                     format!("Dźwięk: {} — {}", music.title, music.author).into(),
                                 );
                             }
-                            if music.url.is_some() {
-                                lines.push("Dźwięk karuzeli nie jest jeszcze odtwarzany.".into());
+                            if self.view.has_audio {
+                                lines.push("Dźwięk odtwarza Media Foundation. Zmiana zdjęcia zachowuje jego pozycję.".into());
+                            } else if !self.view.audio_status.is_empty() {
+                                lines.push(self.view.audio_status.as_str().into());
+                            } else if music.url.is_none() {
+                                lines.push("Serwis nie udostępnił ścieżki dźwiękowej.".into());
                             }
                         }
                     }

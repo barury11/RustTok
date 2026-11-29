@@ -12,3 +12,11 @@ ffmpeg -hide_banner -loglevel error -y \
   -b:v 1600k -maxrate 1800k -bufsize 3200k -g 60 \
   -c:a aac -b:a 64k -movflags +faststart -shortest "$destination"
 sha256sum "$destination"
+
+# An audio-only source exercises the same Windows media engine used by photo
+# carousels. No third-party recording or TikTok media is stored in CI fixtures.
+audio_destination="$(dirname "$destination")/photo-audio.mp3"
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i 'sine=frequency=440:sample_rate=44100:duration=12' \
+  -vn -c:a libmp3lame -b:a 96k "$audio_destination"
+sha256sum "$audio_destination"

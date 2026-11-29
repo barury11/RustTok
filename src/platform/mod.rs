@@ -501,12 +501,17 @@ struct Application {
     minimized: bool,
     wants_play: bool,
     active_source: bool,
-    timer_enabled: bool,
+    timer_interval_ms: Option<u32>,
     import_generation: Option<u64>,
     cache_generation: Option<u64>,
     browse_generation: Option<u64>,
     play_generation: Option<u64>,
     photo_generation: Option<u64>,
+    photo_audio_generation: Option<u64>,
+    photo_audio_post: Option<String>,
+    photo_audio_load_count: u32,
+    photo_audio_navigation: Option<(f64, f64)>,
+    photo_first_capture_done: bool,
     streaming_generation: Option<u64>,
     active_stream: Option<SourceHandle>,
     stream_fallback_used: bool,
@@ -583,12 +588,17 @@ impl Application {
             minimized: false,
             wants_play: false,
             active_source: false,
-            timer_enabled: false,
+            timer_interval_ms: None,
             import_generation: None,
             cache_generation: None,
             browse_generation: None,
             play_generation: None,
             photo_generation: None,
+            photo_audio_generation: None,
+            photo_audio_post: None,
+            photo_audio_load_count: 0,
+            photo_audio_navigation: None,
+            photo_first_capture_done: false,
             streaming_generation: None,
             active_stream: None,
             stream_fallback_used: false,
@@ -643,6 +653,7 @@ impl Application {
             self.width as f32 / self.scale,
             self.height as f32 / self.scale,
         )
+        .with_view(&self.view)
     }
 
     fn resize(&mut self) -> Result<()> {
@@ -655,7 +666,7 @@ impl Application {
         // SAFETY: Read-only query of the live owned HWND.
         let minimized =
             rect.right == 0 || rect.bottom == 0 || unsafe { IsIconic(self.hwnd).as_bool() };
-        if minimized && !self.minimized {
+        if minimized && !self.minimized && self.active_source {
             self.player.pause()?;
         } else if !minimized
             && self.minimized
@@ -681,18 +692,26 @@ impl Application {
     }
 
     fn update_timer(&mut self) {
-        let needed = !self.minimized && self.active_source && !self.player.is_paused();
-        if needed == self.timer_enabled {
+        let interval =
+            (!self.minimized && self.active_source && !self.player.is_paused()).then(|| {
+                if self.view.photo.is_none() && self.player.has_video() {
+                    16
+                } else {
+                    250
+                }
+            });
+        if interval == self.timer_interval_ms {
             return;
         }
         // SAFETY: Timer is attached to our HWND, never stores references, and is
         // disabled whenever playback is paused/minimized and on shutdown.
         unsafe {
-            if needed {
-                self.timer_enabled = SetTimer(Some(self.hwnd), PLAYBACK_TIMER, 16, None) != 0;
-            } else {
-                let _ = KillTimer(Some(self.hwnd), PLAYBACK_TIMER);
-                self.timer_enabled = false;
+            let _ = KillTimer(Some(self.hwnd), PLAYBACK_TIMER);
+            self.timer_interval_ms = None;
+            if let Some(interval) = interval
+                && SetTimer(Some(self.hwnd), PLAYBACK_TIMER, interval, None) != 0
+            {
+                self.timer_interval_ms = Some(interval);
             }
         }
     }
@@ -745,11 +764,19 @@ impl Application {
         self.streaming_generation = None;
         self.stream_fallback_used = false;
         self.photo_generation = None;
+        self.photo_audio_generation = None;
+        self.photo_audio_post = None;
+        self.photo_audio_load_count = 0;
+        self.photo_audio_navigation = None;
+        self.photo_first_capture_done = false;
         self.photo_fingerprint = None;
         self.photo_presented.clear();
         self.renderer.clear_photo();
         self.view.photo = None;
         self.view.has_video = false;
+        self.view.has_audio = false;
+        self.view.audio_loading = false;
+        self.view.audio_status.clear();
         // Keep the last MF file pinned until another source replaces it. A
         // paused engine can still own its file while a photo is being shown.
         Ok(())
@@ -797,6 +824,51 @@ impl Application {
         self.photo_generation = Some(self.worker.photo(video, index));
         self.view_dirty = true;
         self.dirty = true;
+    }
+
+    fn start_photo_audio(&mut self) -> Result<()> {
+        let Some(video) = self.state.current().cloned() else {
+            return Ok(());
+        };
+        let MediaSource::Photos(post) = &video.source else {
+            return Ok(());
+        };
+        if self.photo_audio_post.as_ref() == Some(post) {
+            return Ok(());
+        }
+        let music_url = self
+            .native_data
+            .metadata
+            .get(&video.id)
+            .and_then(|metadata| metadata.photo.as_ref())
+            .and_then(|photo| photo.music.as_ref())
+            .and_then(|music| music.url.clone());
+        // Record this post once: an unavailable track is not retried by every
+        // slide change, and an active track is never loaded a second time.
+        self.photo_audio_post = Some(post.clone());
+        if let Some(music_url) = music_url {
+            self.view.audio_loading = true;
+            self.view.audio_status = "Pobieranie dźwięku…".into();
+            self.photo_audio_generation = Some(self.worker.photo_audio(
+                video,
+                music_url,
+                self.active_cached_path.iter().cloned().collect(),
+            ));
+        } else {
+            self.view.audio_status = "Serwis nie udostępnił ścieżki dźwiękowej.".into();
+            if self.options.smoke_photo {
+                return Err(fail("Próbka karuzeli nie zawiera dostępnej ścieżki audio."));
+            }
+        }
+        self.view_dirty = true;
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn refresh_media_flags(&mut self) {
+        let ready = self.active_source && self.player.is_ready();
+        self.view.has_video = ready && self.view.photo.is_none() && self.player.has_video();
+        self.view.has_audio = ready && self.player.has_audio();
     }
 
     fn fallback_to_cached_video(&mut self) -> Result<bool> {
@@ -875,7 +947,6 @@ impl Application {
         self.view_dirty = true;
         self.dirty = true;
         if matches!(video.source, MediaSource::Photos(_)) {
-            self.wants_play = false;
             self.request_photo(0);
             self.update_timer();
             return Ok(());
@@ -908,10 +979,11 @@ impl Application {
     }
 
     fn prefetch(&mut self) {
-        if self
-            .active_stream
-            .as_ref()
-            .is_some_and(|source| !source.snapshot().complete)
+        if self.view.photo.is_some()
+            || self
+                .active_stream
+                .as_ref()
+                .is_some_and(|source| !source.snapshot().complete)
         {
             return;
         }
@@ -1301,7 +1373,17 @@ impl Application {
                 }
             }
             UiAction::TogglePlayback => {
-                if self.view.photo.is_some() {
+                if self.view.photo.is_some() && (!self.active_source || !self.player.is_ready()) {
+                    if self.view.audio_loading || self.photo_generation.is_some() {
+                        self.wants_play = !self.wants_play;
+                        self.view.status = if self.wants_play {
+                            "Dźwięk uruchomi się po przygotowaniu."
+                        } else {
+                            "Dźwięk pozostanie w pauzie po przygotowaniu."
+                        }
+                        .into();
+                        self.dirty = true;
+                    }
                     return Ok(());
                 }
                 if self.play_generation.is_some() {
@@ -1468,9 +1550,12 @@ impl Application {
                         .active_stream
                         .as_ref()
                         .is_some_and(|source| !source.snapshot().complete);
+                let cancel_photo_audio =
+                    !cancelling_command && self.photo_audio_generation.is_some();
                 if self.play_generation.is_some()
                     || self.cache_generation.is_some()
                     || stop_current_stream
+                    || cancel_photo_audio
                 {
                     self.worker.cancel_stream();
                 }
@@ -1486,6 +1571,11 @@ impl Application {
                     self.streaming_generation = None;
                     self.view.has_video = false;
                     self.update_timer();
+                }
+                if cancel_photo_audio {
+                    self.photo_audio_generation = None;
+                    self.view.audio_loading = false;
+                    self.view.audio_status = "Anulowano pobieranie dźwięku.".into();
                 }
                 self.worker.cancel();
                 self.import_generation = None;
@@ -1595,10 +1685,36 @@ impl Application {
                 if event == MF_MEDIA_ENGINE_EVENT_CANPLAY.0 as u32
                     || event == MF_MEDIA_ENGINE_EVENT_LOADEDDATA.0 as u32
                 {
+                    if self.view.photo.is_some()
+                        && self.player.is_ready()
+                        && (!self.player.has_audio() || self.player.has_video())
+                    {
+                        self.active_source = false;
+                        self.wants_play = false;
+                        let _ = self.player.pause();
+                        self.view.has_audio = false;
+                        self.view.audio_loading = false;
+                        self.view.audio_status =
+                            "Źródło karuzeli nie zawiera poprawnej ścieżki audio.".into();
+                        self.view_dirty = true;
+                        self.dirty = true;
+                        self.update_timer();
+                        if self.options.smoke_photo {
+                            return Err(fail(&self.view.audio_status));
+                        }
+                        return Ok(());
+                    }
                     if self.player.is_ready() && self.wants_play && !self.minimized {
                         self.player.play()?;
                     }
-                    self.view.is_loading = !self.player.is_ready();
+                    if self.view.photo.is_some() {
+                        self.view.audio_loading = !self.player.is_ready();
+                        if self.player.is_ready() {
+                            self.view.audio_status.clear();
+                        }
+                    } else {
+                        self.view.is_loading = !self.player.is_ready();
+                    }
                     self.view.status = if self.player.is_paused() {
                         "Pauza • natywny silnik Windows".into()
                     } else if self.renderer.is_software() {
@@ -1616,8 +1732,15 @@ impl Application {
                     }
                     self.cancel_slider_drag();
                     self.wants_play = false;
-                    self.view.is_loading = false;
                     let _ = self.player.pause();
+                    if self.view.photo.is_some() {
+                        self.active_source = false;
+                        self.view.has_audio = false;
+                        self.view.audio_loading = false;
+                        self.view.audio_status = format!("Dźwięk niedostępny: {error}");
+                    } else {
+                        self.view.is_loading = false;
+                    }
                     if self.options.smoke {
                         return Err(fail(error));
                     }
@@ -1742,6 +1865,7 @@ impl Application {
                                     if self.view.native.panel != NativePanel::Comments {
                                         self.native_data.detail_notice.clear();
                                     }
+                                    self.start_photo_audio()?;
                                 }
                                 Err(error) => {
                                     if self.options.smoke {
@@ -1754,6 +1878,53 @@ impl Application {
                             }
                             self.view_dirty = true;
                             self.dirty = true;
+                        }
+                        WorkerEvent::PhotoAudioReady {
+                            generation,
+                            requested_post,
+                            result,
+                        } if self.photo_audio_generation == Some(generation) => {
+                            self.photo_audio_generation = None;
+                            if self.photo_audio_post.as_deref() != Some(requested_post.as_str())
+                                || self.state.current().is_none_or(|video| {
+                                    !matches!(&video.source, MediaSource::Photos(post) if post == &requested_post)
+                                }) {
+                                continue;
+                            }
+                            if self.options.smoke_photo {
+                                self.state.session.muted = true;
+                                self.player.set_muted(true)?;
+                            }
+                            let loaded = result.and_then(|path| {
+                                self.player
+                                    .load(&MediaSource::Local(path.clone()).as_player_source())
+                                    .map_err(|error| error.to_string())?;
+                                Ok(path)
+                            });
+                            match loaded {
+                                Ok(path) => {
+                                    self.active_cached_path = Some(path);
+                                    self.active_source = true;
+                                    self.photo_audio_load_count =
+                                        self.photo_audio_load_count.saturating_add(1);
+                                    self.view.audio_loading = true;
+                                    self.view.audio_status =
+                                        "Przygotowanie dźwięku w Media Foundation…".into();
+                                }
+                                Err(error) => {
+                                    self.active_source = false;
+                                    self.wants_play = false;
+                                    self.view.has_audio = false;
+                                    self.view.audio_loading = false;
+                                    self.view.audio_status = format!("Dźwięk niedostępny: {error}");
+                                    if self.options.smoke_photo {
+                                        return Err(fail(error));
+                                    }
+                                }
+                            }
+                            self.view_dirty = true;
+                            self.dirty = true;
+                            self.update_timer();
                         }
                         WorkerEvent::StreamStarted {
                             generation,
@@ -1906,7 +2077,12 @@ impl Application {
                 {
                     self.closing = true;
                 }
-                if self.active_source && self.player.is_ready() && !self.minimized {
+                if self.active_source
+                    && self.player.is_ready()
+                    && !self.minimized
+                    && self.view.photo.is_none()
+                    && self.player.has_video()
+                {
                     match self.player.poll_frame() {
                         Ok(true) => self.dirty = true,
                         Ok(false) => {}
@@ -1920,6 +2096,15 @@ impl Application {
                             return Err(error);
                         }
                     }
+                } else if self.active_source
+                    && self.player.is_ready()
+                    && !self.minimized
+                    && self.player.has_audio()
+                    && !self.player.is_paused()
+                {
+                    // Audio updates its clock at 250 ms. A photo never calls
+                    // OnVideoStreamTick/TransferVideoFrame or starts a 60 Hz loop.
+                    self.dirty = true;
                 }
             }
             Event::Activate(active) => {
@@ -1933,8 +2118,7 @@ impl Application {
                 if self.view_dirty {
                     self.refresh_view();
                 }
-                self.view.has_video =
-                    self.active_source && self.player.is_ready() && self.player.has_video();
+                self.refresh_media_flags();
                 accessible.update(&self.view, &self.layout());
                 if !accessible.validate_action(action, revision) {
                     return Ok(());
@@ -1946,8 +2130,7 @@ impl Application {
                 if self.view_dirty {
                     self.refresh_view();
                 }
-                self.view.has_video =
-                    self.active_source && self.player.is_ready() && self.player.has_video();
+                self.refresh_media_flags();
                 accessible.update(&self.view, &self.layout());
                 if !accessible.validate_action(action, revision) {
                     return Ok(());
@@ -1978,11 +2161,10 @@ impl Application {
             return Ok(());
         }
         let metadata_changed = self.view_dirty;
+        self.refresh_media_flags();
         if self.view_dirty {
             self.refresh_view();
         }
-        self.view.has_video =
-            self.active_source && self.player.is_ready() && self.player.has_video();
         self.view.current_time = if self.active_source {
             self.player.current_time()
         } else {
@@ -2013,7 +2195,24 @@ impl Application {
             self.last_accessibility_focus = self.view.focused;
         }
         let photo_ready = self.view.photo.as_ref().is_some_and(|photo| photo.ready);
+        let photo_audio_ready = self.options.smoke_photo
+            && self.active_source
+            && self.view.has_audio
+            && !self.player.has_video()
+            && self.player.is_ready();
+        let photo_audio_continuity = photo_audio_ready
+            && self.photo_audio_load_count == 1
+            && self.timer_interval_ms == Some(250)
+            && self.photo_audio_navigation.is_some_and(|(before, after)| {
+                before.is_finite()
+                    && after.is_finite()
+                    && before > 0.5
+                    && after + 0.02 >= before
+                    && self.view.current_time >= before + 0.1
+                    && self.view.current_time + 0.02 >= after
+            });
         let photo_smoke_finished = self.options.smoke_photo
+            && photo_audio_continuity
             && self
                 .view
                 .photo
@@ -2036,11 +2235,15 @@ impl Application {
         if finished && let Some(path) = self.options.screenshot.take() {
             self.renderer.request_capture(path);
         }
-        if self.options.smoke_photo
-            && photo_ready
-            && self.photo_presented.is_empty()
-            && let Some(path) = &self.options.screenshot
-        {
+        let capture_first_photo = photo_audio_ready
+            && self.view.current_time > 0.5
+            && !self.photo_first_capture_done
+            && self
+                .view
+                .photo
+                .as_ref()
+                .is_some_and(|photo| photo.ready && photo.index == 0);
+        if capture_first_photo && let Some(path) = &self.options.screenshot {
             let stem = path
                 .file_stem()
                 .unwrap_or_else(|| OsStr::new("native-photo"))
@@ -2058,6 +2261,9 @@ impl Application {
         self.renderer.render(&self.view, |target, dest| {
             player.transfer_frame(target, dest)
         })?;
+        if capture_first_photo {
+            self.photo_first_capture_done = true;
+        }
         self.frames += 1;
         if self.view.has_video {
             self.video_frames += 1;
@@ -2088,6 +2294,21 @@ impl Application {
             .get_or_insert(self.started.elapsed().as_secs_f64() * 1000.0);
         self.dirty = false;
         if finished {
+            if self.options.smoke_photo {
+                // The final audio sample follows the actual Present of image
+                // two, rather than the earlier frame-preparation timestamp.
+                self.view.current_time = self.player.current_time();
+                if !self.view.current_time.is_finite()
+                    || self.photo_audio_navigation.is_none_or(|(before, after)| {
+                        self.view.current_time < before + 0.1
+                            || self.view.current_time + 0.02 < after
+                    })
+                {
+                    return Err(fail(
+                        "Zegar dźwięku nie zachował ciągłości po prezentacji zdjęcia.",
+                    ));
+                }
+            }
             if let Some(path) = &self.options.report {
                 if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
                     std::fs::create_dir_all(parent).map_err(|e| fail(e.to_string()))?;
@@ -2119,7 +2340,17 @@ impl Application {
                     "photo_indices_presented": self.photo_presented.iter().map(|(index,_)| *index).collect::<Vec<_>>(),
                     "photo_pixel_fingerprints": self.photo_presented.iter().map(|(_,fingerprint)| format!("{fingerprint:016x}")).collect::<Vec<_>>(),
                     "photo_navigation_verified": photo_smoke_finished,
-                    "photo_audio_verified": false,
+                    "photo_audio_verified": photo_smoke_finished && photo_audio_continuity,
+                    "photo_audio_has_audio": self.options.smoke_photo && self.active_source && self.player.has_audio(),
+                    "photo_audio_has_video": self.options.smoke_photo && self.active_source && self.player.has_video(),
+                    "photo_audio_load_count": self.photo_audio_load_count,
+                    "photo_audio_seconds_before_navigation": self.photo_audio_navigation.map(|(before,_)| before),
+                    "photo_audio_seconds_after_navigation": self.photo_audio_navigation.map(|(_,after)| after),
+                    "photo_audio_seconds_after_second_image": photo_smoke_finished.then_some(self.view.current_time),
+                    "photo_audio_continuity_verified": photo_audio_continuity,
+                    "photo_audio_audibility_verified": false,
+                    "photo_audio_muted": self.options.smoke_photo && self.player.is_muted(),
+                    "playback_timer_interval_ms": self.timer_interval_ms,
                     "account_features_verified": false,
                 });
                 std::fs::write(
@@ -2132,6 +2363,8 @@ impl Application {
             self.closing = self.options.smoke_hold_ms == 0;
         } else if self.options.smoke_photo
             && self.smoke_finished_at.is_none()
+            && self.photo_first_capture_done
+            && self.photo_audio_navigation.is_none()
             && self
                 .view
                 .photo
@@ -2139,9 +2372,23 @@ impl Application {
                 .is_some_and(|photo| photo.ready && photo.index == 0)
             && self.photo_presented.iter().any(|(index, _)| *index == 0)
         {
-            // Exercise the actual native UI action after presenting image one.
-            // No second image is downloaded or marked displayed before this.
+            // Exercise normal navigation only once real audio has advanced.
+            // Both the source-load count and immediate clock must stay intact.
+            let before = self.player.current_time();
             self.action(UiAction::PhotoNext)?;
+            let after = self.player.current_time();
+            if self.photo_audio_load_count != 1
+                || !self.active_source
+                || !before.is_finite()
+                || !after.is_finite()
+                || before <= 0.5
+                || after + 0.02 < before
+            {
+                return Err(fail(
+                    "Zmiana zdjęcia przerwała lub ponownie załadowała dźwięk.",
+                ));
+            }
+            self.photo_audio_navigation = Some((before, after));
         }
         Ok(())
     }

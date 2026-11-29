@@ -582,6 +582,15 @@ pub enum QrPhase {
     Unknown,
 }
 
+impl QrPhase {
+    /// A terminal response must end this regional polling batch immediately.
+    /// In particular, a user's refusal cannot be followed by another request
+    /// whose older confirmation might otherwise replace the refusal.
+    pub fn ends_poll_batch(self) -> bool {
+        !matches!(self, Self::AwaitingScan | Self::Scanned)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct QrObservation {
     pub phase: QrPhase,
@@ -833,6 +842,28 @@ impl QrFlow {
         {
             return self.stop(error.clone());
         }
+        let contains = |phase| {
+            observations
+                .iter()
+                .any(|value| value.as_ref().is_ok_and(|value| value.phase == phase))
+        };
+        // These states are terminal even alongside an earlier transient
+        // failure or a stale confirmation from another region. Do not let
+        // the generic backoff branch turn a refusal into another poll.
+        let terminal = if contains(QrPhase::Refused) {
+            Some(QrState::Refused)
+        } else if contains(QrPhase::Unknown) {
+            Some(QrState::Unknown)
+        } else if contains(QrPhase::Expired) {
+            Some(QrState::Expired)
+        } else {
+            None
+        };
+        if let Some(state) = terminal {
+            self.state = state;
+            self.retry_at_unix = None;
+            return Ok(());
+        }
         if observations.iter().any(Result::is_err) {
             let retry_at = observations
                 .iter()
@@ -863,19 +894,8 @@ impl QrFlow {
         }
         self.transport_failures = 0;
         self.retry_at_unix = None;
-        let contains = |phase| {
-            observations
-                .iter()
-                .any(|value| value.as_ref().is_ok_and(|value| value.phase == phase))
-        };
         self.state = if contains(QrPhase::ConfirmationReported) {
             QrState::RequiresSessionVerification
-        } else if contains(QrPhase::Refused) {
-            QrState::Refused
-        } else if contains(QrPhase::Unknown) {
-            QrState::Unknown
-        } else if contains(QrPhase::Expired) {
-            QrState::Expired
         } else if contains(QrPhase::Scanned) || self.state == QrState::Scanned {
             QrState::Scanned
         } else {
@@ -1381,6 +1401,82 @@ mod tests {
                 .kind,
             AuthErrorKind::StateMismatch
         );
+    }
+
+    #[test]
+    fn terminal_qr_phases_stop_further_regional_requests() {
+        for phase in [QrPhase::AwaitingScan, QrPhase::Scanned] {
+            assert!(!phase.ends_poll_batch());
+        }
+        for phase in [
+            QrPhase::Refused,
+            QrPhase::Expired,
+            QrPhase::Unknown,
+            QrPhase::ConfirmationReported,
+        ] {
+            assert!(phase.ends_poll_batch());
+        }
+    }
+
+    #[test]
+    fn refusal_expiry_and_unknown_override_confirmation_and_transient_retry() {
+        // Adversarial internal state-machine inputs, not observed successful
+        // login fixtures. Even a nonce-bound confirmation must lose to a
+        // terminal refusal/expiry/unknown observation in either batch order.
+        for (phase, expected) in [
+            (QrPhase::Refused, QrState::Refused),
+            (QrPhase::Expired, QrState::Expired),
+            (QrPhase::Unknown, QrState::Unknown),
+        ] {
+            for transient_peer in [false, true] {
+                for terminal_first in [false, true] {
+                    let init = parse_qr_init(&redacted_init(), 200, None, now()).unwrap();
+                    let mut flow = QrFlow::begin(init, nonce(), now()).unwrap();
+                    let at = AuthTime {
+                        monotonic_millis: 12_000,
+                        ..now()
+                    };
+                    flow.poll_requests(
+                        &[AuthHost::Global, AuthHost::Europe],
+                        &AuthContext::default(),
+                        at,
+                    )
+                    .unwrap();
+                    let terminal = Ok(QrObservation {
+                        phase,
+                        confirmation_binding: None,
+                    });
+                    let peer = if transient_peer {
+                        Err(AuthError::new(AuthErrorKind::ServerUnavailable))
+                    } else {
+                        Ok(QrObservation {
+                            phase: QrPhase::ConfirmationReported,
+                            confirmation_binding: Some(nonce()),
+                        })
+                    };
+                    let batch = if terminal_first {
+                        [terminal, peer]
+                    } else {
+                        [peer, terminal]
+                    };
+                    flow.complete_poll(&batch, at).unwrap();
+                    assert_eq!(flow.state(), &expected);
+                    assert!(
+                        flow.auth_broadcast_requests(&[AuthHost::Global], &AuthContext::default())
+                            .is_err()
+                    );
+                    let later = AuthTime {
+                        monotonic_millis: 120_000,
+                        ..now()
+                    };
+                    assert!(
+                        flow.poll_requests(&[AuthHost::Europe], &AuthContext::default(), later)
+                            .is_err()
+                    );
+                    assert!(flow.transport_failure(later).is_err());
+                }
+            }
+        }
     }
 
     #[test]

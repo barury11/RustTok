@@ -41,7 +41,7 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: progressive-test-fixture
-          path: .test-fixtures/progressive.mp4
+          path: .test-fixtures/*
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 5
@@ -105,6 +105,16 @@ jobs:
           cargo test --locked --target ${{ matrix.target }} --lib native_progressive_media_smoke -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Progressive Media Foundation regression test failed.' }
           if (-not (Test-Path $env:RUSTTOK_PROGRESSIVE_TEST_REPORT)) { throw 'Progressive playback produced no evidence report.' }
+      - name: Native photo soundtrack regression
+        if: matrix.arch == 'x64'
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $env:RUSTTOK_AUDIO_TEST_FILE = (Resolve-Path ./.test-fixtures/photo-audio.mp3).Path
+          $env:RUSTTOK_AUDIO_TEST_REPORT = (Join-Path (Resolve-Path ./test-output).Path 'native-audio.json')
+          cargo test --locked --target ${{ matrix.target }} --lib native_photo_audio_smoke -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Native photo soundtrack regression failed.' }
+          if (-not (Test-Path $env:RUSTTOK_AUDIO_TEST_REPORT)) { throw 'Native audio playback produced no evidence report.' }
       - name: Observe native public TikTok playback
         if: matrix.arch == 'x64'
         id: public_tiktok

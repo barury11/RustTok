@@ -636,7 +636,7 @@ impl Renderer {
         if self.width == 0 || self.height == 0 {
             return Ok(());
         }
-        let layout = self.layout();
+        let layout = self.layout().with_view(view);
         // TransferVideoFrame can paint its border over the entire destination
         // surface. Drawing any surrounding UI before this call would erase it.
         if view.has_video
@@ -1539,7 +1539,10 @@ impl Renderer {
             );
         }
         self.draw_post_navigation(l, view)?;
+        self.draw_media_controls(l, view)
+    }
 
+    fn draw_media_controls(&mut self, l: &Layout, view: &UiSnapshot) -> Result<()> {
         let progress =
             if view.duration.is_finite() && view.duration > 0.0 && view.current_time.is_finite() {
                 (view.current_time / view.duration).clamp(0.0, 1.0) as f32
@@ -1708,7 +1711,29 @@ impl Renderer {
             MUTED,
             true,
             false,
-        )
+        )?;
+        if view.has_audio {
+            self.draw_media_controls(l, view)?;
+        } else {
+            self.text(
+                if view.audio_status.is_empty() {
+                    "Brak dostępnego dźwięku"
+                } else {
+                    &view.audio_status
+                },
+                Rect::new(
+                    l.progress.left,
+                    l.progress.top,
+                    l.progress.right,
+                    l.playback.bottom,
+                ),
+                Font::Small,
+                SECONDARY,
+                false,
+                true,
+            )?;
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]

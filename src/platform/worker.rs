@@ -37,6 +37,7 @@ pub const WORKER_MESSAGE: u32 = WM_APP + 2;
 const MAX_FRESH_POSTS: usize = 64;
 const FRESH_POST_AGE: Duration = Duration::from_secs(5 * 60);
 const MAX_SOURCE_ATTEMPTS: usize = 6;
+const MAX_PHOTO_AUDIO_BYTES: u64 = 16 * 1024 * 1024;
 static SPOOL_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 enum Task {
@@ -44,10 +45,17 @@ enum Task {
     Browse(BrowseRequest),
     Photo { video: Video, index: usize },
 }
-struct TransferTask {
-    video: Video,
-    protected: Vec<PathBuf>,
-    streaming: bool,
+enum TransferTask {
+    Video {
+        video: Video,
+        protected: Vec<PathBuf>,
+        streaming: bool,
+    },
+    PhotoAudio {
+        video: Video,
+        music_url: String,
+        protected: Vec<PathBuf>,
+    },
 }
 struct Job<T> {
     generation: u64,
@@ -133,6 +141,11 @@ pub enum WorkerEvent {
         generation: u64,
         index: usize,
         result: Result<PreparedPhoto, String>,
+    },
+    PhotoAudioReady {
+        generation: u64,
+        requested_post: String,
+        result: Result<PathBuf, String>,
     },
 }
 
@@ -795,6 +808,128 @@ fn prepare_photo(
     })
 }
 
+fn photo_audio_referrer(video: &Video) -> Result<Url, ImportError> {
+    let MediaSource::Photos(original) = &video.source else {
+        return Err(ImportError::InvalidInput(
+            "Dźwięk karuzeli wymaga postu ze zdjęciami.".into(),
+        ));
+    };
+    let referrer = crate::tiktok::validate_tiktok_url(original)?;
+    let segments: Vec<_> = referrer.path_segments().into_iter().flatten().collect();
+    let matching_post = matches!(segments.as_slice(), [handle, "photo", id]
+        if handle.starts_with('@') && handle.len() > 1 && *id == video.id
+            && !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()));
+    if !matching_post
+        || video
+            .original_url
+            .as_deref()
+            .is_some_and(|url| url != original)
+    {
+        return Err(ImportError::InvalidInput(
+            "Dźwięk nie jest powiązany z wybranym postem.".into(),
+        ));
+    }
+    Ok(referrer)
+}
+
+fn published_music_url(metadata: Option<&PostMetadata>) -> Result<Url, ImportError> {
+    let address = metadata
+        .and_then(|metadata| metadata.photo.as_ref())
+        .and_then(|photo| photo.music.as_ref())
+        .and_then(|music| music.url.as_deref())
+        .ok_or_else(|| {
+            ImportError::Unavailable("TikTok nie udostępnił dźwięku tego postu.".into())
+        })?;
+    let url = crate::tiktok::validate_media_url(address)?;
+    if url.port_or_known_default() != Some(443)
+        || !url
+            .host_str()
+            .is_some_and(crate::tiktok::is_tiktok_media_host)
+    {
+        return Err(ImportError::InvalidInput(
+            "Nieprawidłowy adres dźwięku TikToka.".into(),
+        ));
+    }
+    Ok(url)
+}
+
+fn cache_photo_audio(
+    client: &HttpClient,
+    cache: &mut DiskCache,
+    url: &Url,
+    referrer: &Url,
+    protected: &[PathBuf],
+    cancel: &AtomicBool,
+) -> Result<PathBuf, ImportError> {
+    check_cancelled(cancel)?;
+    if let Some(path) = cache.lookup(url.as_str()) {
+        if fs::metadata(&path)?.len() > MAX_PHOTO_AUDIO_BYTES {
+            return Err(ImportError::TooLarge);
+        }
+        return Ok(path);
+    }
+    cache.store_bounded_with(
+        url.as_str(),
+        protected,
+        MAX_PHOTO_AUDIO_BYTES,
+        |file, limit| {
+            client.download_audio(
+                url,
+                Some(referrer),
+                limit.min(MAX_PHOTO_AUDIO_BYTES),
+                cancel,
+                file,
+            )
+        },
+    )
+}
+
+fn prepare_photo_audio(
+    client: &HttpClient,
+    cache: &mut DiskCache,
+    fresh: &Mutex<FreshPosts>,
+    mut video: Video,
+    music_url: &str,
+    protected: &[PathBuf],
+    cancel: &AtomicBool,
+) -> Result<PathBuf, ImportError> {
+    check_cancelled(cancel)?;
+    let referrer = photo_audio_referrer(&video)?;
+    let mut metadata = fresh
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .lookup(&video, Instant::now());
+    let from_fresh_page = metadata.is_some();
+    if !from_fresh_page {
+        metadata = refresh_post(client, fresh, &mut video, &referrer, cancel)?;
+    }
+    // The UI address is a hint from its displayed metadata, not authorization
+    // to fetch an unrelated address. Use only music published for this post.
+    let mut address = published_music_url(metadata.as_ref())?;
+    if from_fresh_page && address != crate::tiktok::validate_media_url(music_url)? {
+        return Err(ImportError::Unavailable(
+            "Dane dźwięku zmieniły się. Otwórz post ponownie.".into(),
+        ));
+    }
+    let first = cache_photo_audio(client, cache, &address, &referrer, protected, cancel);
+    match first {
+        Ok(path) => Ok(path),
+        Err(ImportError::Network(_) | ImportError::Unavailable(_)) if from_fresh_page => {
+            // A published URL may have expired. Only one page refresh is
+            // allowed; cancellation, rate limits, size and disk errors stop.
+            check_cancelled(cancel)?;
+            fresh
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(&video);
+            metadata = refresh_post(client, fresh, &mut video, &referrer, cancel)?;
+            address = published_music_url(metadata.as_ref())?;
+            cache_photo_audio(client, cache, &address, &referrer, protected, cancel)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub struct IoWorker {
     shared: Arc<Shared<Task>>,
     transfers: Arc<Shared<TransferTask>>,
@@ -826,44 +961,84 @@ impl IoWorker {
                 let mut cache = DiskCache::new(cache_root, DEFAULT_CACHE_BYTES).ok();
                 let mut http = None;
                 while let Some(job) = transfer_queue.next() {
-                    let started = Cell::new(false);
-                    let result = (|| {
-                        let client = http_client(&mut http, &transfer_cookies)?;
-                        let cache = cache.as_mut().ok_or_else(|| {
-                            ImportError::Unavailable("Cache dyskowy jest niedostępny.".into())
-                        })?;
-                        prepare_video(
-                            client,
-                            cache,
-                            &transfer_fresh,
-                            job.task.video,
-                            &job.task.protected,
-                            &job.cancel,
-                            &transfer_sink,
-                            job.generation,
-                            &started,
-                            job.task.streaming,
-                        )
-                    })();
-                    let event = if started.get() {
-                        WorkerEvent::StreamFinished {
-                            generation: job.generation,
-                            result: result
-                                .map(|_| ())
-                                .map_err(|error: ImportError| error.to_string()),
+                    let event = match job.task {
+                        TransferTask::Video {
+                            video,
+                            protected,
+                            streaming,
+                        } => {
+                            let started = Cell::new(false);
+                            let result = (|| {
+                                let client = http_client(&mut http, &transfer_cookies)?;
+                                let cache = cache.as_mut().ok_or_else(|| {
+                                    ImportError::Unavailable(
+                                        "Cache dyskowy jest niedostępny.".into(),
+                                    )
+                                })?;
+                                prepare_video(
+                                    client,
+                                    cache,
+                                    &transfer_fresh,
+                                    video,
+                                    &protected,
+                                    &job.cancel,
+                                    &transfer_sink,
+                                    job.generation,
+                                    &started,
+                                    streaming,
+                                )
+                            })();
+                            if started.get() {
+                                WorkerEvent::StreamFinished {
+                                    generation: job.generation,
+                                    result: result
+                                        .map(|_| ())
+                                        .map_err(|error: ImportError| error.to_string()),
+                                }
+                            } else {
+                                WorkerEvent::Prepared {
+                                    generation: job.generation,
+                                    result: result
+                                        .and_then(|value| {
+                                            value.ok_or_else(|| {
+                                                ImportError::Unavailable(
+                                                    "Nie opublikowano źródła wideo.".into(),
+                                                )
+                                            })
+                                        })
+                                        .map_err(|error| error.to_string()),
+                                }
+                            }
                         }
-                    } else {
-                        WorkerEvent::Prepared {
-                            generation: job.generation,
-                            result: result
-                                .and_then(|value| {
-                                    value.ok_or_else(|| {
-                                        ImportError::Unavailable(
-                                            "Nie opublikowano źródła wideo.".into(),
-                                        )
-                                    })
-                                })
-                                .map_err(|error| error.to_string()),
+                        TransferTask::PhotoAudio {
+                            video,
+                            music_url,
+                            protected,
+                        } => {
+                            let requested_post = video.source.as_player_source();
+                            let result = (|| {
+                                let client = http_client(&mut http, &transfer_cookies)?;
+                                let cache = cache.as_mut().ok_or_else(|| {
+                                    ImportError::Unavailable(
+                                        "Cache dyskowy jest niedostępny.".into(),
+                                    )
+                                })?;
+                                prepare_photo_audio(
+                                    client,
+                                    cache,
+                                    &transfer_fresh,
+                                    video,
+                                    &music_url,
+                                    &protected,
+                                    &job.cancel,
+                                )
+                            })()
+                            .map_err(|error: ImportError| error.to_string());
+                            WorkerEvent::PhotoAudioReady {
+                                generation: job.generation,
+                                requested_post,
+                                result,
+                            }
                         }
                     };
                     transfer_sink.send(&job.cancel, event);
@@ -1015,8 +1190,24 @@ impl IoWorker {
         self.submit(Task::Browse(request))
     }
     pub fn photo(&mut self, video: Video, index: usize) -> u64 {
-        self.cancel_stream();
+        // A slide change must not interrupt this post's soundtrack. The UI
+        // cancels transfers explicitly when changing posts or stopping media.
         self.submit(Task::Photo { video, index })
+    }
+    pub fn photo_audio(&mut self, video: Video, music_url: String, protected: Vec<PathBuf>) -> u64 {
+        self.cancel_stream();
+        self.stream_cancel = Arc::new(AtomicBool::new(false));
+        let generation = self.next_generation();
+        self.transfers.submit(Job {
+            generation,
+            task: TransferTask::PhotoAudio {
+                video,
+                music_url,
+                protected,
+            },
+            cancel: Arc::clone(&self.stream_cancel),
+        });
+        generation
     }
     pub fn prepare(&mut self, video: Video, protected: Vec<PathBuf>) -> u64 {
         self.submit_transfer(video, protected, true)
@@ -1031,7 +1222,7 @@ impl IoWorker {
         let generation = self.next_generation();
         self.transfers.submit(Job {
             generation,
-            task: TransferTask {
+            task: TransferTask::Video {
                 video,
                 protected,
                 streaming,
@@ -1069,10 +1260,9 @@ impl Drop for IoWorker {
 mod tests {
     use super::*;
 
-    #[test]
-    fn comments_do_not_cancel_or_replace_the_active_transfer_queue() {
+    fn queued_worker() -> IoWorker {
         let (_, events) = mpsc::channel();
-        let mut worker = IoWorker {
+        IoWorker {
             shared: Arc::new(Shared::new()),
             transfers: Arc::new(Shared::new()),
             thread: None,
@@ -1081,7 +1271,12 @@ mod tests {
             stream_cancel: Arc::new(AtomicBool::new(false)),
             events,
             generation: 0,
-        };
+        }
+    }
+
+    #[test]
+    fn comments_do_not_cancel_or_replace_the_active_transfer_queue() {
+        let mut worker = queued_worker();
         let first = worker.prepare(video(1), Vec::new());
         let playing_cancel = Arc::clone(&worker.stream_cancel);
         let comments = worker.browse(BrowseRequest::Comments {
@@ -1109,11 +1304,106 @@ mod tests {
         let queue = worker.transfers.queue.lock().unwrap();
         let pending = queue.pending.as_ref().unwrap();
         assert_eq!(pending.generation, second);
-        assert!(!pending.task.streaming);
+        assert!(matches!(
+            pending.task,
+            TransferTask::Video {
+                streaming: false,
+                ..
+            }
+        ));
         drop(queue);
         worker.cancel_stream();
         assert!(second_cancel.load(Ordering::Acquire));
         assert!(worker.transfers.queue.lock().unwrap().pending.is_none());
+    }
+
+    #[test]
+    fn slide_and_comment_requests_preserve_soundtrack_until_post_change() {
+        let mut worker = queued_worker();
+        let mut post = video(1);
+        post.original_url = Some("https://www.tiktok.com/@creator/photo/1".into());
+        post.source = MediaSource::Photos(post.original_url.clone().unwrap());
+        let first_image = worker.photo(post.clone(), 0);
+        let first_image_cancel = Arc::clone(&worker.active_cancel);
+        let audio = worker.photo_audio(
+            post.clone(),
+            "https://sf16.tiktokcdn.com/music.mp3".into(),
+            Vec::new(),
+        );
+        assert_ne!(first_image, audio);
+        assert!(!first_image_cancel.load(Ordering::Acquire));
+        assert_eq!(
+            worker
+                .shared
+                .queue
+                .lock()
+                .unwrap()
+                .pending
+                .as_ref()
+                .unwrap()
+                .generation,
+            first_image
+        );
+        let audio_cancel = Arc::clone(&worker.stream_cancel);
+        let second_image = worker.photo(post, 1);
+        assert_ne!(audio, second_image);
+        assert!(first_image_cancel.load(Ordering::Acquire));
+        assert!(!audio_cancel.load(Ordering::Acquire));
+        worker.browse(BrowseRequest::Comments {
+            video_id: "1".into(),
+        });
+        assert!(!audio_cancel.load(Ordering::Acquire));
+        {
+            let queue = worker.transfers.queue.lock().unwrap();
+            let job = queue.pending.as_ref().unwrap();
+            assert_eq!(job.generation, audio);
+            assert!(matches!(&job.task, TransferTask::PhotoAudio { video, .. }
+                if video.id == "1"));
+        }
+        worker.prepare(video(2), Vec::new());
+        assert!(audio_cancel.load(Ordering::Acquire));
+        assert!(matches!(
+            &worker.transfers.queue.lock().unwrap().pending.as_ref().unwrap().task,
+            TransferTask::Video { video, .. } if video.id == "2"
+        ));
+    }
+
+    #[test]
+    fn soundtrack_requires_the_selected_photo_identity_and_published_media_host() {
+        use crate::tiktok::photo::{PhotoMusic, PhotoPost};
+        let mut post = video(1);
+        assert!(photo_audio_referrer(&post).is_err());
+        post.original_url = Some("https://www.tiktok.com/@creator/photo/1".into());
+        post.source = MediaSource::Photos(post.original_url.clone().unwrap());
+        assert!(photo_audio_referrer(&post).is_ok());
+        post.id = "2".into();
+        assert!(photo_audio_referrer(&post).is_err());
+        post.id = "1".into();
+        post.original_url = Some("https://www.tiktok.com/@creator/photo/2".into());
+        assert!(photo_audio_referrer(&post).is_err());
+
+        let mut metadata = PostMetadata {
+            photo: Some(PhotoPost {
+                title: "Photo post".into(),
+                images: Vec::new(),
+                music: Some(PhotoMusic {
+                    url: Some("https://sf16.tiktokcdn.com/music.mp3".into()),
+                    title: "Soundtrack".into(),
+                    author: "Creator".into(),
+                    duration_seconds: Some(12),
+                }),
+            }),
+            ..PostMetadata::default()
+        };
+        assert!(published_music_url(Some(&metadata)).is_ok());
+        metadata.photo.as_mut().unwrap().music.as_mut().unwrap().url =
+            Some("https://example.com/unrelated.mp3".into());
+        assert!(published_music_url(Some(&metadata)).is_err());
+        metadata.photo.as_mut().unwrap().music = None;
+        assert!(matches!(
+            published_music_url(Some(&metadata)),
+            Err(ImportError::Unavailable(_))
+        ));
     }
 
     #[test]

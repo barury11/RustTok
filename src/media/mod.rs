@@ -325,6 +325,11 @@ impl MediaPlayer {
         unsafe { self.engine.HasVideo().as_bool() }
     }
 
+    pub fn has_audio(&self) -> bool {
+        // SAFETY: The engine is live; this getter has no borrowed out-parameters.
+        unsafe { self.engine.HasAudio().as_bool() }
+    }
+
     pub fn is_ended(&self) -> bool {
         // SAFETY: The engine is live; this getter has no borrowed out-parameters.
         unsafe { self.engine.IsEnded().as_bool() }
@@ -425,8 +430,10 @@ impl MediaPlayer {
                 let description = match code {
                     1 => "Playback was cancelled",
                     2 => "The media could not be downloaded; the link may have expired",
-                    3 => "The video decoder could not decode this media",
-                    4 => "This media format is unsupported or the URL does not point to a video",
+                    3 => "The media decoder could not decode this source",
+                    4 => {
+                        "This media format is unsupported or the URL does not point to supported media"
+                    }
                     5 => "Encrypted media cannot be played by this client",
                     _ => "Media playback failed",
                 };
