@@ -6,24 +6,24 @@ Implementacja i potwierdzone działanie na serwerze to osobne statusy. Brak dany
 |---|---|---|
 | Własny UI | Tak | Direct2D/DirectWrite, klawiatura, UIA; rzeczywiste okno w CI |
 | Wideo lokalne i HTTPS | Tak | Media Foundation i kodeki Windows |
-| Prędkość odtwarzania | Zaimplementowana | 0,5× / 1× / 1,5× / 2×; potwierdzenie rzeczywistego zegara Media Foundation oczekuje na kolejny przebieg CI |
+| Prędkość odtwarzania | Tak | 0,5× / 1× / 1,5× / 2×; bieżący Windows CI potwierdził rzeczywisty zegar przy 1,5× dla filmu i muzyki oraz przywrócenie 1× |
 | Progresywne wideo | Tak | IMFByteStream, znana długość, MP4 faststart; osobny test klatki przed EOF |
 | Pełne pobranie awaryjne | Tak | Inny kontener, nieznana długość lub pojedyncza odmowa Media Foundation |
 | Karuzele zdjęć | Tak | imagePost, WIC, EXIF, Direct2D, nawigacja i licznik; WebP zależy od kodeka Windows |
-| Muzyka karuzeli | Tak | Własny bounded download, Media Foundation audio-only, pauza/seek/mute/volume; zmiana zdjęcia zachowuje źródło. Test zegara nie jest odsłuchem głośników |
+| Muzyka karuzeli | Tak | Ograniczony transfer z kontrolą nagłówka binarnego, Media Foundation audio-only, pauza/seek/mute/volume. Publiczny test potwierdził jedno ładowanie i ciągłość zegara po zmianie zdjęcia; wyciszony test nie jest odsłuchem głośników |
 | Publiczne Odkrywaj | Tak | Początkowe posty, brak potwierdzonego kursora dalszego feedu |
 | Profil i posty | Tak | Częściowa lista embed; brak paginacji pełnego konta |
 | Komentarze | Odczyt | Kursor serwera; do 1000 komentarzy, 128 KiB tekstu i 2048 fragmentów z komunikatem o limicie |
-| Odpowiedzi na komentarze | Parser podglądu i adapter wątku | Zachowana rzeczywista odpowiedź osadzona w archiwalnych danych; osobny endpoint i dalsze strony pozostają niezweryfikowane do rzeczywistej próby. Każda odpowiedź jest związana z postem i komentarzem nadrzędnym |
+| Odpowiedzi na komentarze | Odczyt i natywny panel wątku | Bieżący WinHTTP potwierdził dwie strony po 20 odpowiedzi, 20 nowych ID na drugiej stronie, kursory 0 → 20 → 40 i poprawny post oraz rodzica. UI ma testy stanów i tożsamości UIA; nie wykonano osobnego testu interakcji z całym panelem na żywym wątku |
 | Opis i liczniki | Tak | Brak pola nie jest zastępowany zerem |
 | Lokalne zapisane | Tak | Bez synchronizacji kolekcji TikTok |
-| Historia oglądania | Zaimplementowana | Maks. 1000 pozycji MRU, dopiero po rzeczywistej prezentacji; pozycja wideo i indeks zdjęcia. Runtime i migracja DPAPI wymagają zaliczonego bieżącego testu Windows |
+| Historia oglądania | Tak | Maks. 1000 pozycji MRU, dopiero po rzeczywistej prezentacji; pozycja wideo i indeks zdjęcia. Windows potwierdził migrację i zapis DPAPI oraz ponowne otwarcie filmu, zakończony seek, nowe klatki i postęp zegara. Odtworzenie indeksu zdjęcia ma test granic, bez osobnego pełnego testu restartu karuzeli |
 | Szukaj w bibliotece | Zaimplementowane | Autor/opis, maks. 256 znaków zapytania; osobny zakres lokalny, bez żądań usługi |
 | Usuwanie z biblioteki | Zaimplementowane | Usuwa lokalny wpis i jego odwołania; oryginalny plik pozostaje. Pełna biblioteka nadal przyjmuje odświeżenie istniejących źródeł |
 | Zapis zmian w tle | Zaimplementowany | Jedna aktywna i jedna najnowsza oczekująca migawka, atomowy zapis DPAPI, potwierdzenie końcowego zapisu przy wyjściu |
 | Kopiowanie linku | Tak | Lokalna operacja |
 | Pliki i playlisty | Tak | HTTPS i JSON projektu |
-| Wyszukiwanie | Adapter i UI | Próby dotychczas bez danych; nie jest deklarowane jako działające |
+| Wyszukiwanie | Adapter i UI | Bieżący WinHTTP: HTTP 403 / access_denied. Oddzielna pojedyncza próba general/full: HTTP 200 z pustym ciałem, innym transportem. Żadna z prób nie potwierdziła wyników |
 | Natywny QR | Przepływ zaimplementowany | Własne okno i encoder; inicjalizacja była obserwowana, ale cały login użytkownika nie został potwierdzony |
 | Sesja konta | Cykl życia zaimplementowany | Jar, nonce, account/info, odnowienie, błędy i logout; schemat SDK wymaga zalogowanej odpowiedzi E2E |
 | Zapamiętanie konta | Tak, opcjonalne | DPAPI użytkownika Windows, test round-trip; odtworzenie cookies nie oznacza zalogowania |
@@ -37,13 +37,13 @@ Implementacja i potwierdzone działanie na serwerze to osobne statusy. Brak dany
 
 ## Plan pozostałych funkcji i warunki zaliczenia
 
-**Pełny klient wszystkich funkcji TikToka nie jest jeszcze ukończony.** Poniżej jest plan dalszej implementacji, a nie lista funkcji zaliczonych przez CI. Publiczne wyszukiwanie, dalszy feed, pełny profil, odpowiedzi na komentarze i LIVE pozostają nieukończonymi integracjami; nie ma dowodu, że każda z nich wymaga zalogowania. Można rozwijać je równolegle z weryfikacją konta.
+**Pełny klient wszystkich funkcji TikToka nie jest jeszcze ukończony.** Poniżej jest plan dalszej implementacji i walidacji. Publiczne wyszukiwanie, dalszy feed, pełny profil i LIVE pozostają nieukończonymi integracjami; nie ma dowodu, że każda z nich wymaga zalogowania. Odczyt dwóch stron odpowiedzi ma już potwierdzenie serwera, a pełna interakcja z natywnym panelem nadal wymaga osobnej próby. Bieżące wyniki są związane z kodem `1f8511c` i [przebiegiem 46215165343](https://github.com/barury11/RustTok/actions/runs/46215165343).
 
 | Następny zakres | Co trzeba zaimplementować lub dokończyć | Warunek potwierdzenia |
 |---|---|---|
 | Publiczne wyszukiwanie | Ustalić przyjmowany schemat zwykłego żądania; osobno parsować obsługiwane rodzaje wyników i pokazać je we własnym UI | Rzeczywista niepusta odpowiedź powiązana z zapytaniem, wybór wyniku i otwarcie właściwego posta/profilu; puste ciało HTTP 200 nadal jest brakiem obsługi |
 | Dalszy publiczny feed i pełny profil | Ustalić kursor lub rzeczywisty mechanizm kolejnej porcji; dodać pobieranie, deduplikację i anulowanie starego widoku | Dwie rzeczywiste porcje z nowymi ID i zgodnym źródłem; ponowne pokazanie tych samych początkowych postów nie zalicza paginacji |
-| Pełne wątki odpowiedzi | Zweryfikować osobny endpoint, natywny widok i dalsze strony; zachować dostępny podgląd osadzony, gdy serwer odmówi osobnego odczytu | Rzeczywista niepusta odpowiedź związana z właściwym postem i rodzicem oraz dalsza strona bez mieszania wątków. Archiwalny podgląd potwierdza tylko osadzone dane, nie dostępność całego endpointu |
+| Interakcja z wątkiem odpowiedzi | Odczyt endpointu i dalszej strony już potwierdzony; wykonać dodatkową próbę otwarcia, stronicowania i powrotu we własnym panelu | Rzeczywiste kliknięcie właściwego rodzica, zgodne odpowiedzi, brak mieszania wątków i zachowany scroll po powrocie. Test serwera i testy stanów nie zastępują całego przepływu UI |
 | Publiczny LIVE | Ustalić schemat publicznego pokoju, format mediów i komunikatów; dodać zgodny natywny odtwarzacz i widok stanu transmisji | Rzeczywiste dane aktywnego pokoju, klatki lub zegar audio i aktualizacja UI; osobne sprawdzenie zakończenia transmisji i kontrolowanego ponownego połączenia. Czat/interakcje wymagają oddzielnego potwierdzenia protokołu |
 | QR i trwała własna sesja | Dokończyć weryfikację już zaimplementowanego przepływu na koncie dobrowolnie zalogowanym w RustTok; ewentualne poprawki oprzeć na rzeczywistej odpowiedzi | Użytkownik skanuje i potwierdza QR; zgodny nonce, poprawne account/info, ponowne otwarcie, odnowienie, odmowa i wylogowanie. Sam token lub odtworzony DPAPI nie zalicza loginu |
 | Prywatne odczyty konta | Własna potwierdzona sesja oraz schemat dla spersonalizowanego FYP, Following/Friends, list konta, polubionych i kolekcji; osobne natywne widoki | Odpowiedzi właściwego konta, prawdziwa paginacja i zgodność widocznych elementów; jawna obsługa utraty sesji. Lokalne zakładki pozostają odrębną funkcją |

@@ -1,20 +1,20 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "version": "0.4.0",
-  "verified_at_utc": "2026-11-29T01:17:03.002615+00:00",
-  "tested_source_commit": "d63c19750a47d2e99778952c7aa8e38867adb567",
-  "source_url": "https://github.com/barury11/RustTok/commit/d63c19750a47d2e99778952c7aa8e38867adb567",
+  "verified_at_utc": "2026-11-29T02:27:45.996097+00:00",
+  "tested_source_commit": "1f8511c2aae9397e1c52d815f2e0caaf76d2f731",
+  "source_url": "https://github.com/barury11/RustTok/commit/1f8511c2aae9397e1c52d815f2e0caaf76d2f731",
   "workflow": {
-    "id": 46209906023,
-    "url": "https://github.com/barury11/RustTok/actions/runs/46209906023",
+    "id": 46215165343,
+    "url": "https://github.com/barury11/RustTok/actions/runs/46215165343",
     "conclusion": "success",
     "jobs": [
       {
-        "id": 141181074892,
+        "id": 141197498188,
         "name": "Portable tests and formatting",
         "status": "completed",
         "conclusion": "success",
-        "run_id": 46209906023,
+        "run_id": 46215165343,
         "logs_url": null,
         "steps": [
           {
@@ -80,11 +80,11 @@
         ]
       },
       {
-        "id": 141181288582,
+        "id": 141197710239,
         "name": "Windows arm64",
         "status": "completed",
         "conclusion": "success",
-        "run_id": 46209906023,
+        "run_id": 46215165343,
         "logs_url": null,
         "steps": [
           {
@@ -118,91 +118,109 @@
             "number": 5
           },
           {
-            "name": "Native unit tests",
+            "name": "Prepare Windows audio output for runtime tests",
             "status": "completed",
             "conclusion": "skipped",
             "number": 6
           },
           {
+            "name": "Native unit tests",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 7
+          },
+          {
             "name": "Build portable executable",
             "status": "completed",
             "conclusion": "success",
-            "number": 7
+            "number": 8
           },
           {
             "name": "Download synthetic streaming fixture",
             "status": "completed",
             "conclusion": "skipped",
-            "number": 8
+            "number": 9
           },
           {
             "name": "Native UI and playback smoke",
             "status": "completed",
             "conclusion": "skipped",
-            "number": 9
+            "number": 10
           },
           {
             "name": "Prove playback before download completes",
             "status": "completed",
             "conclusion": "skipped",
-            "number": 10
-          },
-          {
-            "name": "Observe native public TikTok playback",
-            "status": "completed",
-            "conclusion": "skipped",
             "number": 11
           },
           {
-            "name": "Observe public native data providers",
+            "name": "Native photo soundtrack regression",
             "status": "completed",
             "conclusion": "skipped",
             "number": 12
           },
           {
-            "name": "Observe native photo decoding and carousel",
+            "name": "Native history and resume smoke",
             "status": "completed",
             "conclusion": "skipped",
             "number": 13
           },
           {
-            "name": "Package executable and instructions",
+            "name": "Observe native public TikTok playback",
             "status": "completed",
-            "conclusion": "success",
+            "conclusion": "skipped",
             "number": 14
           },
           {
-            "name": "Upload executable",
+            "name": "Observe public native data providers",
             "status": "completed",
-            "conclusion": "success",
+            "conclusion": "skipped",
             "number": 15
           },
           {
-            "name": "Upload smoke evidence",
+            "name": "Observe native photo decoding and carousel",
             "status": "completed",
             "conclusion": "skipped",
             "number": 16
           },
           {
+            "name": "Package executable and instructions",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 17
+          },
+          {
+            "name": "Upload executable",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 18
+          },
+          {
+            "name": "Upload smoke evidence",
+            "status": "completed",
+            "conclusion": "skipped",
+            "number": 19
+          },
+          {
             "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
             "status": "completed",
             "conclusion": "success",
-            "number": 32
+            "number": 38
           },
           {
             "name": "Complete job",
             "status": "completed",
             "conclusion": "success",
-            "number": 33
+            "number": 39
           }
         ]
       },
       {
-        "id": 141181288608,
+        "id": 141197710270,
         "name": "Windows x64",
         "status": "completed",
         "conclusion": "success",
-        "run_id": 46209906023,
+        "run_id": 46215165343,
         "logs_url": null,
         "steps": [
           {
@@ -236,82 +254,100 @@
             "number": 5
           },
           {
-            "name": "Native unit tests",
+            "name": "Prepare Windows audio output for runtime tests",
             "status": "completed",
             "conclusion": "success",
             "number": 6
           },
           {
-            "name": "Build portable executable",
+            "name": "Native unit tests",
             "status": "completed",
             "conclusion": "success",
             "number": 7
           },
           {
-            "name": "Download synthetic streaming fixture",
+            "name": "Build portable executable",
             "status": "completed",
             "conclusion": "success",
             "number": 8
           },
           {
-            "name": "Native UI and playback smoke",
+            "name": "Download synthetic streaming fixture",
             "status": "completed",
             "conclusion": "success",
             "number": 9
           },
           {
-            "name": "Prove playback before download completes",
+            "name": "Native UI and playback smoke",
             "status": "completed",
             "conclusion": "success",
             "number": 10
           },
           {
-            "name": "Observe native public TikTok playback",
+            "name": "Prove playback before download completes",
             "status": "completed",
             "conclusion": "success",
             "number": 11
           },
           {
-            "name": "Observe public native data providers",
+            "name": "Native photo soundtrack regression",
             "status": "completed",
             "conclusion": "success",
             "number": 12
           },
           {
-            "name": "Observe native photo decoding and carousel",
+            "name": "Native history and resume smoke",
             "status": "completed",
             "conclusion": "success",
             "number": 13
           },
           {
-            "name": "Package executable and instructions",
+            "name": "Observe native public TikTok playback",
             "status": "completed",
             "conclusion": "success",
             "number": 14
           },
           {
-            "name": "Upload executable",
+            "name": "Observe public native data providers",
             "status": "completed",
             "conclusion": "success",
             "number": 15
           },
           {
-            "name": "Upload smoke evidence",
+            "name": "Observe native photo decoding and carousel",
             "status": "completed",
             "conclusion": "success",
             "number": 16
           },
           {
+            "name": "Package executable and instructions",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 17
+          },
+          {
+            "name": "Upload executable",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 18
+          },
+          {
+            "name": "Upload smoke evidence",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 19
+          },
+          {
             "name": "Post Run actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
             "status": "completed",
             "conclusion": "success",
-            "number": 32
+            "number": 38
           },
           {
             "name": "Complete job",
             "status": "completed",
             "conclusion": "success",
-            "number": 33
+            "number": 39
           }
         ]
       }
@@ -324,142 +360,211 @@
     "arm64_executed": false
   },
   "inputs": {
-    "metadata_sha256": "b74f395a41b5d053fdde2a99535a35df31892fcaacb79ba64df7a5701f8cb343",
+    "metadata_sha256": "847cf420f471de2a755cdf50614c9dbad4ec42c6786db8888470ca2673011126",
     "logs": {
       "portable": {
         "file": "portable-logs.txt",
-        "bytes": 88474,
-        "sha256": "57c356a6489e5058a00ca1cc01f4da3b16760fc0549203ad39fec3fc201695ae",
-        "job_id": 141181074892,
-        "checkout_sha": "d63c19750a47d2e99778952c7aa8e38867adb567",
+        "bytes": 93034,
+        "sha256": "e82ee951c4d75f0e228a4c354dc279560e66132e13858576f81d60fb74b1b24e",
+        "job_id": 141197498188,
+        "checkout_sha": "1f8511c2aae9397e1c52d815f2e0caaf76d2f731",
         "explicitly_checked_tests": [
-          "tiktok::client::tests::missing_post_scope_is_distinct_from_denial_challenge_and_malformed_data"
+          "tiktok::client::tests::missing_post_scope_is_distinct_from_denial_challenge_and_malformed_data",
+          "tiktok::auth::tests::terminal_qr_phases_stop_further_regional_requests",
+          "tiktok::auth::tests::refusal_expiry_and_unknown_override_confirmation_and_transient_retry",
+          "tiktok::client::tests::archived_public_response_retains_real_embedded_reply_and_parent_identity",
+          "tiktok::client::tests::reply_schema_requires_bound_video_parent_and_advancing_cursor",
+          "tiktok::client::tests::reply_requests_and_redirects_cannot_change_the_thread_or_page",
+          "tiktok::client::tests::reply_previews_share_one_budget_and_never_expand_recursively",
+          "tiktok::client::tests::reply_denials_challenges_and_missing_payloads_never_become_empty_success",
+          "app::tests::history_next_reaches_older_items_while_presentations_update_the_real_mru",
+          "app::tests::history_snapshot_cannot_resurrect_evicted_cleared_or_missing_records",
+          "network::audio::tests::fragmented_headers_and_short_bodies_preserve_every_byte",
+          "network::audio::tests::rejects_text_and_unknown_binary_before_writing_to_destination",
+          "network::audio::tests::destination_errors_are_terminal_even_for_write_all_interrupted",
+          "network::audio::tests::acknowledges_the_full_prefix_before_any_destination_write_can_fail"
         ]
       },
       "x64": {
         "file": "x64-logs.txt",
-        "bytes": 78871,
-        "sha256": "627e33186707b31be91e0e61d249e0163cc78f079ec378ad35daf87ca591d936",
-        "job_id": 141181288608,
-        "checkout_sha": "d63c19750a47d2e99778952c7aa8e38867adb567",
+        "bytes": 103672,
+        "sha256": "75009788b79669eba469083a969b0eab1514051f5d286135108fb6940ed137cb",
+        "job_id": 141197710270,
+        "checkout_sha": "1f8511c2aae9397e1c52d815f2e0caaf76d2f731",
         "explicitly_checked_tests": [
           "media::smoke::native_media_smoke",
           "media::smoke::native_progressive_media_smoke",
+          "media::smoke::native_photo_audio_smoke",
           "renderer::photos::tests::wic_preserves_alpha_orients_jpeg_and_rejects_oversized_images",
-          "platform::accessibility::tests::retained_row_providers_and_queued_tokens_cannot_select_a_recycled_row"
-        ]
+          "platform::accessibility::tests::retained_row_providers_and_queued_tokens_cannot_select_a_recycled_row",
+          "platform::accessibility::tests::reply_controls_reject_recycled_parent_identity_and_hidden_rows",
+          "platform::native_app::tests::reply_pages_merge_embedded_preview_and_stop_later_cursor_without_new_ids",
+          "platform::native_app::tests::reply_page_binding_rejects_stale_context_without_replacing_embedded_data",
+          "platform::native_app::tests::reply_buffer_stops_at_record_limit_without_enabling_more_pages",
+          "platform::worker::tests::reply_requests_keep_thread_identity_without_cancelling_playback",
+          "platform::worker::tests::refused_media_stops_remaining_candidates_and_metadata_refresh",
+          "platform::storage::tests::legacy_encrypted_session_migrates_without_losing_saved_library",
+          "platform::storage::tests::history_dpapi_round_trip_and_clear_preserve_imports_and_saved_items",
+          "platform::session_writer::tests::pending_snapshots_coalesce_and_final_state_wins",
+          "platform::session_writer::tests::final_storage_failure_is_reported_without_false_success",
+          "platform::session_writer::tests::failed_notification_does_not_suppress_future_completion",
+          "platform::history::tests::resume_uses_current_bounds_and_never_assumes_the_old_photo_count",
+          "platform::accessibility::tests::local_remove_provider_cannot_delete_a_different_selected_post",
+          "platform::smoke_report_tests::every_smoke_mode_reports_failure_and_preserves_live_diagnostics"
+        ],
+        "native_video_playback_rate": {
+          "clock_verified": true,
+          "default_getter_verified": true,
+          "default_rate": 1.5,
+          "default_rate_before_play": 1.5,
+          "getter_verified": true,
+          "media_seconds": 1.1236023999999998,
+          "observed_rate": 1.498083601046096,
+          "requested_rate": 1.5,
+          "restored_default_rate": 1.0,
+          "restored_rate": 1.0,
+          "wall_seconds": 0.7500265
+        }
       }
     },
+    "expected_run_id": 46215165343,
+    "expected_source_commit": "1f8511c2aae9397e1c52d815f2e0caaf76d2f731",
     "ignored_artifacts": [
       "progressive-test-fixture"
     ],
     "reports": {
       "ui": {
         "source_member": "ui.json",
-        "sha256": "4e5eb249dec532bc70111f1aba53ba18c1ab068653fc7185dfddcec494057177"
+        "sha256": "63da15fdc76e8df3fa6d7d38c712a5bd3e3c8449037400fdcfa1e6e980f58253"
       },
       "playback": {
         "source_member": "playback.json",
-        "sha256": "9d6a9d540f74258f5a2287e7c8b6e8c7f443797c6df1c126d6e8be2c013736fc"
+        "sha256": "891d778a08b8a734eab23b8204358a142faaaabe894c2aabd3ea190184765170"
       },
       "ui-uia": {
         "source_member": "ui-uia.json",
-        "sha256": "f6260bb0517ee8072db9a161f4809eda42d5e9fb624729a9fcfa81c39f1eb649"
+        "sha256": "1fb880d0d89b49b484f572fce572646b68c4c51c31b263f82a94b261f96ba9c6"
       },
       "ui-process": {
         "source_member": "ui-process.json",
-        "sha256": "11bd63b35723230f1f0acb3b163dac613d0eec3d8d6dff348a1cb15e5d36727e"
+        "sha256": "0c40ea6b5c65e4a02221a294a93ec2a8ee53c9092f9795ebcffd3581e041ce92"
       },
       "native-tiktok": {
         "source_member": "native-tiktok.json",
-        "sha256": "e9f619db9721522f59c8ba15382c609c7e3015686d34af91119b2676eaaace0d"
+        "sha256": "89f418a13d55f79d0297b74f3b80fc673fc3aed808f9a29e574c6a6fb3274e73"
       },
       "native-tiktok-process": {
         "source_member": "native-tiktok-process.json",
-        "sha256": "44a357144bc098c0f29464d62dfaa2f8d2b0f2d9765fe4a06a183a860de3ad53"
+        "sha256": "d0873630392f646d73e3885b6b4c64922af09840236ea6e4a44d833737f08a89"
       },
       "native-provider": {
         "source_member": "native-provider.json",
-        "sha256": "53c0fe7532aea8053cc5ebdb307a91d25e1082d67a5637eace449f977a586fbf"
+        "sha256": "68cdcac84b10266034b7a5b4ae409c9e72f0b6695343521438424fee07f47e52"
       },
       "native-progressive": {
         "source_member": "native-progressive.json",
-        "sha256": "3cb5485d562f1082c55ac0f3b998d3b2df15cfe70d7d6840a813550a3580688e"
+        "sha256": "23b53d8bea0bc734dd0fb8f0d12e276d4642413ccd3a67906b54c2d1153b9e36"
       },
       "native-photo-provider": {
         "source_member": "native-photo-provider.json",
-        "sha256": "33ed6e0295b6379b0abe47107edd880d78e1ce1a2dc064be9285cabc65806994"
+        "sha256": "6f4dc5744bb6a6a4162e6289617365c6ca673a9a2469ca5eef704270a6fbf52d"
       },
       "native-photo": {
         "source_member": "native-photo.json",
-        "sha256": "ba7117f75c9a1dd077852d45fb90c5dc152c83a8e51c7d52fb423851a30c5c14"
+        "sha256": "320aeefc898512c24e51df6e69181c1e10dc0c3cad5f0e47885659d65d1e9fed"
+      },
+      "native-audio": {
+        "source_member": "native-audio.json",
+        "sha256": "9baab911b0e0beff8ab37a3fa37c319a74d890e2509eb2d66f21ba9fc6185707"
+      },
+      "audio-environment": {
+        "source_member": "audio-environment.json",
+        "sha256": "e4fc8aff226d4cc79425f0953a90dab9841c0a4500bae5c22d340d4446458345"
+      },
+      "native-photo-process": {
+        "source_member": "native-photo-process.json",
+        "sha256": "ab725018f550be52d4c135706dbd523f5885606adff31da3afb93ed1c59843d0"
+      },
+      "native-resume": {
+        "source_member": "native-resume.json",
+        "sha256": "923bcec38236bd32b3b7257aaa7eec978f1708d26c1bcb65f7ae0598edceb093"
       }
     }
   },
   "artifacts": [
     {
       "name": "RustTok-windows-x64",
-      "id": 15289201938,
-      "url": "https://github.com/barury11/RustTok/actions/runs/46209906023/artifacts/15289201938",
-      "zip_bytes": 1227430,
-      "zip_sha256": "f1646d4a75aeb2431e9d854650c0021bba0ad4fffb7765c0f5a0ed7d7b0c4e5d",
-      "source_commit": "d63c19750a47d2e99778952c7aa8e38867adb567",
-      "workflow_run_id": 46209906023,
-      "expires_at_utc": "2026-12-29T01:16:19Z",
+      "id": 15291762467,
+      "url": "https://github.com/barury11/RustTok/actions/runs/46215165343/artifacts/15291762467",
+      "zip_bytes": 2023089,
+      "zip_sha256": "2e8cabdafd67508cd8b0926ef2cb92a8ef576aad8a1d5eb8eba77ec044e1c9eb",
+      "source_commit": "1f8511c2aae9397e1c52d815f2e0caaf76d2f731",
+      "workflow_run_id": 46215165343,
+      "expires_at_utc": "2026-12-29T02:25:37Z",
       "architecture": "x64",
       "build_info": {
-        "sha256": "af2cf7c880280af10441ac3b5cd4b3275f2679e2cbbc96fa235278846145d66c",
-        "bytes": 1592832,
+        "native_ui": true,
+        "sha256": "9c4e97c9610c70cfda5a771049a2ac93166d07c22bf40ee46132162922045b52",
         "version": "0.4.0",
-        "architecture": "x64",
         "browser_engine": false,
-        "native_ui": true
+        "architecture": "x64",
+        "bytes": 1780736
       },
-      "exe_bytes": 1592832,
-      "exe_sha256": "af2cf7c880280af10441ac3b5cd4b3275f2679e2cbbc96fa235278846145d66c",
+      "exe_bytes": 1780736,
+      "exe_sha256": "9c4e97c9610c70cfda5a771049a2ac93166d07c22bf40ee46132162922045b52",
       "pe_machine": "0x8664",
       "execution_verified": true,
-      "authenticode_signed": false
+      "authenticode_signed": false,
+      "executable_files": [
+        "RustTok.exe"
+      ],
+      "bundled_driver_files": [],
+      "bundled_dynamic_libraries": []
     },
     {
       "name": "RustTok-windows-arm64",
-      "id": 15289925677,
-      "url": "https://github.com/barury11/RustTok/actions/runs/46209906023/artifacts/15289925677",
-      "zip_bytes": 1183451,
-      "zip_sha256": "0d6cd392169295df4b1f2dd42ead4b752a5356317293f0cdf15e5d6136403401",
-      "source_commit": "d63c19750a47d2e99778952c7aa8e38867adb567",
-      "workflow_run_id": 46209906023,
-      "expires_at_utc": "2026-12-29T01:13:57Z",
+      "id": 15291667217,
+      "url": "https://github.com/barury11/RustTok/actions/runs/46215165343/artifacts/15291667217",
+      "zip_bytes": 1974611,
+      "zip_sha256": "a4e99cf7d7f44fc0cf4fef09ede464a81b78c3104a0d6ae95847e84031997739",
+      "source_commit": "1f8511c2aae9397e1c52d815f2e0caaf76d2f731",
+      "workflow_run_id": 46215165343,
+      "expires_at_utc": "2026-12-29T02:21:47Z",
       "architecture": "arm64",
       "build_info": {
         "browser_engine": false,
-        "sha256": "d48c6b16b85e4ec203456d0295dc5c4be818782691e960b2f36e508a4060d8db",
         "version": "0.4.0",
-        "bytes": 1437696,
         "architecture": "arm64",
+        "bytes": 1597440,
+        "sha256": "879d140a27fc4d6d59b1ebcb65531c02340833d9c83480bffa4ebf5067e1ff11",
         "native_ui": true
       },
-      "exe_bytes": 1437696,
-      "exe_sha256": "d48c6b16b85e4ec203456d0295dc5c4be818782691e960b2f36e508a4060d8db",
+      "exe_bytes": 1597440,
+      "exe_sha256": "879d140a27fc4d6d59b1ebcb65531c02340833d9c83480bffa4ebf5067e1ff11",
       "pe_machine": "0xaa64",
       "execution_verified": false,
-      "authenticode_signed": false
+      "authenticode_signed": false,
+      "executable_files": [
+        "RustTok.exe"
+      ],
+      "bundled_driver_files": [],
+      "bundled_dynamic_libraries": []
     },
     {
       "name": "RustTok-windows-x64-smoke",
-      "id": 15289960434,
-      "url": "https://github.com/barury11/RustTok/actions/runs/46209906023/artifacts/15289960434",
-      "zip_bytes": 966415,
-      "zip_sha256": "a51fe5e820a5f91e2d9b142179f40d50c2ccb983eaa7d3776b59f94c346e0e8a",
-      "source_commit": "d63c19750a47d2e99778952c7aa8e38867adb567",
-      "workflow_run_id": 46209906023,
-      "expires_at_utc": "2026-12-29T01:16:21Z"
+      "id": 15291697571,
+      "url": "https://github.com/barury11/RustTok/actions/runs/46215165343/artifacts/15291697571",
+      "zip_bytes": 1031224,
+      "zip_sha256": "4aa09ab49a2d595ace24c88cba6d7ccf4c85aeefd5a70682735eeb981a59b268",
+      "source_commit": "1f8511c2aae9397e1c52d815f2e0caaf76d2f731",
+      "workflow_run_id": 46215165343,
+      "expires_at_utc": "2026-12-29T02:25:39Z"
     }
   ],
   "test_results": {
     "portable": [
       {
-        "passed": 65,
+        "passed": 101,
         "failed": 0,
         "ignored": 0,
         "measured": 0,
@@ -489,9 +594,9 @@
     ],
     "x64": [
       {
-        "passed": 103,
+        "passed": 161,
         "failed": 0,
-        "ignored": 2,
+        "ignored": 3,
         "measured": 0,
         "filtered": 0
       },
@@ -500,14 +605,21 @@
         "failed": 0,
         "ignored": 0,
         "measured": 0,
-        "filtered": 104
+        "filtered": 163
       },
       {
         "passed": 1,
         "failed": 0,
         "ignored": 0,
         "measured": 0,
-        "filtered": 104
+        "filtered": 163
+      },
+      {
+        "passed": 1,
+        "failed": 0,
+        "ignored": 0,
+        "measured": 0,
+        "filtered": 163
       }
     ]
   },
@@ -522,11 +634,22 @@
       "first_frame_total_bytes": null,
       "graphics_backend": "D3D11 hardware device",
       "hardware_decode_verified": false,
+      "history_entry_count": 0,
+      "history_initially_empty": null,
       "kind": "ui",
       "media_source_kind": "none",
       "native_https": false,
       "native_ui": true,
       "passed": true,
+      "photo_audio_audibility_verified": false,
+      "photo_audio_continuity_verified": false,
+      "photo_audio_has_audio": false,
+      "photo_audio_has_video": false,
+      "photo_audio_load_count": 0,
+      "photo_audio_muted": false,
+      "photo_audio_seconds_after_navigation": null,
+      "photo_audio_seconds_after_second_image": null,
+      "photo_audio_seconds_before_navigation": null,
       "photo_audio_verified": false,
       "photo_count": null,
       "photo_index": null,
@@ -535,9 +658,22 @@
       "photo_pixel_fingerprints": [],
       "playback_from_cache": false,
       "playback_seconds": 0.0,
+      "playback_timer_interval_ms": null,
+      "process_id": 2544,
       "public_video_count": 0,
       "rendered_frames": 1,
-      "startup_to_first_present_ms": 340.67969999999997,
+      "resume_dpapi_round_trip_verified": false,
+      "resume_duration_seconds": null,
+      "resume_final_seconds": null,
+      "resume_first_present_seconds": null,
+      "resume_frames_presented": 0,
+      "resume_saved_seconds": null,
+      "resume_seek_completed": false,
+      "resume_target_seconds": null,
+      "resume_verified": false,
+      "schema_version": 1,
+      "stage": "complete",
+      "startup_to_first_present_ms": 427.5227,
       "startup_to_first_video_frame_ms": null,
       "stream_fallback_used": false,
       "video_frames_transferred": 0
@@ -552,11 +688,22 @@
       "first_frame_total_bytes": null,
       "graphics_backend": "D3D11 hardware device",
       "hardware_decode_verified": false,
+      "history_entry_count": 1,
+      "history_initially_empty": null,
       "kind": "playback",
       "media_source_kind": "direct_media",
       "native_https": false,
       "native_ui": true,
       "passed": true,
+      "photo_audio_audibility_verified": false,
+      "photo_audio_continuity_verified": false,
+      "photo_audio_has_audio": false,
+      "photo_audio_has_video": false,
+      "photo_audio_load_count": 0,
+      "photo_audio_muted": false,
+      "photo_audio_seconds_after_navigation": null,
+      "photo_audio_seconds_after_second_image": null,
+      "photo_audio_seconds_before_navigation": null,
       "photo_audio_verified": false,
       "photo_count": null,
       "photo_index": null,
@@ -564,11 +711,24 @@
       "photo_navigation_verified": false,
       "photo_pixel_fingerprints": [],
       "playback_from_cache": false,
-      "playback_seconds": 0.2672616,
+      "playback_seconds": 0.2686039,
+      "playback_timer_interval_ms": 16,
+      "process_id": 2512,
       "public_video_count": 1,
       "rendered_frames": 29,
-      "startup_to_first_present_ms": 32.3476,
-      "startup_to_first_video_frame_ms": 1403.1362000000001,
+      "resume_dpapi_round_trip_verified": false,
+      "resume_duration_seconds": null,
+      "resume_final_seconds": null,
+      "resume_first_present_seconds": null,
+      "resume_frames_presented": 0,
+      "resume_saved_seconds": null,
+      "resume_seek_completed": false,
+      "resume_target_seconds": null,
+      "resume_verified": false,
+      "schema_version": 1,
+      "stage": "complete",
+      "startup_to_first_present_ms": 42.7941,
+      "startup_to_first_video_frame_ms": 848.5413000000001,
       "stream_fallback_used": false,
       "video_frames_transferred": 21
     },
@@ -576,19 +736,19 @@
       "schema_version": 2,
       "kind": "native-ui-automation",
       "passed": true,
-      "process_id": 6924,
+      "process_id": 2544,
       "read_only": true,
       "account_features_verified": false,
       "attempts": 1,
-      "elapsed_ms": 969.184,
+      "elapsed_ms": 880.394,
       "root": {
         "name": "RustTok",
         "automation_id": "rusttok-0",
         "framework": "RustTok",
         "class_name": "RustTokNativeControl",
         "control_type": "ControlType.Pane",
-        "process_id": 6924,
-        "native_window_handle": 262368,
+        "process_id": 2544,
+        "native_window_handle": 327884,
         "enabled": true,
         "offscreen": false,
         "bounds": {
@@ -605,15 +765,15 @@
           "framework": "RustTok",
           "class_name": "RustTokNativeControl",
           "control_type": "ControlType.Button",
-          "process_id": 6924,
+          "process_id": 2544,
           "native_window_handle": 0,
           "enabled": true,
           "offscreen": false,
           "bounds": {
             "x": 24,
-            "y": 135,
+            "y": 131,
             "width": 196,
-            "height": 40
+            "height": 36
           }
         },
         {
@@ -622,15 +782,15 @@
           "framework": "RustTok",
           "class_name": "RustTokNativeControl",
           "control_type": "ControlType.Button",
-          "process_id": 6924,
+          "process_id": 2544,
           "native_window_handle": 0,
           "enabled": true,
           "offscreen": false,
           "bounds": {
             "x": 24,
-            "y": 267,
+            "y": 251,
             "width": 196,
-            "height": 40
+            "height": 36
           }
         },
         {
@@ -639,7 +799,7 @@
           "framework": "RustTok",
           "class_name": "RustTokNativeControl",
           "control_type": "ControlType.Button",
-          "process_id": 6924,
+          "process_id": 2544,
           "native_window_handle": 0,
           "enabled": true,
           "offscreen": false,
@@ -651,7 +811,7 @@
           }
         }
       ],
-      "descendant_count": 15,
+      "descendant_count": 17,
       "browser_provider_count": 0,
       "error": null
     },
@@ -659,18 +819,18 @@
       "schema_version": 1,
       "kind": "native-idle-ui-process-sample",
       "passed": true,
-      "process_id": 6924,
-      "observer_process_id": 7796,
-      "uia_helper_process_id": 1020,
-      "observed_at_utc": "2026-11-29T01:15:36.4214451Z",
+      "process_id": 2544,
+      "observer_process_id": 1436,
+      "uia_helper_process_id": 7896,
+      "observed_at_utc": "2026-11-29T02:24:35.6915796Z",
       "context": "Ready empty UI; read-only UIA probe runs concurrently. CI observation, not a steady-state benchmark.",
-      "private_bytes": 20877312,
-      "working_set_bytes": 45539328,
-      "peak_working_set_bytes": 45539328,
-      "thread_count": 14,
-      "sample_wall_ms": 1094.195,
-      "cpu_delta_ms": 0.0,
-      "cpu_percent_of_one_core": 0.0,
+      "private_bytes": 21123072,
+      "working_set_bytes": 44150784,
+      "peak_working_set_bytes": 45723648,
+      "thread_count": 15,
+      "sample_wall_ms": 1090.008,
+      "cpu_delta_ms": 31.25,
+      "cpu_percent_of_one_core": 2.867,
       "logical_processor_count": 4,
       "children": [],
       "child_process_count": 0,
@@ -687,11 +847,22 @@
       "first_frame_total_bytes": 1068196,
       "graphics_backend": "D3D11 hardware device",
       "hardware_decode_verified": false,
+      "history_entry_count": 1,
+      "history_initially_empty": null,
       "kind": "native_tiktok",
       "media_source_kind": "progressive_stream",
       "native_https": true,
       "native_ui": true,
       "passed": true,
+      "photo_audio_audibility_verified": false,
+      "photo_audio_continuity_verified": false,
+      "photo_audio_has_audio": false,
+      "photo_audio_has_video": false,
+      "photo_audio_load_count": 0,
+      "photo_audio_muted": false,
+      "photo_audio_seconds_after_navigation": null,
+      "photo_audio_seconds_after_second_image": null,
+      "photo_audio_seconds_before_navigation": null,
       "photo_audio_verified": false,
       "photo_count": null,
       "photo_index": null,
@@ -699,30 +870,43 @@
       "photo_navigation_verified": false,
       "photo_pixel_fingerprints": [],
       "playback_from_cache": false,
-      "playback_seconds": 2.031083,
+      "playback_seconds": 2.0113331,
+      "playback_timer_interval_ms": 16,
+      "process_id": 8068,
       "public_video_count": 2,
-      "rendered_frames": 86,
-      "startup_to_first_present_ms": 33.931799999999996,
-      "startup_to_first_video_frame_ms": 966.3635,
+      "rendered_frames": 85,
+      "resume_dpapi_round_trip_verified": false,
+      "resume_duration_seconds": null,
+      "resume_final_seconds": null,
+      "resume_first_present_seconds": null,
+      "resume_frames_presented": 0,
+      "resume_saved_seconds": null,
+      "resume_seek_completed": false,
+      "resume_target_seconds": null,
+      "resume_verified": false,
+      "schema_version": 1,
+      "stage": "complete",
+      "startup_to_first_present_ms": 49.6763,
+      "startup_to_first_video_frame_ms": 1224.7818,
       "stream_fallback_used": false,
-      "video_frames_transferred": 76
+      "video_frames_transferred": 75
     },
     "native-tiktok-process": {
-      "private_bytes": 130183168,
-      "thread_count": 28,
-      "process_id": 4852,
-      "browser_modules": [],
-      "account_features_verified": false,
+      "peak_working_set_bytes": 173031424,
+      "working_set_bytes": 169603072,
+      "thread_count": 32,
       "single_observation": true,
-      "peak_working_set_bytes": 159010816,
-      "working_set_bytes": 154124288,
-      "child_processes": []
+      "account_features_verified": false,
+      "child_processes": [],
+      "browser_modules": [],
+      "private_bytes": 147632128,
+      "process_id": 8068
     },
     "native-provider": {
       "account_actions_performed": false,
       "account_features_verified": false,
       "browser_used": false,
-      "elapsed_ms": 3109,
+      "elapsed_ms": 4619,
       "media_playback_verified": false,
       "mode": "native_public_service_probe",
       "passed": true,
@@ -735,13 +919,15 @@
             3
           ],
           "comment_count": 0,
+          "comment_thread_binding_validated": false,
           "comment_video_binding_validated": false,
           "critical": true,
           "cursor": null,
           "cursor_requested": null,
+          "embedded_reply_count": 0,
           "feature": "discover",
           "has_more": null,
-          "latency_ms": 1224,
+          "latency_ms": 2037,
           "metadata_count": 2,
           "parsed": true,
           "passed": true,
@@ -765,13 +951,15 @@
             1
           ],
           "comment_count": 0,
+          "comment_thread_binding_validated": false,
           "comment_video_binding_validated": false,
           "critical": true,
           "cursor": null,
           "cursor_requested": null,
+          "embedded_reply_count": 0,
           "feature": "profile",
           "has_more": null,
-          "latency_ms": 919,
+          "latency_ms": 821,
           "metadata_count": 9,
           "parsed": true,
           "passed": true,
@@ -785,13 +973,15 @@
           "attempted": true,
           "candidate_counts": [],
           "comment_count": 20,
+          "comment_thread_binding_validated": false,
           "comment_video_binding_validated": true,
           "critical": true,
           "cursor": "20",
           "cursor_requested": "0",
+          "embedded_reply_count": 0,
           "feature": "comments",
           "has_more": true,
-          "latency_ms": 552,
+          "latency_ms": 344,
           "metadata_count": 0,
           "parsed": true,
           "passed": true,
@@ -805,16 +995,18 @@
           "attempted": true,
           "candidate_counts": [],
           "comment_count": 20,
+          "comment_thread_binding_validated": false,
           "comment_video_binding_validated": true,
           "critical": true,
           "cursor": "40",
           "cursor_changed": true,
           "cursor_requested": "20",
+          "embedded_reply_count": 0,
           "feature": "more_comments",
           "has_more": true,
-          "latency_ms": 318,
+          "latency_ms": 441,
           "metadata_count": 0,
-          "new_comment_ids": 20,
+          "new_comment_ids": 19,
           "parsed": true,
           "passed": true,
           "profile_present": false,
@@ -828,32 +1020,94 @@
           "critical": false,
           "cursor_requested": null,
           "error": {
-            "kind": "unavailable_or_unsupported_response"
+            "http_status": 403,
+            "kind": "access_denied"
           },
           "expected_unavailable": true,
           "feature": "search",
-          "latency_ms": 88,
+          "latency_ms": 178,
           "observation_accepted": true,
           "parsed": false,
           "passed": false,
           "status": "unavailable"
+        },
+        {
+          "attempted": true,
+          "candidate_counts": [],
+          "comment_count": 20,
+          "comment_thread_binding_validated": true,
+          "comment_video_binding_validated": true,
+          "critical": false,
+          "cursor": "20",
+          "cursor_requested": "0",
+          "embedded_reply_count": 0,
+          "embedded_reply_count_before": 0,
+          "feature": "replies",
+          "has_more": true,
+          "latency_ms": 383,
+          "maximum_requests": 2,
+          "metadata_count": 0,
+          "parent_from_current_comments": true,
+          "parent_reply_count": 49,
+          "parsed": true,
+          "passed": true,
+          "profile_present": false,
+          "real_nonempty": true,
+          "reply_pagination_verified": true,
+          "reply_parent_id": "6718335906996502534",
+          "reply_video_id": "6718335390845095173",
+          "request_index": 1,
+          "status": "passed",
+          "video_count": 0,
+          "video_ids_match_metadata": true
+        },
+        {
+          "attempted": true,
+          "candidate_counts": [],
+          "comment_count": 20,
+          "comment_thread_binding_validated": true,
+          "comment_video_binding_validated": true,
+          "critical": false,
+          "cursor": "40",
+          "cursor_changed": true,
+          "cursor_requested": "20",
+          "embedded_reply_count": 0,
+          "feature": "more_replies",
+          "first_page_reply_count": 20,
+          "has_more": true,
+          "latency_ms": 406,
+          "maximum_requests": 2,
+          "metadata_count": 0,
+          "new_reply_ids": 20,
+          "parent_from_current_comments": true,
+          "parsed": true,
+          "passed": true,
+          "profile_present": false,
+          "real_nonempty": true,
+          "reply_pagination_verified": true,
+          "reply_parent_id": "6718335906996502534",
+          "reply_video_id": "6718335390845095173",
+          "request_index": 2,
+          "status": "passed",
+          "video_count": 0,
+          "video_ids_match_metadata": true
         }
       ],
       "sample_video_id": "6718335390845095173",
       "schema_version": 1,
       "session": "single_native_guest_session",
-      "started_unix_ms": 1795914963142
+      "started_unix_ms": 1795919111666
     },
     "native-progressive": {
-      "bytes_at_cancel": 1900544,
-      "bytes_at_first_frame": 589824,
-      "bytes_total": 9432387,
+      "bytes_at_cancel": 1572864,
+      "bytes_at_first_frame": 327680,
+      "bytes_total": 9435725,
       "cancel_passed": true,
       "decoder_duration_seconds": 45.0,
       "decoder_height": 1280,
-      "decoder_play_seconds": 0.7591027,
+      "decoder_play_seconds": 0.7548739,
       "decoder_width": 720,
-      "elapsed_first_frame_ms": 351,
+      "elapsed_first_frame_ms": 163,
       "error": null,
       "frames": 23,
       "held_prefix_bytes": 2097152,
@@ -870,7 +1124,7 @@
       "audio_playback_verified": false,
       "browser_used": false,
       "carousel_navigation_verified": false,
-      "elapsed_ms": 2361,
+      "elapsed_ms": 5187,
       "mode": "native_public_photo_probe",
       "native_decode_verified": true,
       "observation": {
@@ -879,9 +1133,9 @@
             "attempts_before_success": [],
             "encoded_bytes": 140738,
             "height": 1000,
-            "host": "p16-common-sign.tiktokcdn-us.com",
+            "host": "p19-common-sign.tiktokcdn-us.com",
             "index": 0,
-            "latency_ms": 130,
+            "latency_ms": 161,
             "passed": true,
             "pixel_bytes": 3000000,
             "pixel_fingerprint": "cc57f8afee94dd65",
@@ -895,7 +1149,7 @@
             "height": 1276,
             "host": "p19-common-sign.tiktokcdn-us.com",
             "index": 1,
-            "latency_ms": 247,
+            "latency_ms": 151,
             "passed": true,
             "pixel_bytes": 5512320,
             "pixel_fingerprint": "1c783325ec2e47bb",
@@ -917,7 +1171,7 @@
       "schema_version": 1,
       "session": "single_native_guest_session",
       "source": "live_public_tiktok",
-      "started_unix_ms": 1795914974230,
+      "started_unix_ms": 1795919126528,
       "user_interface_verified": false
     },
     "native-photo": {
@@ -930,12 +1184,23 @@
       "first_frame_total_bytes": null,
       "graphics_backend": "D3D11 hardware device",
       "hardware_decode_verified": false,
+      "history_entry_count": 1,
+      "history_initially_empty": null,
       "kind": "native_photo",
       "media_source_kind": "native_photo",
       "native_https": true,
       "native_ui": true,
       "passed": true,
-      "photo_audio_verified": false,
+      "photo_audio_audibility_verified": false,
+      "photo_audio_continuity_verified": true,
+      "photo_audio_has_audio": true,
+      "photo_audio_has_video": false,
+      "photo_audio_load_count": 1,
+      "photo_audio_muted": true,
+      "photo_audio_seconds_after_navigation": 0.6291876,
+      "photo_audio_seconds_after_second_image": 0.7365626,
+      "photo_audio_seconds_before_navigation": 0.6291043,
+      "photo_audio_verified": true,
       "photo_count": 16,
       "photo_index": 1,
       "photo_indices_presented": [
@@ -947,14 +1212,213 @@
         "cc57f8afee94dd65",
         "1c783325ec2e47bb"
       ],
-      "playback_from_cache": false,
-      "playback_seconds": 0.0,
+      "playback_from_cache": true,
+      "playback_seconds": 0.7365626,
+      "playback_timer_interval_ms": 250,
+      "process_id": 3204,
       "public_video_count": 1,
-      "rendered_frames": 6,
-      "startup_to_first_present_ms": 33.4517,
+      "rendered_frames": 31,
+      "resume_dpapi_round_trip_verified": false,
+      "resume_duration_seconds": null,
+      "resume_final_seconds": null,
+      "resume_first_present_seconds": null,
+      "resume_frames_presented": 0,
+      "resume_saved_seconds": null,
+      "resume_seek_completed": false,
+      "resume_target_seconds": null,
+      "resume_verified": false,
+      "schema_version": 1,
+      "stage": "complete",
+      "startup_to_first_present_ms": 45.75449999999999,
       "startup_to_first_video_frame_ms": null,
       "stream_fallback_used": false,
       "video_frames_transferred": 0
+    },
+    "native-audio": {
+      "audio_clock_verified": true,
+      "audio_output_verified": false,
+      "audio_renderer_created": true,
+      "audio_renderer_hresult": "0x00000000",
+      "audio_renderer_shutdown_hresult": "0x00000000",
+      "browser_used": false,
+      "cache_verified": true,
+      "cached_bytes": 144866,
+      "cached_extension": "mp3",
+      "duration_seconds": 12.0685,
+      "engine_dropped": true,
+      "engine_state_observed": true,
+      "error": null,
+      "has_audio": true,
+      "has_video": false,
+      "media_error_code": null,
+      "media_error_hresult": null,
+      "muted": true,
+      "network_state": 1,
+      "passed": true,
+      "pause_drift_seconds": 0.01783329999999994,
+      "pause_passed": true,
+      "playback_rate_probe": {
+        "clock_verified": true,
+        "default_getter_verified": true,
+        "default_rate": 1.5,
+        "default_rate_before_play": 1.5,
+        "getter_verified": true,
+        "media_seconds": 1.1512838,
+        "observed_rate": 1.5254132009390837,
+        "requested_rate": 1.5,
+        "restored_default_rate": 1.0,
+        "restored_rate": 1.0,
+        "wall_seconds": 0.7547357
+      },
+      "playback_seconds": 0.6020625,
+      "ready_state": 4,
+      "resume_passed": true,
+      "resume_progress_seconds": 0.3540833000000001,
+      "seek_passed": true,
+      "seek_target_seconds": 6.03425,
+      "seek_time_seconds": 6.03425,
+      "source": "local_audio_fixture",
+      "stage": "complete",
+      "stop_drift_seconds": 0.025854200000000382,
+      "stop_passed": true,
+      "volume_verified": true
+    },
+    "audio-environment": {
+      "passed": true,
+      "stage": "endpoint available; native playback test still required",
+      "driver_installed_for_ci": true,
+      "driver_bundled_with_rusttok": false,
+      "signature_enforcement_changed": false,
+      "reboot_performed": false,
+      "package_url": "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip",
+      "package_sha256": "bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90",
+      "installer_signature": {
+        "status": "Valid",
+        "publisher": "BUREL VINCENT Entrepreneur individuel",
+        "thumbprint": "A77952D93229D0EC36E2543081EEA7D125732B9C",
+        "sha256": "734c35dfa6d98f48782a451633ceb471166ec70d60482fd89a1123d0ee3c4f41"
+      },
+      "catalog_signature": {
+        "status": "Valid",
+        "publisher": "Microsoft Windows Hardware Compatibility Publisher",
+        "thumbprint": "6022340C9F4CB00307DF8DB036D392ADAC766212",
+        "sha256": "5d24c17858b49ad83bb856c66c24c5c2aecdb89cbaae2f8179c15d351124fa9f"
+      },
+      "installer_exit_code": 0,
+      "before": {
+        "wave_out_devices": 0,
+        "services": [
+          {
+            "name": "AudioEndpointBuilder",
+            "status": "Running"
+          },
+          {
+            "name": "Audiosrv",
+            "status": "Running"
+          }
+        ],
+        "sound_devices": [],
+        "endpoints": []
+      },
+      "after": {
+        "wave_out_devices": 2,
+        "services": [
+          {
+            "name": "AudioEndpointBuilder",
+            "status": "Running"
+          },
+          {
+            "name": "Audiosrv",
+            "status": "Running"
+          }
+        ],
+        "sound_devices": [
+          {
+            "Name": "VB-Audio Virtual Cable",
+            "Status": "OK",
+            "ConfigManagerErrorCode": 0
+          }
+        ],
+        "endpoints": [
+          {
+            "FriendlyName": "Speakers (VB-Audio Virtual Cable)",
+            "Status": "OK"
+          },
+          {
+            "FriendlyName": "CABLE In 16 Ch (VB-Audio Virtual Cable)",
+            "Status": "OK"
+          },
+          {
+            "FriendlyName": "CABLE Output (VB-Audio Virtual Cable)",
+            "Status": "OK"
+          }
+        ]
+      },
+      "error": null
+    },
+    "native-photo-process": {
+      "schema_version": 1,
+      "process_id": 3204,
+      "exit_code": 0,
+      "timed_out": false,
+      "elapsed_ms": 5074.5291,
+      "report_exists": true,
+      "first_capture_exists": true,
+      "second_capture_exists": true
+    },
+    "native-resume": {
+      "account_features_verified": false,
+      "architecture": "x86_64",
+      "browser_engine": false,
+      "current_video_id": "local-d8498a5c33ef2234",
+      "first_frame_before_download_complete": null,
+      "first_frame_downloaded_bytes": null,
+      "first_frame_total_bytes": null,
+      "graphics_backend": "D3D11 hardware device",
+      "hardware_decode_verified": false,
+      "history_entry_count": 1,
+      "history_initially_empty": true,
+      "kind": "local_resume",
+      "media_source_kind": "direct_media",
+      "native_https": false,
+      "native_ui": true,
+      "passed": true,
+      "photo_audio_audibility_verified": false,
+      "photo_audio_continuity_verified": false,
+      "photo_audio_has_audio": false,
+      "photo_audio_has_video": false,
+      "photo_audio_load_count": 0,
+      "photo_audio_muted": false,
+      "photo_audio_seconds_after_navigation": null,
+      "photo_audio_seconds_after_second_image": null,
+      "photo_audio_seconds_before_navigation": null,
+      "photo_audio_verified": false,
+      "photo_count": null,
+      "photo_index": null,
+      "photo_indices_presented": [],
+      "photo_navigation_verified": false,
+      "photo_pixel_fingerprints": [],
+      "playback_from_cache": false,
+      "playback_seconds": 1.6042269,
+      "playback_timer_interval_ms": 16,
+      "process_id": 7428,
+      "public_video_count": 1,
+      "rendered_frames": 96,
+      "resume_dpapi_round_trip_verified": true,
+      "resume_duration_seconds": 45.0,
+      "resume_final_seconds": 1.6042269,
+      "resume_first_present_seconds": 1.0567068,
+      "resume_frames_presented": 20,
+      "resume_saved_seconds": 1.0399985,
+      "resume_seek_completed": true,
+      "resume_target_seconds": 1.0399985,
+      "resume_verified": true,
+      "schema_version": 1,
+      "stage": "complete",
+      "startup_to_first_present_ms": 47.378099999999996,
+      "startup_to_first_video_frame_ms": 173.7869,
+      "stream_fallback_used": false,
+      "video_frames_transferred": 67
     }
   },
   "screenshots": [
@@ -964,9 +1428,9 @@
       "source_member": "ui.bmp",
       "width": 1028,
       "height": 749,
-      "source_bmp_sha256": "328d59f93e4516577b0e02165c00aae05532237fe556571a1071ee96ba7e5f79",
-      "png_sha256": "9b24a42a891ea2f19a184ac9b854718572626e2a24fd9bf398e129dca226100d",
-      "displayed_rgb_sha256": "8be96d269718b4fd38d8ea202e35d5a2a66bb5e36a7dcdf1d6ca290452b01623",
+      "source_bmp_sha256": "5e8873fe492a3487450b7fcd102fa38d5cbc678946aacfde19be1b4b9f8d7272",
+      "png_sha256": "19fdad5d102173a91a99d595f9d8878b18ef51192c23df8bbbf389606ad04539",
+      "displayed_rgb_sha256": "8c1a201ff3c1c4dce12d8e9a574f733dd799460714e23bf12228c6b106806685",
       "lossless_pixel_roundtrip_verified": true,
       "native_sidebar_pixel_gate_passed": true,
       "transformation": "BMP to PNG only; all displayed RGB pixels preserved exactly. No cropping, resizing, compositing, or retouching."
@@ -977,9 +1441,9 @@
       "source_member": "native-tiktok.bmp",
       "width": 1028,
       "height": 749,
-      "source_bmp_sha256": "9ad19d3b938308b88a4771c2a9da099d162db89e20f668fe7321024d3b4f3968",
-      "png_sha256": "c67d21992bc410e1a6273683b506ff3028500c4c62bd4d4ba6f33c0b3efb593f",
-      "displayed_rgb_sha256": "c7adc05ff4939a59b4d89324e643518dcea1de735beffdb61e314a8cd5f665db",
+      "source_bmp_sha256": "20f19d15d48650bd78e137ce096c91a1d92eda6a1706c00369e260b65696ac37",
+      "png_sha256": "d2c0927b6ce068e555bfb07f38dfc4699f66e3b1ee44057020be0c48f823bcce",
+      "displayed_rgb_sha256": "561a3ce4c048fd783d87c88b15631bc14a56ec2bea8d86c4e4c52b6df5ffd678",
       "lossless_pixel_roundtrip_verified": true,
       "native_sidebar_pixel_gate_passed": true,
       "transformation": "BMP to PNG only; all displayed RGB pixels preserved exactly. No cropping, resizing, compositing, or retouching."
@@ -990,9 +1454,9 @@
       "source_member": "native-photo-first.bmp",
       "width": 1028,
       "height": 749,
-      "source_bmp_sha256": "129b3ee8477989a9c6f4495c2ff844a7c9f70cf3b449458616f8f1541c1ecbf3",
-      "png_sha256": "5d6b593681d0dea9fa5d4d65001b4d378ee4a2706039b177b6bd7292795374a2",
-      "displayed_rgb_sha256": "2aaef9becdf9ce4246860c3523fb1cda8cf6babec38718d2f3054ab2b867e091",
+      "source_bmp_sha256": "87065807b3b7569095c4be975737a3d5d7f6bf5c7d24b2014100fee7e33e226d",
+      "png_sha256": "e6ce8354ed349a58a2a6d453b4fd3e611951847b3d6e521e79b41071e09c6c55",
+      "displayed_rgb_sha256": "f84d4995644a8ee3c42bcfa0874d661d47600a7123bf4973210536ff742ed813",
       "lossless_pixel_roundtrip_verified": true,
       "native_sidebar_pixel_gate_passed": true,
       "transformation": "BMP to PNG only; all displayed RGB pixels preserved exactly. No cropping, resizing, compositing, or retouching."
@@ -1003,9 +1467,22 @@
       "source_member": "native-photo.bmp",
       "width": 1028,
       "height": 749,
-      "source_bmp_sha256": "05d69cc89af0c1f41cf4b627f19193a073e70f84fd706f4adf3d288fd157d76a",
-      "png_sha256": "21b22a0156f7507cdb24ce6bb1b42c306e79ab98103d467c2a614786ea3c6102",
-      "displayed_rgb_sha256": "b45fbff83f7f45b712e84a4053892e0b8c1f119bf4a806a775464ca4199047aa",
+      "source_bmp_sha256": "2c1b54e6b0a34ddbd70cb7140a22dfdb8e13b8c617b4b2aed3090c13e49f9ea5",
+      "png_sha256": "31663da0646e2230a5067d9935e69db8e422e803f998a40e64b761adf82ebb6f",
+      "displayed_rgb_sha256": "71e3453aaab6743dbe7f45f16a4c8bde196da2b87d35a05e8ba648fd5da83fa3",
+      "lossless_pixel_roundtrip_verified": true,
+      "native_sidebar_pixel_gate_passed": true,
+      "transformation": "BMP to PNG only; all displayed RGB pixels preserved exactly. No cropping, resizing, compositing, or retouching."
+    },
+    {
+      "path": "docs/screenshots/native-resume-0.4.png",
+      "source_artifact": "RustTok-windows-x64-smoke",
+      "source_member": "native-resume.bmp",
+      "width": 1028,
+      "height": 749,
+      "source_bmp_sha256": "48a9ab6beff3e53766cf09ff246f8b917eef0d87423afdfad5307e8e2a2b4da8",
+      "png_sha256": "1193517287896687e5d7f54e2845ff04e5f6a8216c3a640d1eb5087da72936be",
+      "displayed_rgb_sha256": "b5f321f3aefca1ae80145b3c5fb435f6f5e612d80aab703fc8adf05de79f6fbc",
       "lossless_pixel_roundtrip_verified": true,
       "native_sidebar_pixel_gate_passed": true,
       "transformation": "BMP to PNG only; all displayed RGB pixels preserved exactly. No cropping, resizing, compositing, or retouching."
@@ -1015,11 +1492,21 @@
     "post_id": "7240568259186019630",
     "provider_pixels_distinct": true,
     "presented_pixels_distinct": true,
-    "provider_and_ui_fingerprints_match": true
+    "provider_and_ui_fingerprints_match": true,
+    "native_photo_audio_clock_and_navigation_verified": true,
+    "audio_audibility_verified": false
   },
   "capture_checks": {
     "distinct_photo_capture_pixels": true,
-    "manual_visual_review_performed": false
+    "manual_visual_review_performed": true,
+    "manual_visual_review_at_utc": "2026-11-29T02:30:29.245454+00:00",
+    "manual_visual_review_notes": "Inspected all five unchanged PNGs: own sidebar and controls, actual public video, distinct carousel images 1/16 and 2/16 with audio controls, and resumed local test video at 0:01/0:45. No clipping blocking the tested controls was observed."
+  },
+  "reply_observations": {
+    "embedded_previews_observed_in_live_comments": 0,
+    "first_reply_page_verified": true,
+    "reply_pagination_verified": true,
+    "native_reply_panel_live_interaction_verified": false
   },
   "interpretation": {
     "native_ui_verified": true,
@@ -1031,7 +1518,16 @@
     "public_video_before_download_complete_observed": false,
     "native_public_photo_decode_verified": true,
     "native_photo_carousel_navigation_verified": true,
-    "photo_audio_playback_verified": false,
+    "photo_audio_playback_verified": true,
+    "photo_audio_continuity_through_navigation_verified": true,
+    "native_audio_pause_seek_resume_stop_verified": true,
+    "native_video_and_photo_audio_playback_rate_clock_verified": true,
+    "native_local_history_and_persisted_resume_verified": true,
+    "native_resume_test_source": "Local synthetic MP4, actual presentation, asynchronous DPAPI snapshot and readback, normal source reselection, completed seek and new frames.",
+    "history_storage_migration_and_clear_preservation_tests_verified": true,
+    "local_filter_is_not_public_tiktok_search": true,
+    "native_audio_regression_source": "Local audio-only fixture played by real Windows Media Foundation with the output muted.",
+    "photo_audio_audibility_verified": false,
     "browser_engine": false,
     "account_features_verified": false,
     "hardware_decode_verified": false,
@@ -1046,6 +1542,8 @@
     "search_expected_unavailable_is_not_claimed_as_working": true,
     "public_discover_pagination_verified": false,
     "complete_profile_pagination_verified": false,
+    "public_first_reply_page_verified": true,
+    "public_reply_pagination_verified": true,
     "qr_protocol_tests_are_not_completed_live_login": true,
     "artifact_source_binding": "GitHub run/head, artifact workflow_run/head, exact ZIP digest/size, package EXE digest/size, and matching checkout SHA in both test logs."
   }

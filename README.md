@@ -6,7 +6,14 @@ Wersja 0.4 dodaje progresywne odtwarzanie, natywne karuzele zdjęć ze ścieżk�
 
 ## Pobieranie i uruchomienie
 
-Paczki `RustTok-windows-x64` i `RustTok-windows-arm64` powstają w [GitHub Actions](https://github.com/barury11/RustTok/actions). Rozpakuj odpowiedni ZIP i uruchom `RustTok.exe`. Windows 10/11 potrzebuje składników Media Foundation; Windows N wymaga Media Feature Pack.
+Zweryfikowane paczki dla kodu [`1f8511c`](https://github.com/barury11/RustTok/commit/1f8511c2aae9397e1c52d815f2e0caaf76d2f731) pochodzą z [przebiegu 46215165343](https://github.com/barury11/RustTok/actions/runs/46215165343):
+
+| Paczka | Rozmiar EXE | Weryfikacja |
+|---|---:|---|
+| [Windows x64](https://github.com/barury11/RustTok/actions/runs/46215165343/artifacts/15291762467) | 1 780 736 bajtów, około 1,70 MiB | Kompilacja oraz rzeczywiste wykonanie na Windows |
+| [Windows ARM64](https://github.com/barury11/RustTok/actions/runs/46215165343/artifacts/15291667217) | 1 597 440 bajtów, około 1,52 MiB | Kompilacja i pakowanie; bez wykonania na ARM64 |
+
+Rozpakuj odpowiedni ZIP i uruchom `RustTok.exe`. Windows 10/11 potrzebuje składników Media Foundation; Windows N wymaga Media Feature Pack. Artefakty tego przebiegu mają retencję do 2026-12-29; źródło i raport pozostają w repozytorium. Kolejne paczki powstają w [GitHub Actions](https://github.com/barury11/RustTok/actions).
 
 ```powershell
 .\RustTok.exe
@@ -19,6 +26,10 @@ Paczki `RustTok-windows-x64` i `RustTok-windows-arm64` powstają w [GitHub Actio
 
 Dokładny stan testów i dowody opisuje [dokumentacja weryfikacji](https://github.com/barury11/RustTok/blob/main/docs/validation.md). ARM64 jest kompilowany i pakowany; wykonanie na fizycznym urządzeniu ARM64 pozostaje osobną bramką. Pakiety nie mają podpisu Authenticode.
 
+Przebieg potwierdził 101 testów przenośnych, 161 testów Windows i trzy dodatkowe jawne testy Media Foundation. Osobno przeszły publiczne wideo, dwie strony odpowiedzi na komentarz, karuzela z ciągłością muzyki oraz rzeczywiste wznowienie po zapisie DPAPI. Wyszukiwanie serwisu nadal zwróciło błąd dostępu i nie jest zaliczane jako działające. **Pełna zgodność ze wszystkimi funkcjami TikToka nie jest ukończona.**
+
+![Rzeczywisty interfejs RustTok podczas odtwarzania publicznego filmu](docs/screenshots/native-tiktok-0.4.png)
+
 ## Obecny zakres
 
 | Funkcja | Zachowanie 0.4 |
@@ -29,7 +40,7 @@ Dokładny stan testów i dowody opisuje [dokumentacja weryfikacji](https://githu
 | Karuzele zdjęć | imagePost, WIC, Direct2D, poprzednie/następne zdjęcie, licznik, EXIF i klawiatura; Media Foundation odtwarza opublikowaną ścieżkę dźwiękową bez restartu przy zmianie zdjęcia |
 | Odkrywaj | Początkowy publiczny zestaw /foryou; bez deklaracji pełnego spersonalizowanego feedu i nieskończonej paginacji |
 | Profile | Publiczne dane i częściowa lista postów z /embed/@użytkownik |
-| Komentarze | Odczyt i kolejne strony z prawdziwym kursorem serwera; osadzone odpowiedzi i własny panel wątku. Dostępność osobnego endpointu i dalszych odpowiedzi jest raportowana oddzielnie |
+| Komentarze | Odczyt i kolejne strony z prawdziwym kursorem serwera; osadzone odpowiedzi i własny panel wątku. W bieżącej próbie endpoint odpowiedzi zwrócił 20 + 20 nowych ID; interakcja z panelem wątku ma osobne testy kodu, bez niezależnego testu UI całego przepływu |
 | Opisy i statystyki | Rzeczywiste wartości, jeśli są w odpowiedzi; brak pola pozostaje brakiem danych |
 | Zapisane i udostępnianie | Lokalne zakładki oraz kopiowanie oryginalnego linku |
 | Historia na tym komputerze | Do 1000 rzeczywiście pokazanych materiałów, kolejność ostatniego oglądania, wznowienie filmu i zdjęcia; osobne czyszczenie historii zachowuje bibliotekę i zakładki |
@@ -98,5 +109,6 @@ Repozytorium i artefakty nie zawierają cookies konta, tokenów QR, podpisanych 
 - [Macierz funkcji](docs/features.md)
 - [Wydajność](docs/performance.md)
 - [Weryfikacja i dowody](docs/validation.md)
+- [Bieżący raport 0.4 z wynikami i sumami paczek](docs/verification-0.4.json)
 - [Natywny tor mediów](docs/media.md)
 - [Historyczny pomiar 0.3](docs/verification-0.3.json)

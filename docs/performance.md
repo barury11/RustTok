@@ -5,6 +5,7 @@
 RustTok nie zawiera ani nie uruchamia silnika przeglądarki. Interfejs i tekst są renderowane natywnie, a Media Foundation korzysta z urządzenia D3D11 klienta. Callbacki i worker przesyłają zdarzenia do głównej pętli; sieć i zapis cache nie blokują wątku UI.
 
 - Jeden proces, dwa ograniczone workery danych i transferu, krótkotrwały worker konta; bez runtime Tokio.
+- Jeden osobny worker zapisu sesji śpi między zmianami. Przechowuje jedną aktywną i jedną najnowszą oczekującą migawkę, a DPAPI i zapis dyskowy wykonuje poza UI. Postęp odtwarzania trafia do migawki najwyżej co 10 sekund istniejącego timera i przy opuszczaniu źródła; brak dodatkowego timera zapisu w bezczynności.
 - Zablokowana pętla GetMessage, gdy nie ma pracy. Timer odtwarzania jest wyłączany dla pauzy i minimalizacji.
 - Wirtualizowana lista filmów i szczegółów; renderer otrzymuje widoczne wiersze.
 - Szczegóły są łamane według pomiarów DirectWrite, z cache ostatniego zestawu i rozmiaru panelu. Limit 128 KiB wejścia oraz 2048 fragmentów ogranicza koszt układania tekstu; pominięcie dalszej części jest jawnie sygnalizowane.
@@ -35,26 +36,30 @@ Są to pojedyncze obserwacje współdzielonego runnera, nie benchmark porównawc
 
 `native-photo.json` wymaga dwóch odmiennych zdjęć publicznego posta, rzeczywistej akcji UI i dwóch zrzutów. Test audio wymaga rzeczywistego `HasAudio`, braku wideo, postępu zegara i jednego ładowania muzyki podczas zmiany slajdu. `native-audio.json` oddzielnie sprawdza pauzę, seek, wznowienie i zatrzymanie z syntetycznym MP3. Testy są wyciszone i nie potwierdzają odsłuchu głośników. Funkcje konta pozostają niezweryfikowane; sekcje wyników poniżej są przypisane do konkretnych rewizji.
 
-## Zapisana obserwacja 0.4 — baza d63c197
+## Zapisana obserwacja 0.4 — kod 1f8511c
 
-Źródło: [workflow 46209906023](https://github.com/barury11/RustTok/actions/runs/46209906023), kod [`d63c19750a47d2e99778952c7aa8e38867adb567`](https://github.com/barury11/RustTok/commit/d63c19750a47d2e99778952c7aa8e38867adb567), [pełny raport](verification-0.4.json). To pojedyncza obserwacja tej rewizji, przed późniejszymi zmianami muzyki karuzeli i QR; nie jest pomiarem późniejszego kodu ani porównaniem z wersją 0.3.
+Źródło: [workflow 46215165343](https://github.com/barury11/RustTok/actions/runs/46215165343), kod [`1f8511c2aae9397e1c52d815f2e0caaf76d2f731`](https://github.com/barury11/RustTok/commit/1f8511c2aae9397e1c52d815f2e0caaf76d2f731), [pełny raport](verification-0.4.json). Wszystkie poniższe wartości dotyczą tej jednej rewizji i jednego przebiegu Windows x64. Nie są porównaniem z innym klientem ani z wersją 0.3.
 
 | Sytuacja | Private bytes | Working set | Peak working set | Wątki |
 |---|---:|---:|---:|---:|
-| Gotowe puste okno | 19,9 MiB | 43,4 MiB | 43,4 MiB | 14 |
-| Odtwarzanie publicznego TikToka | 124,2 MiB | 147,0 MiB | 151,6 MiB | 28 |
+| Gotowe puste okno | 20,14 MiB | 42,11 MiB | 43,61 MiB | 15 |
+| Odtwarzanie publicznego TikToka | 140,79 MiB | 161,75 MiB | 165,02 MiB | 32 |
 
-Surowe wartości dla pustego okna wynoszą odpowiednio 20 877 312, 45 539 328 i 45 539 328 bajtów; dla odtwarzania 130 183 168, 154 124 288 i 159 010 816 bajtów. Pamięć procesów obserwujących nie jest wliczona do procesu klienta. Obie próby nie wykazały procesów potomnych; próba wideo nie wykazała modułów przeglądarki.
+Surowe wartości pamięci dla pustego okna wynoszą 21 123 072, 44 150 784 i 45 723 648 bajtów; dla wideo 147 632 128, 169 603 072 i 173 031 424 bajtów. Pamięć procesu obserwującego nie jest doliczana. Próby nie wykazały procesów potomnych; próba wideo nie wykazała modułów przeglądarki. Pomiar pustego okna obejmuje również śpiący worker zapisu sesji.
 
-Próbka pustego okna trwała 1094,195 ms. Przyrost czasu CPU wyniósł 0,0 ms, czyli 0,0% jednego rdzenia w tej próbce. Równolegle działał zewnętrzny odczyt UIA. W raporcie publicznego odtwarzania nie ma pomiaru CPU, więc wartości z pustego okna nie opisują kosztu dekodowania. Pierwszy Present pustego okna nastąpił po 340,6797 ms.
+Próbka pustego okna trwała 1 090,008 ms. Przyrost czasu CPU wyniósł 31,25 ms, czyli 2,867% jednego rdzenia w tej próbce. Równolegle działał zewnętrzny odczyt UIA. To krótka obserwacja gotowego okna, nie długoterminowy pomiar idle ani koszt dekodowania filmu. Pierwszy Present pustego okna nastąpił po 427,5227 ms.
 
-Publiczny film: pierwszy Present po 33,9318 ms, pierwsza klatka po 966,3635 ms, 76 przekazanych klatek i 2,031083 s odtwarzania. Źródłem był `progressive_stream`, `playback_from_cache=false`, `stream_fallback_used=false`. Gdy pojawiła się pierwsza klatka, transport miał już 1 068 196 z 1 068 196 bajtów; w tej próbie nie zaobserwowano klatki przed końcem pobierania.
+Publiczny film: pierwszy Present po 49,6763 ms, pierwsza klatka po 1 224,7818 ms, 75 przekazanych klatek i 2,0113331 s odtwarzania. Źródłem był `progressive_stream`, `playback_from_cache=false`, `stream_fallback_used=false`. Gdy pojawiła się pierwsza klatka, transport miał 1 068 196 z 1 068 196 bajtów; `first_frame_before_download_complete=false`. Wynik osobnego kontrolowanego testu nie zastępuje tej obserwacji.
 
-Oddzielny test powolnego, kontrolowanego producenta podał pierwszą klatkę po 351 ms przy 589 824 z 9 432 387 bajtów. Rzeczywisty dekoder przekazał 23 klatki; zaliczono seek, anulowanie oraz usunięcie pliku. Ten test potwierdza możliwość rozpoczęcia dekodowania przed EOF, ale jego 351 ms nie jest czasem startu publicznego filmu ani wynikiem pomiaru sieci TikToka.
+Kontrolowany producent podał pierwszą klatkę po 163 ms przy 327 680 z 9 435 725 bajtów. Rzeczywisty dekoder przekazał 23 klatki; zaliczono seek, anulowanie i usunięcie pliku. Test potwierdza dekodowanie przed EOF. Jego czas nie jest pomiarem CDN TikToka.
 
-Publiczny post zdjęciowy zawierał 16 zdjęć; potwierdzono WIC i własny UI dla zdjęć 0 oraz 1 z różnymi pikselami. Pierwszy Present okna tej próby wyniósł 33,4517 ms — nie jest to czas załadowania pierwszego zdjęcia. Muzyka nie była w tym przebiegu odtwarzana ani mierzona (`photo_audio_verified=false`).
+Publiczny post zdjęciowy miał 16 zdjęć. WIC i własny UI pokazały odmienne obrazy 0 i 1. Muzyka miała `HasAudio=true`, `HasVideo=false` i dokładnie jedno ładowanie źródła; zegar przeszedł od 0,6291043 s przed zmianą do 0,6291876 s po akcji oraz 0,7365626 s po pokazaniu drugiego zdjęcia. Timer wynosił 250 ms, a liczba transferów klatek wideo 0. Odtwarzanie było wyciszone; fizyczna słyszalność nie była badana.
 
-EXE x64: 1 592 832 bajty, ZIP: 1 227 430 bajtów. EXE ARM64: 1 437 696 bajtów, ZIP: 1 183 451 bajtów. Rozmiary i SHA-256 sprawdzono po pobraniu paczek; rozmiar pliku nie jest pomiarem RAM. Wykonanie ARM64 i sprzętowe dekodowanie kodeka pozostają niezweryfikowane. Żadna z powyższych wartości nie stanowi gwarancji czasu startu, zużycia pamięci ani przewagi nad innym klientem.
+Przy żądanym 1,5× rzeczywisty stosunek postępu czasu mediów do czasu monotonicznego wyniósł 1,49808× dla wideo i 1,52541× dla lokalnego audio. Osobno sprawdzono bieżące oraz domyślne tempo Media Foundation i przywrócenie 1×. Test obejmował próbkę co najmniej 0,75 s; nie jest precyzyjnym długoterminowym pomiarem synchronizacji.
+
+Wznowienie rzeczywistego filmu lokalnego: zapis DPAPI 1,0399985 s, cel seek 1,0399985 s, pierwsza nowa prezentacja 1,0567068 s, następnie 1,6042269 s i 20 nowych klatek. To wynik ponownego otwarcia źródła po asynchronicznym zapisie i odczycie, nie samej serializacji numeru pozycji.
+
+EXE x64: 1 780 736 bajtów, ZIP: 2 023 089 bajtów. EXE ARM64: 1 597 440 bajtów, ZIP: 1 974 611 bajtów. Rozmiary, SHA-256 i architektury PE sprawdzono po pobraniu paczek. Rozmiar EXE nie jest pomiarem RAM. Wykonanie ARM64, sprzętowe dekodowanie kodeka i przewaga nad innymi klientami pozostają niezweryfikowane.
 
 ## Zapisana obserwacja wydania 0.3
 

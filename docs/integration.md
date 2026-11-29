@@ -26,7 +26,7 @@ JSON jest danymi. Aplikacja nigdy nie wykonuje zawartych w stronach skryptów i 
 
 W profilu wpis bez opublikowanego strumienia jest jawnie pomijany; nie powoduje udawanego odtwarzania. Brak licznika daje `None`, a nie zero. Statystyki są tylko odczytem publicznej odpowiedzi — klient nie generuje własnych polubień ani liczników wyświetleń.
 
-Osadzoną odpowiedź `reply_comment` zaobserwowano w zachowanej rzeczywistej odpowiedzi `comment/list`; fixture sprawdza powiązanie posta, komentarza głównego i odpowiedzi. Adapter osobnej listy rozpoczyna od `cursor=0`, sprawdza tożsamości oraz przyjmuje wyłącznie kursor i `has_more`/`hasMore` zwrócone przez serwer. Sam endpoint listy odpowiedzi i jego paginacja nie zostały jeszcze potwierdzone na żywo; panel wątków jest w trakcie integracji. Licznik `reply_comment_total` może być opóźniony względem osadzonego podglądu: klient zachowuje wartość serwera i poprawne odpowiedzi, nie wylicza z częściowej listy nowego totalu.
+Osadzoną odpowiedź `reply_comment` zaobserwowano w zachowanej rzeczywistej odpowiedzi `comment/list`; fixture sprawdza powiązanie posta, komentarza głównego i odpowiedzi. Adapter osobnej listy rozpoczyna od `cursor=0`, sprawdza tożsamości oraz przyjmuje wyłącznie kursor i `has_more`/`hasMore` zwrócone przez serwer. W [przebiegu 46215165343](https://github.com/barury11/RustTok/actions/runs/46215165343), dla źródła `1f8511c2aae9397e1c52d815f2e0caaf76d2f731`, natywny odczyt listy odpowiedzi zwrócił dwie strony po 20 odpowiedzi, wszystkie 20 ID drugiej strony były nowe, a kursor przeszedł `0 → 20 → 40`. Powiązanie z postem i komentarzem nadrzędnym zostało sprawdzone. Panel wątków jest zaimplementowany, ale ten przebieg nie potwierdza rzeczywistej interakcji użytkownika z panelem: `native_reply_panel_live_interaction_verified=false` w [raporcie](verification-0.4.json). Licznik `reply_comment_total` może być opóźniony względem osadzonego podglądu: klient zachowuje wartość serwera i poprawne odpowiedzi, nie wylicza z częściowej listy nowego totalu.
 
 ### Obserwacja paginacji profilu
 
@@ -34,15 +34,30 @@ Osadzoną odpowiedź `reply_comment` zaobserwowano w zachowanej rzeczywistej odp
 
 Po pustej odpowiedzi nie wykonano ponowienia, przekierowania ani próby innym transportem. Serwer wystawił własne cookie `msToken`; jego wartości nie zapisano ani nie użyto do kolejnego żądania. Nie generowano podpisów, fingerprintów ani identyfikatorów urządzenia. Nie uzyskano listy postów ani następnego kursora, więc pełna paginacja pozostaje niepotwierdzona. Ta pojedyncza obserwacja nie dowodzi, że każdy publiczny profil wymaga zalogowania; działający podgląd embed nadal udostępnia tylko swoją ograniczoną listę.
 
+### Obserwacje publicznego wyszukiwania
+
+Zachowany publiczny kod TikToka wymienia osobno `search/item/full` i `search/general/full`. [Implementacja OpenCLI](https://github.com/jackwener/OpenCLI/blob/main/clis/tiktok/search.js) potwierdza kształt pierwszego żądania `general/full` z `keyword`, `offset`, `count` i `aid` oraz odczyt `data[]` przez `type=1` i `item`. Jest to podstawa rozróżnienia schematów, a nie potwierdzenie dostępności tej trasy w natywnym kliencie.
+
+Zachowane próby dotyczą dwóch różnych endpointów i transportów:
+
+| Próba | Transport i kontekst | Rzeczywisty wynik |
+|---|---|---|
+| Obecny adapter `/api/search/item/full/` w przebiegu `46215165343`, źródło `1f8511c2aae9397e1c52d815f2e0caaf76d2f731` | Windows, WinHTTP, własna sesja gościa | HTTP **403**, `access_denied`, 178 ms; `parsed=false`, `passed=false` w [native-provider](verification-0.4.json) |
+| Osobne `/api/search/general/full/`, 2026-11-29 o 02:23:13 UTC | Jeden Python `urllib` GET przez HTTPS, bez cookies; **nie WinHTTP** | HTTP **200**, `application/json`, **0 bajtów body**, 6658,61 ms; [zredagowany raport](probes/search-general-2026-11-29.json) |
+
+Druga próba użyła `aid=1988`, `keyword=rust`, `offset=0`, `count=20`, User-Agent `RustTok/0.4 (Windows native client)` i zwykłego Referer `/search?q=rust`. Obowiązywał limit 8 MiB oraz 30 sekund. Wysłano dokładnie jedno żądanie, bez przekierowań, ponowień, podpisów, `msToken`, fingerprintów i identyfikatorów urządzenia. Nie użyto konta, przeglądarki ani innego wariantu po wyniku. Raport zawiera wyłącznie metadane; surowej odpowiedzi nie zachowano.
+
+**Puste body HTTP 200 nie jest poprawną pustą listą wyników.** `json_parsed=false` i `data_length=null` oznaczają brak struktury do odczytania; licznik rozpoznanych rekordów równy zero w raporcie nie opisuje liczby wyników TikToka. Tak samo `challenge_detected=false` przy pustym body nie rozstrzyga przyczyny odpowiedzi. Żadna z tych prób nie dowodzi wymagania logowania. Publiczne wyszukiwanie pozostaje niepotwierdzone, a zakończenie pozostałych testów CI sukcesem nie zmienia `passed=false` tej funkcji. Próby badawczej `general/full` nie ponawiano ani nie rozszerzano o kolejne warianty.
+
 ## Strumienie
 
 Źródła pochodzą z `bitrateInfo.PlayAddr.UrlList`, wariantów `playAddr` i opublikowanego `downloadAddr`. Klient preferuje zgodne H.264, zachowuje podpisany URL bez zmian i ogranicza liczbę prób. Dozwolone są wyłącznie rozpoznane domeny mediów TikToka. Nie buduje adresów proxy, nie korzysta z downloadera zewnętrznej firmy i nie przepisuje podpisów serwera.
 
-Zgodny MP4 z początkowym `moov` i znaną długością jest udostępniany Media Foundation przez własny `IMFByteStream` podczas transferu. Pozostałe źródła korzystają z pełnego pobrania do cache. Seek do niepobranego fragmentu czeka na pobranie prefiksu; nie jest to HTTP Range. Wygasłe źródło może zostać odświeżone ze strony; zakładka zachowuje stabilny klucz. HTTP 429 jest osobnym błędem z Retry-After i przerywa kolejne warianty.
+Zgodny MP4 z początkowym `moov` i znaną długością jest udostępniany Media Foundation przez własny `IMFByteStream` podczas transferu. Pozostałe źródła korzystają z pełnego pobrania do cache. Seek do niepobranego fragmentu czeka na pobranie prefiksu; nie jest to HTTP Range. Odzyskiwalny błąd źródła ze świeżej pamięci może uruchomić jedno odświeżenie danych posta; zakładka zachowuje stabilny klucz. HTTP 401/403, rozpoznane żądanie weryfikacji, typowany błąd `UnexpectedMedia`, anulowanie i HTTP 429 kończą daną operację bez kolejnego wariantu ani odświeżenia. Sam HTTP 403 nie jest diagnozą wygaśnięcia adresu ani globalną blokadą aplikacji. HTTP 429 zachowuje Retry-After.
 
 Pusta poprawna odpowiedź HTTP `/photo/id` może zostać zastąpiona zwykłym `/video/id` tego samego posta. To zaobserwowana alternatywa danych; po 401, 403, 429 lub błędzie transportu taki fallback nie jest wykonywany. URL-e zdjęć pozostają niezmienione. WIC dekoduje poza UI, a Direct2D otrzymuje ograniczoną bitmapę.
 
-Opublikowany `music.playUrl` jest pobierany przez WinHTTP do wspólnego cache z limitem 16 MiB. Transport wymaga HTTPS, rozpoznanej domeny mediów i poprawnego odnośnika do posta; odrzuca HTML, JSON oraz typ wideo jako odpowiedź ścieżki dźwiękowej. Media Foundation otrzymuje lokalny plik. Zmiana slajdu nie zmienia generacji audio; wybór innego posta i wylogowanie anulują tę pracę.
+Opublikowany `music.playUrl` jest pobierany przez WinHTTP do wspólnego cache z limitem 16 MiB. Transport wymaga HTTPS, rozpoznanej domeny mediów i poprawnego odnośnika do posta. Typy audio, binarne, `application/mp4`, `video/mp4` oraz brak nagłówka Content-Type przechodzą do kontroli kontenera tej samej odpowiedzi. Guard buforuje najwyżej 64 bajty, rozpoznaje MPEG/ID3, ADTS, WAVE lub ISO-BMFF i sprawdza minimalny rozmiar zadeklarowanego początku pliku; HTML i JSON są odrzucane. Sam nagłówek kontenera nie potwierdza ścieżek audio: Media Foundation otrzymuje kompletny lokalny plik i przed odtwarzaniem musi zgłosić `HasAudio && !HasVideo`. Zmiana slajdu nie zmienia generacji audio; wybór innego posta i wylogowanie anulują tę pracę.
 
 ## Oficjalne API i konto
 

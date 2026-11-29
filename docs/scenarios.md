@@ -22,7 +22,7 @@ Wymóg użytkownika: własny lekki interfejs i klient w Rust, bez strony TikToka
 
 ## Droga do pełnego konta
 
-W 0.4 plan A ma dodatkowe warianty: progresywny IMFByteStream dla faststart, pełny cache dla pozostałych źródeł, WIC dla zdjęć i publiczna alternatywa `/video/id` dla pustego `/photo/id`. HTTP 429 i odmowa autoryzacji konta zatrzymują operację. Publiczne adresy mediów mają ograniczoną liczbę opublikowanych wariantów CDN i jedno odświeżenie danych posta na wypadek wygaśnięcia podpisanego URL; nie dotyczy to odmowy logowania. Własny QR i DPAPI tworzą drogę do sesji; jej pełne potwierdzenie wymaga użytkownika i poprawnej odpowiedzi serwera.
+W 0.4 plan A ma dodatkowe warianty: progresywny IMFByteStream dla faststart, pełny cache dla pozostałych źródeł, WIC dla zdjęć i publiczna alternatywa `/video/id` dla braku danych posta w `/photo/id`. HTTP 401/403, 429, rozpoznane żądanie dodatkowej weryfikacji i nieprawidłowe media zatrzymują operację wraz z próbami kolejnych adresów i odświeżeniem. Dla zwykłego błędu sieci lub niedostępnego zasobu istnieje ograniczona liczba opublikowanych kandydatów CDN i najwyżej jedno odświeżenie danych tego samego posta. Sam kod błędu nie dowodzi przyczyny ani wygaśnięcia podpisu. Własny QR i DPAPI tworzą drogę do sesji; jej pełne potwierdzenie wymaga użytkownika i poprawnej odpowiedzi serwera.
 
 Pełna zgodność wymaga osobnego, zweryfikowanego modułu autoryzacji i trwałej sesji, kompletnego protokołu odczytu i mutacji, potwierdzenia odpowiedzi każdej akcji, paginacji, błędów i konfliktów oraz testów na świadomie zalogowanym koncie. Brak dostępu do sesji nie może być zastąpiony domyślnym sukcesem albo lokalną animacją polubienia.
 
