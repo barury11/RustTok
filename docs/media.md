@@ -21,7 +21,7 @@ The callback is disabled before `Shutdown`. Application shutdown must still dest
 
 While video is playing and the window is visible, call `has_new_frame()` at the display cadence. The implementation calls the COM vtable directly to preserve the distinction between `S_OK` (new frame) and `S_FALSE` (no new frame). The generated `windows` crate convenience method turns both into `Ok`, which would otherwise encourage presenting unchanged video at the monitor refresh rate.
 
-When a frame is available, composite the interface and transfer the frame into the video rectangle. A paused frame can also be transferred after a resize or an interface update. Gate transfers on `is_ready()` and `has_video()`. Stop presentation polling when paused or minimized.
+When a frame is available, transfer it into the video rectangle first, then draw the surrounding interface and overlays. The order matters because `TransferVideoFrame` may clear outside its destination rectangle. A paused frame can also be transferred after a resize or an interface update. Gate transfers on `is_ready()` and `has_video()`. Stop presentation polling when paused or minimized.
 
 `load()` starts asynchronous loading. The application owns playback intent and calls `play()` when appropriate. A `CANPLAY` callback must not override a user-requested pause. Use `error_description()` for user-facing errors; it intentionally omits source URLs and credentials.
 

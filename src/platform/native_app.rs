@@ -6,7 +6,10 @@ use crate::{
     app::video_key,
     tiktok::client::{BrowseResult, Comment, PostMetadata, Profile},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 #[derive(Default)]
 pub(super) struct NativeData {
@@ -19,34 +22,6 @@ pub(super) struct NativeData {
     pub comments_have_more: bool,
     pub detail_notice: String,
     pub notice: String,
-}
-
-/// Bounded short paragraphs make the entire description reachable in the
-/// native detail scroller, including long words and multibyte Unicode text.
-fn paragraphs(text: &str) -> Vec<String> {
-    let mut result = Vec::new();
-    for paragraph in text.lines().filter(|line| !line.trim().is_empty()) {
-        let mut line = String::new();
-        let mut width = 0;
-        for character in paragraph.chars() {
-            // Conservatively budget CJK/emoji as two Latin character widths.
-            // No UTF-8 code point is split, and every chunk remains scrollable.
-            let character_width = if character.is_ascii() { 1 } else { 2 };
-            if width + character_width > 54 {
-                result.push(std::mem::take(&mut line));
-                width = 0;
-                if result.len() >= 2048 {
-                    return result;
-                }
-            }
-            line.push(character);
-            width += character_width;
-        }
-        if !line.is_empty() {
-            result.push(line);
-        }
-    }
-    result
 }
 
 impl Application {
@@ -282,7 +257,9 @@ impl Application {
         };
         self.view.native.heading = heading;
         self.view.native.subtitle = subtitle;
-        let mut lines = Vec::new();
+        // Borrow source paragraphs rather than copying all fetched comments on
+        // each media notification. The renderer caches a bounded measured prefix.
+        let mut lines: Vec<Cow<'_, str>> = Vec::new();
         match self.view.native.panel {
             NativePanel::Capabilities => {
                 self.view.native.detail_title = "Możliwości klienta".into();
@@ -296,22 +273,25 @@ impl Application {
                     "Logowanie do konta, polubienia, obserwowanie, wysyłanie komentarzy, wiadomości, publikacja i LIVE nie są jeszcze zaimplementowane.",
                     "Brak WebView, Chromium, Electron, Node oraz zewnętrznego serwisu pośredniczącego.",
                 ] {
-                    lines.extend(paragraphs(text));
+                    lines.push(text.into());
                 }
             }
             NativePanel::Comments => {
                 self.view.native.detail_title = "Komentarze".into();
                 if !self.native_data.detail_notice.is_empty() {
-                    lines.extend(paragraphs(&self.native_data.detail_notice));
+                    lines.push(self.native_data.detail_notice.as_str().into());
                 }
                 for comment in &self.native_data.comments {
-                    lines.extend(paragraphs(&format!(
-                        "@{}",
-                        comment.author_handle.as_deref().unwrap_or(&comment.author)
-                    )));
-                    lines.extend(paragraphs(&comment.text));
+                    lines.push(
+                        format!(
+                            "@{}",
+                            comment.author_handle.as_deref().unwrap_or(&comment.author)
+                        )
+                        .into(),
+                    );
+                    lines.push(comment.text.as_str().into());
                     if let Some(likes) = comment.likes {
-                        lines.push(format!("Polubienia: {likes}"));
+                        lines.push(format!("Polubienia: {likes}").into());
                     }
                 }
                 if lines.is_empty() {
@@ -326,19 +306,16 @@ impl Application {
                 }
                 .into();
                 if let Some(profile) = &self.native_data.profile {
-                    lines.extend(paragraphs(&format!(
-                        "{}  @{}",
-                        profile.nickname, profile.handle
-                    )));
-                    lines.extend(paragraphs(&profile.bio));
+                    lines.push(format!("{}  @{}", profile.nickname, profile.handle).into());
+                    lines.push(profile.bio.as_str().into());
                     if let Some(count) = profile.followers {
-                        lines.push(format!("Obserwujący: {count}"));
+                        lines.push(format!("Obserwujący: {count}").into());
                     }
                     if let Some(count) = profile.following {
-                        lines.push(format!("Obserwowani: {count}"));
+                        lines.push(format!("Obserwowani: {count}").into());
                     }
                     if let Some(count) = profile.likes {
-                        lines.push(format!("Polubienia profilu: {count}"));
+                        lines.push(format!("Polubienia profilu: {count}").into());
                     }
                     if profile.verified {
                         lines.push("Profil zweryfikowany przez TikToka".into());
@@ -348,31 +325,47 @@ impl Application {
                     }
                 }
                 if let Some(video) = current {
-                    lines.extend(paragraphs(&format!("@{}", video.author)));
-                    lines.extend(paragraphs(&video.caption));
+                    lines.push(format!("@{}", video.author).into());
+                    lines.push(video.caption.as_str().into());
                     if let Some(duration) = video.duration {
-                        lines.push(format!("Długość: {duration:.1} s"));
+                        lines.push(format!("Długość: {duration:.1} s").into());
                     }
                 }
                 if !self.native_data.notice.is_empty() {
-                    lines.extend(paragraphs(&self.native_data.notice));
+                    lines.push(self.native_data.notice.as_str().into());
                 }
                 if !self.native_data.detail_notice.is_empty() {
-                    lines.extend(paragraphs(&self.native_data.detail_notice));
+                    lines.push(self.native_data.detail_notice.as_str().into());
                 }
                 if lines.is_empty() {
                     lines.push("Wybierz film, profil albo wklej link.".into());
                 }
             }
         }
-        lines.truncate(2048);
-        self.view.native.detail_lines = lines;
+        let layout = self.layout();
+        if let Some(row) = layout.detail_rows.first() {
+            match self.renderer.detail_rows(&lines, *row) {
+                Ok(rows) => {
+                    if self.view.native.detail_lines != rows {
+                        self.view.native.detail_lines = rows.to_vec();
+                    }
+                }
+                Err(error) => {
+                    self.view.native.detail_lines = vec!["Nie można ułożyć szczegółów.".into()];
+                    self.view.status = format!("Błąd układu tekstu: {error}");
+                }
+            }
+        } else {
+            // No detail rows are visible at this size. A resize marks the view
+            // dirty and reflows the original source when the panel fits again.
+            self.view.native.detail_lines.clear();
+        }
         self.view.native.detail_offset = self.view.native.detail_offset.min(
             self.view
                 .native
                 .detail_lines
                 .len()
-                .saturating_sub(self.layout().detail_rows.len().max(1)),
+                .saturating_sub(layout.detail_rows.len().max(1)),
         );
     }
 }

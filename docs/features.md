@@ -9,7 +9,7 @@ Status implementacji należy odróżnić od wyniku konkretnej próby publicznego
 | Link publicznego filmu | Tak | Prawdziwy strumień CDN musi być udostępniony sesji |
 | Publiczny zestaw Odkrywaj | Tak | Początkowa lista, bez potwierdzonego kursora dalszego feedu |
 | Profil i posty | Tak | Częściowa lista publicznego embed; brak paginacji całego profilu |
-| Publiczne komentarze | Tak | Odczyt + rzeczywisty kursor; limit 1000 komentarzy w pamięci widoku |
+| Publiczne komentarze | Tak | Odczyt + rzeczywisty kursor; do 1000 komentarzy w pamięci. Panel mierzy do 128 KiB tekstu i 2048 fragmentów; osiągnięcie limitu sygnalizuje komunikatem |
 | Opis i liczniki | Tak | Nieznane wartości nie są zastępowane zerami |
 | Lokalne zapisane | Tak | Nie synchronizują kolekcji konta TikTok |
 | Kopiowanie linku | Tak | Operacja lokalna, bez publikacji |

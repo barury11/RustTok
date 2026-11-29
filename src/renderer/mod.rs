@@ -5,8 +5,8 @@
 //! draws overlays without clearing the video. No decoded pixels pass through
 //! CPU memory during ordinary playback.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::{borrow::Cow, collections::HashMap};
 
 use windows::Win32::Foundation::{
     CloseHandle, DXGI_STATUS_OCCLUDED, E_FAIL, HANDLE, HMODULE, HWND, RECT,
@@ -36,6 +36,9 @@ const SECONDARY: u32 = 0xa2a7b2;
 const MUTED: u32 = 0x737985;
 const CYAN: u32 = 0x56e4dc;
 const CORAL: u32 = 0xff5775;
+const MAX_DETAIL_ROWS: usize = 2048;
+const MAX_DETAIL_SOURCE_BYTES: usize = 128 * 1024;
+const DETAIL_LIMIT_NOTICE: &str = "Limit: dalszy tekst pominięto.";
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Font {
@@ -55,6 +58,125 @@ struct TextKey {
     font: Font,
     centered: bool,
     wrap: bool,
+}
+
+struct DetailReflow {
+    paragraphs: Vec<String>,
+    width: u32,
+    height: u32,
+    input_limited: bool,
+    rows: Vec<String>,
+}
+
+fn detail_text_layout(
+    factory: &IDWriteFactory,
+    format: &IDWriteTextFormat,
+    text: &[u16],
+    width: f32,
+    height: f32,
+) -> Result<IDWriteTextLayout> {
+    // SAFETY: DirectWrite copies the complete UTF-16 slice. These are the same
+    // font, alignment and wrap settings used to draw the native detail rows.
+    unsafe {
+        let layout = factory.CreateTextLayout(text, format, width, height)?;
+        layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+        layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        layout.SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK)?;
+        Ok(layout)
+    }
+}
+
+/// Preserve the original text while grouping actual DirectWrite lines into the
+/// available row height. DirectWrite chooses word/cluster boundaries, including
+/// emergency breaks in long hashtags; no byte or character-count guess is used.
+fn reflow_detail_paragraph(
+    factory: &IDWriteFactory,
+    format: &IDWriteTextFormat,
+    text: &str,
+    width: f32,
+    height: f32,
+    maximum_rows: usize,
+) -> Result<(Vec<String>, bool)> {
+    if text.is_empty() {
+        return Ok((Vec::new(), true));
+    }
+    let invalid = || {
+        Error::new(
+            E_FAIL,
+            "DirectWrite zwrócił nieprawidłowy układ szczegółów.",
+        )
+    };
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Err(invalid());
+    }
+    let utf16: Vec<u16> = text.encode_utf16().collect();
+    let layout = detail_text_layout(factory, format, &utf16, width, height)?;
+    let mut metrics = DWRITE_TEXT_METRICS::default();
+    // SAFETY: Both layout and initialized metrics storage are live.
+    unsafe { layout.GetMetrics(&mut metrics)? };
+    if metrics.lineCount == 0 || metrics.lineCount as usize > utf16.len() + 1 {
+        return Err(invalid());
+    }
+    let mut lines = vec![DWRITE_LINE_METRICS::default(); metrics.lineCount as usize];
+    let mut count = 0;
+    // SAFETY: GetMetrics supplies the exact line count for this immutable layout.
+    unsafe { layout.GetLineMetrics(Some(&mut lines), &mut count)? };
+    lines.truncate(count as usize);
+    if lines.iter().map(|line| line.length as usize).sum::<usize>() != utf16.len()
+        || lines
+            .iter()
+            .any(|line| !line.height.is_finite() || line.height <= 0.0)
+    {
+        return Err(invalid());
+    }
+
+    let mut rows = Vec::new();
+    let mut position = 0;
+    let mut line_index = 0;
+    while position < utf16.len() && rows.len() < maximum_rows {
+        let first_line = line_index;
+        let mut end = position;
+        let mut measured_height = 0.0;
+        while let Some(line) = lines.get(line_index) {
+            if line.length == 0 {
+                break; // DirectWrite can report a final empty line after CRLF.
+            }
+            if measured_height + line.height > height {
+                break;
+            }
+            measured_height += line.height;
+            end += line.length as usize;
+            line_index += 1;
+        }
+        if end <= position || end > utf16.len() {
+            return Err(invalid());
+        }
+        loop {
+            // Never split a CRLF sequence; conversion also rejects any boundary
+            // inside a surrogate pair instead of silently replacing a character.
+            if end < utf16.len() && utf16[end - 1] == 13 && utf16[end] == 10 {
+                return Err(invalid());
+            }
+            let row = String::from_utf16(&utf16[position..end]).map_err(|_| invalid())?;
+            let row_layout =
+                detail_text_layout(factory, format, &utf16[position..end], width, height)?;
+            let mut row_metrics = DWRITE_TEXT_METRICS::default();
+            // SAFETY: Reflow the substring exactly as it will be drawn. A final
+            // newline or contextual shaping can change its height at the cut.
+            unsafe { row_layout.GetMetrics(&mut row_metrics)? };
+            if row_metrics.height <= height && row_metrics.width <= width {
+                rows.push(row);
+                position = end;
+                break;
+            }
+            if line_index <= first_line + 1 {
+                return Err(invalid());
+            }
+            line_index -= 1;
+            end -= lines[line_index].length as usize;
+        }
+    }
+    Ok((rows, position == utf16.len()))
 }
 
 #[derive(Clone, Copy)]
@@ -114,6 +236,7 @@ pub struct Renderer {
     text_factory: IDWriteFactory,
     formats: HashMap<Font, IDWriteTextFormat>,
     text_cache: HashMap<TextKey, IDWriteTextLayout>,
+    detail_reflow: Option<DetailReflow>,
     target: Option<ID2D1Bitmap1>,
     back_buffer: Option<ID3D11Texture2D>,
     latency: Option<FrameLatencyHandle>,
@@ -127,6 +250,95 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    /// Reuse one bounded reflow result. Playback notifications and changing only
+    /// the scroll offset do not repeat DirectWrite work for unchanged text.
+    pub fn detail_rows<'a>(
+        &'a mut self,
+        paragraphs: &[Cow<'_, str>],
+        row: Rect,
+    ) -> Result<&'a [String]> {
+        let mut bytes = 0;
+        let count = paragraphs
+            .iter()
+            .take(MAX_DETAIL_ROWS)
+            .take_while(|paragraph| {
+                if paragraph.len() > MAX_DETAIL_SOURCE_BYTES - bytes {
+                    false
+                } else {
+                    bytes += paragraph.len();
+                    true
+                }
+            })
+            .count();
+        let input_limited = count < paragraphs.len();
+        let paragraphs = &paragraphs[..count];
+        let width = row.width().to_bits();
+        let height = row.height().to_bits();
+        let cached = self.detail_reflow.as_ref().is_some_and(|cached| {
+            cached.width == width
+                && cached.height == height
+                && cached.input_limited == input_limited
+                && cached.paragraphs.len() == paragraphs.len()
+                && cached
+                    .paragraphs
+                    .iter()
+                    .zip(paragraphs)
+                    .all(|(previous, current)| previous == current.as_ref())
+        });
+        if !cached {
+            let mut rows = Vec::new();
+            let mut limited = input_limited;
+            for paragraph in paragraphs {
+                if paragraph.is_empty() {
+                    continue;
+                }
+                let remaining = (MAX_DETAIL_ROWS - 1).saturating_sub(rows.len());
+                if remaining == 0 {
+                    limited = true;
+                    break;
+                }
+                let (mut part, complete) = reflow_detail_paragraph(
+                    &self.text_factory,
+                    &self.formats[&Font::Body],
+                    paragraph,
+                    row.width(),
+                    row.height(),
+                    remaining,
+                )?;
+                rows.append(&mut part);
+                if !complete {
+                    limited = true;
+                    break;
+                }
+            }
+            if limited {
+                let (mut notice, complete) = reflow_detail_paragraph(
+                    &self.text_factory,
+                    &self.formats[&Font::Body],
+                    DETAIL_LIMIT_NOTICE,
+                    row.width(),
+                    row.height(),
+                    1,
+                )?;
+                if !complete {
+                    return Err(Error::new(E_FAIL, "Panel szczegółów jest zbyt wąski."));
+                }
+                rows.append(&mut notice);
+            }
+            self.detail_reflow = Some(DetailReflow {
+                paragraphs: paragraphs.iter().map(|text| text.to_string()).collect(),
+                width,
+                height,
+                input_limited,
+                rows,
+            });
+        }
+        self.detail_reflow
+            .as_ref()
+            .map(|cached| cached.rows.as_slice())
+            .ok_or_else(|| Error::new(E_FAIL, "Brak układu szczegółów."))
+    }
+
     pub fn new(hwnd: HWND) -> Result<Self> {
         // SAFETY: All output pointers reference initialized local storage;
         // returned COM interfaces are retained for the renderer's lifetime.
@@ -253,6 +465,7 @@ impl Renderer {
                 text_factory,
                 formats,
                 text_cache: HashMap::new(),
+                detail_reflow: None,
                 target: None,
                 back_buffer: None,
                 latency,
@@ -986,7 +1199,9 @@ impl Renderer {
             .iter()
             .zip(view.native.detail_lines.iter().skip(offset))
         {
-            self.text(line, *row, Font::Body, SECONDARY, false, true)?;
+            // These complete fragments were measured for this exact row. Do
+            // not apply the generic label limit and lose part of the source.
+            self.cached_text(line, *row, Font::Body, SECONDARY, false, true)?;
         }
         if view.native.detail_lines.is_empty()
             && let Some(row) = l.detail_rows.first()
@@ -1478,14 +1693,27 @@ impl Renderer {
         centered: bool,
         wrap: bool,
     ) -> Result<()> {
+        // Generic labels remain bounded. Prepared detail rows use cached_text
+        // directly because the reflow cache already bounds their complete input.
+        let text: String = text.chars().take(4096).collect();
+        self.cached_text(&text, rect, font, rgb, centered, wrap)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cached_text(
+        &mut self,
+        text: &str,
+        rect: Rect,
+        font: Font,
+        rgb: u32,
+        centered: bool,
+        wrap: bool,
+    ) -> Result<()> {
         if rect.width() <= 0.0 || rect.height() <= 0.0 || text.is_empty() {
             return Ok(());
         }
-        // Bound both individual layouts and retained cache. Metadata cannot grow
-        // the renderer's memory without limit when browsing a long playlist.
-        let text: String = text.chars().take(4096).collect();
         let key = TextKey {
-            text,
+            text: text.into(),
             width: rect.width().to_bits(),
             height: rect.height().to_bits(),
             font,
@@ -1511,7 +1739,7 @@ impl Renderer {
                     DWRITE_TEXT_ALIGNMENT_LEADING
                 })?;
                 layout.SetWordWrapping(if wrap {
-                    DWRITE_WORD_WRAPPING_WRAP
+                    DWRITE_WORD_WRAPPING_EMERGENCY_BREAK
                 } else {
                     DWRITE_WORD_WRAPPING_NO_WRAP
                 })?;
@@ -1818,5 +2046,91 @@ fn d2d_rect(rect: Rect) -> D2D_RECT_F {
         top: rect.top,
         right: rect.right,
         bottom: rect.bottom,
+    }
+}
+
+#[cfg(test)]
+mod detail_reflow_tests {
+    use super::*;
+
+    #[test]
+    fn measured_detail_rows_preserve_unicode_and_fit_the_real_panel() -> Result<()> {
+        // SAFETY: DirectWrite does not need a window or GPU for text layout; all
+        // returned COM interfaces remain owned by this test until it completes.
+        let factory: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        // SAFETY: The live factory owns the created format; all strings are
+        // static UTF-16 literals and no borrowed output pointer is retained.
+        let format = unsafe {
+            factory.CreateTextFormat(
+                w!("Segoe UI"),
+                None,
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                13.0,
+                w!("pl-PL"),
+            )?
+        };
+        let caption = "#60daysin #undercover #realitytv #storytime #foryoupage";
+        let notice = "Publiczny zestaw filmów TikToka; bez personalizacji konta. Kolejna partia nie jest udostępniona w tej odpowiedzi.";
+        let samples = [
+            caption.to_owned(),
+            notice.to_owned(),
+            format!("#{}", "WWWWW".repeat(80)),
+            "\r\nZażółć gęślą jaźń. 漢字かな交じり文 👩🏽‍💻 👨‍👩‍👧‍👦 e\u{301} 🧑🏿‍🚀\r\n\r\n  A\tB\r\n"
+                .repeat(12),
+        ];
+        for width in [220.0, 264.0] {
+            for source in &samples {
+                let (rows, complete) = reflow_detail_paragraph(
+                    &factory,
+                    &format,
+                    source,
+                    width,
+                    42.0,
+                    MAX_DETAIL_ROWS - 1,
+                )?;
+                assert!(complete);
+                assert_eq!(
+                    rows.concat(),
+                    *source,
+                    "all characters and whitespace survive"
+                );
+                for pair in rows.windows(2) {
+                    assert!(!(pair[0].ends_with('\r') && pair[1].starts_with('\n')));
+                }
+                for row in &rows {
+                    let layout = detail_text_layout(
+                        &factory,
+                        &format,
+                        &row.encode_utf16().collect::<Vec<_>>(),
+                        width,
+                        42.0,
+                    )?;
+                    let mut metrics = DWRITE_TEXT_METRICS::default();
+                    // SAFETY: The initialized metrics output belongs to this call.
+                    unsafe { layout.GetMetrics(&mut metrics)? };
+                    assert!(metrics.width <= width && metrics.height <= 42.0);
+                }
+                for word in ["#foryoupage", "konta"] {
+                    if source.contains(word) {
+                        assert!(
+                            rows.iter().any(|row| row.contains(word)),
+                            "keep short words intact"
+                        );
+                    }
+                }
+            }
+        }
+        let long_source = format!("#{}", "W".repeat(1024));
+        let (limited, complete) =
+            reflow_detail_paragraph(&factory, &format, &long_source, 220.0, 42.0, 2)?;
+        assert!(!complete);
+        assert_eq!(limited.len(), 2);
+        assert!(
+            long_source.starts_with(&limited.concat()),
+            "a limit keeps complete measured rows"
+        );
+        Ok(())
     }
 }
