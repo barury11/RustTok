@@ -66,12 +66,7 @@ jobs:
         run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy --target ${{ matrix.target }}
       - name: Check native code
         run: cargo clippy --locked --target ${{ matrix.target }} --all-targets -- -D warnings
-      - name: Native unit tests
-        if: matrix.arch == 'x64'
-        run: cargo test --locked --target ${{ matrix.target }} --lib
-      - name: Build portable executable
-        run: cargo build --locked --release --target ${{ matrix.target }}
-      - name: Install Windows media support for smoke tests
+      - name: Install Windows media support for runtime tests
         if: matrix.arch == 'x64'
         shell: pwsh
         run: |
@@ -80,6 +75,12 @@ jobs:
             $result = Install-WindowsFeature -Name Server-Media-Foundation
             if (-not $result.Success) { throw 'Media Foundation installation failed.' }
           }
+      - name: Native unit tests
+        if: matrix.arch == 'x64'
+        timeout-minutes: 5
+        run: cargo test --locked --target ${{ matrix.target }} --lib -- --nocapture
+      - name: Build portable executable
+        run: cargo build --locked --release --target ${{ matrix.target }}
       - name: Download synthetic streaming fixture
         if: matrix.arch == 'x64'
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
@@ -96,6 +97,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native media regression test failed.' }
       - name: Prove playback before download completes
         if: matrix.arch == 'x64'
+        timeout-minutes: 3
         shell: pwsh
         run: |
           $env:RUSTTOK_PROGRESSIVE_TEST_VIDEO = (Resolve-Path ./.test-fixtures/progressive.mp4).Path
