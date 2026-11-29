@@ -651,74 +651,77 @@ impl TransferContext<'_> {
         metadata: Option<&PostMetadata>,
         referrer: Option<&Url>,
     ) -> Result<TransferOutcome, DownloadFailure> {
-        try_media_candidates(media_candidates(video, metadata, self.quality)?, |address| {
-            check_cancelled(self.cancel)?;
-            let url = crate::tiktok::validate_media_url(&address)?;
-            if let Some(path) = self.cache.lookup(&address) {
-                return Ok(TransferOutcome::Cached {
-                    source: address,
-                    path,
-                });
-            }
-            self.cache.reserve_stream(self.protected)?;
-            let mut candidate = video.clone();
-            candidate.source = MediaSource::Https(address.clone());
-            let notice = StartNotice {
-                sink: self.sink,
-                generation: self.generation,
-                video: &candidate,
-                requested_source: self.requested_source,
-                metadata,
-                cancel: self.cancel,
-                started: self.started,
-                enabled: self.streaming,
-            };
-            let root = self.cache.root().to_path_buf();
-            let limit = MAX_MEDIA_BYTES.min(self.cache.quota_bytes());
-            let transfer =
-                self.client
-                    .download_started(&url, referrer, limit, self.cancel, |length| {
-                        DownloadBody::new(&root, length, Arc::clone(self.cancel), notice)
+        try_media_candidates(
+            media_candidates(video, metadata, self.quality)?,
+            |address| {
+                check_cancelled(self.cancel)?;
+                let url = crate::tiktok::validate_media_url(&address)?;
+                if let Some(path) = self.cache.lookup(&address) {
+                    return Ok(TransferOutcome::Cached {
+                        source: address,
+                        path,
                     });
-            let result = transfer.and_then(|(mut body, bytes)| {
-                body.finish()?;
-                if self.started.get() {
-                    return Ok(TransferOutcome::Streamed);
                 }
-                // Unknown lengths, non-faststart MP4 and other containers use
-                // the exact complete-file cache path. No early playback claim.
-                let path = self
-                    .cache
-                    .store_with(&address, self.protected, |file, limit| {
-                        check_cancelled(self.cancel)?;
-                        if bytes == 0 || bytes > limit {
-                            return Err(ImportError::TooLarge);
-                        }
-                        let mut input = File::open(body.path())?.take(limit);
-                        let mut copied = 0u64;
-                        let mut buffer = [0u8; 64 * 1024];
-                        loop {
+                self.cache.reserve_stream(self.protected)?;
+                let mut candidate = video.clone();
+                candidate.source = MediaSource::Https(address.clone());
+                let notice = StartNotice {
+                    sink: self.sink,
+                    generation: self.generation,
+                    video: &candidate,
+                    requested_source: self.requested_source,
+                    metadata,
+                    cancel: self.cancel,
+                    started: self.started,
+                    enabled: self.streaming,
+                };
+                let root = self.cache.root().to_path_buf();
+                let limit = MAX_MEDIA_BYTES.min(self.cache.quota_bytes());
+                let transfer =
+                    self.client
+                        .download_started(&url, referrer, limit, self.cancel, |length| {
+                            DownloadBody::new(&root, length, Arc::clone(self.cancel), notice)
+                        });
+                let result = transfer.and_then(|(mut body, bytes)| {
+                    body.finish()?;
+                    if self.started.get() {
+                        return Ok(TransferOutcome::Streamed);
+                    }
+                    // Unknown lengths, non-faststart MP4 and other containers use
+                    // the exact complete-file cache path. No early playback claim.
+                    let path = self
+                        .cache
+                        .store_with(&address, self.protected, |file, limit| {
                             check_cancelled(self.cancel)?;
-                            let count = input.read(&mut buffer)?;
-                            if count == 0 {
-                                break;
+                            if bytes == 0 || bytes > limit {
+                                return Err(ImportError::TooLarge);
                             }
-                            file.write_all(&buffer[..count])?;
-                            copied += count as u64;
-                        }
-                        Ok(copied)
-                    })?;
-                Ok(TransferOutcome::Cached {
-                    source: address.clone(),
-                    path,
-                })
-            });
-            match result {
-                Ok(outcome) => Ok(outcome),
-                Err(error) if self.started.get() => Err(error.into()),
-                Err(error) => Err(DownloadFailure::candidate(error)),
-            }
-        })
+                            let mut input = File::open(body.path())?.take(limit);
+                            let mut copied = 0u64;
+                            let mut buffer = [0u8; 64 * 1024];
+                            loop {
+                                check_cancelled(self.cancel)?;
+                                let count = input.read(&mut buffer)?;
+                                if count == 0 {
+                                    break;
+                                }
+                                file.write_all(&buffer[..count])?;
+                                copied += count as u64;
+                            }
+                            Ok(copied)
+                        })?;
+                    Ok(TransferOutcome::Cached {
+                        source: address.clone(),
+                        path,
+                    })
+                });
+                match result {
+                    Ok(outcome) => Ok(outcome),
+                    Err(error) if self.started.get() => Err(error.into()),
+                    Err(error) => Err(DownloadFailure::candidate(error)),
+                }
+            },
+        )
     }
 }
 
@@ -1585,8 +1588,10 @@ mod tests {
                     if actual.original_url == video.original_url && quality == &choice));
         }
         worker.prepare_cached_with_quality(video, Vec::new(), choice.clone());
-        assert!(matches!(&worker.transfers.queue.lock().unwrap().pending.as_ref().unwrap().task,
-            TransferTask::Video { quality, streaming: false, .. } if quality == &choice));
+        assert!(
+            matches!(&worker.transfers.queue.lock().unwrap().pending.as_ref().unwrap().task,
+            TransferTask::Video { quality, streaming: false, .. } if quality == &choice)
+        );
     }
 
     #[test]
@@ -1671,13 +1676,10 @@ mod tests {
             ))),
             true,
             || {
-                try_media_candidates(
-                    media_candidates(&video, Some(&refreshed), &choice)?,
-                    |_| {
-                        attempts_after_refresh.set(attempts_after_refresh.get() + 1);
-                        Ok(())
-                    },
-                )
+                try_media_candidates(media_candidates(&video, Some(&refreshed), &choice)?, |_| {
+                    attempts_after_refresh.set(attempts_after_refresh.get() + 1);
+                    Ok(())
+                })
                 .map_err(|failure| failure.error)
             },
         );

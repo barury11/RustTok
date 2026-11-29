@@ -160,7 +160,11 @@ impl Application {
             } else {
                 MF_STRING
             };
-            qualities.item(flags, QUALITY_BASE as usize + choices.len(), &variant.label())?;
+            qualities.item(
+                flags,
+                QUALITY_BASE as usize + choices.len(),
+                &variant.label(),
+            )?;
             choices.push(quality);
         }
         let can_choose = !self.cache_clear.blocking_sources
@@ -278,7 +282,8 @@ impl Application {
 
     pub(super) fn cache_clear_blocks_sources(&mut self) -> bool {
         if self.cache_clear.blocking_sources {
-            self.view.status = "Trwa czyszczenie cache. Zmiana materiału będzie dostępna po zakończeniu.".into();
+            self.view.status =
+                "Trwa czyszczenie cache. Zmiana materiału będzie dostępna po zakończeniu.".into();
             self.dirty = true;
             true
         } else {
@@ -292,9 +297,11 @@ impl Application {
         }
         if let Some(id) = self.worker.request_cache_clear() {
             self.cache_clear.request_id = Some(id);
-            self.view.status = "Czyszczenie cache czeka na zakończenie bieżącego transferu. Esc: anuluj.".into();
+            self.view.status =
+                "Czyszczenie cache czeka na zakończenie bieżącego transferu. Esc: anuluj.".into();
         } else {
-            self.view.status = "Czyszczenie cache jest już w toku. Spróbuj po jego zakończeniu.".into();
+            self.view.status =
+                "Czyszczenie cache jest już w toku. Spróbuj po jego zakończeniu.".into();
         }
         self.dirty = true;
     }
@@ -327,7 +334,8 @@ impl Application {
         self.cached.clear();
         self.worker
             .acknowledge_cache_clear(request_id, CacheClearAck::Proceed(protected));
-        self.view.status = "Czyszczenie nieużywanego cache… Odtwarzany materiał pozostaje chroniony.".into();
+        self.view.status =
+            "Czyszczenie nieużywanego cache… Odtwarzany materiał pozostaje chroniony.".into();
         self.dirty = true;
     }
 
@@ -430,8 +438,7 @@ impl Application {
             .ok_or_else(|| fail("Wybrana jakość została zastąpiona Auto."))?;
         let source_in_variant =
             matches!(&video.source, MediaSource::Https(source) if variant.urls.contains(source));
-        let source_url_changed =
-            matches!(&video.source, MediaSource::Https(source) if self.quality_smoke.source_before.as_ref() != Some(source));
+        let source_url_changed = matches!(&video.source, MediaSource::Https(source) if self.quality_smoke.source_before.as_ref() != Some(source));
         let expected_load_count = self
             .quality_smoke
             .load_count_before

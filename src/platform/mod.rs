@@ -2483,8 +2483,10 @@ impl Application {
                                             .insert(prepared.video.id.clone(), metadata);
                                     }
                                     if !current || self.selected_quality == VideoQuality::Auto {
-                                        self.cached
-                                            .insert(prepared.requested_source, prepared.path.clone());
+                                        self.cached.insert(
+                                            prepared.requested_source,
+                                            prepared.path.clone(),
+                                        );
                                     }
                                     self.cached.insert(
                                         prepared.video.source.as_player_source(),

@@ -1355,10 +1355,7 @@ mod tests {
         for variant in variants {
             assert_eq!(variant.post_id, video.id);
             assert_eq!(variant.codec, "h264");
-            assert_eq!(
-                (variant.width, variant.height),
-                (Some(576), Some(1024))
-            );
+            assert_eq!((variant.width, variant.height), (Some(576), Some(1024)));
             assert_eq!(variant.fps, Some(30));
             assert_eq!(variant.format.as_deref(), Some("mp4"));
             assert_eq!(variant.urls.len(), 3);
@@ -1389,7 +1386,9 @@ mod tests {
         {
             record["PlayAddr"]["Uri"] = json!("changed-unused-media-id");
             record["PlayAddr"]["UrlList"] = json!([
-                format!("https://v19-webapp-prime.tiktok.com/new/{index}.mp4?signature=rotated%2Fvalue"),
+                format!(
+                    "https://v19-webapp-prime.tiktok.com/new/{index}.mp4?signature=rotated%2Fvalue"
+                ),
                 format!("https://v16-webapp-prime.tiktok.com/new/{index}.mp4?signature=other")
             ]);
         }

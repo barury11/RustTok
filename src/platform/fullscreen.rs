@@ -238,9 +238,7 @@ impl Application {
                     .last_seconds
                     .is_some_and(|last| now + 0.02 < last)
             {
-                return Err(fail(
-                    "Pełny ekran zresetował źródło lub pozycję filmu.",
-                ));
+                return Err(fail("Pełny ekran zresetował źródło lub pozycję filmu."));
             }
             self.fullscreen_smoke.last_seconds = Some(now);
             if self.fullscreen_smoke.new_frames_presented
@@ -262,9 +260,7 @@ impl Application {
                         || !has_fullscreen_style(self.hwnd)
                         || current.rect != monitor
                     {
-                        return Err(fail(
-                            "Pełny ekran nie pokrywa rzeczywistego monitora.",
-                        ));
+                        return Err(fail("Pełny ekran nie pokrywa rzeczywistego monitora."));
                     }
                     self.fullscreen_smoke.monitor = Some(monitor);
                     self.key(0x1b, false, false, false)?; // Actual Escape path.
@@ -289,9 +285,7 @@ impl Application {
                     self.resize()?;
                     // SAFETY: Read-only maximized-state query of our live HWND.
                     if !unsafe { IsZoomed(self.hwnd).as_bool() } {
-                        return Err(fail(
-                            "Test nie uzyskał zmaksymalizowanego okna.",
-                        ));
+                        return Err(fail("Test nie uzyskał zmaksymalizowanego okna."));
                     }
                     self.fullscreen_smoke.maximized = Some(WindowedState::capture(self.hwnd)?);
                     self.key(0x7a, false, false, false)?;
