@@ -11,6 +11,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $actions = [Collections.Generic.List[object]]::new()
+$menuScans = [Collections.Generic.List[object]]::new()
+$script:lastMenuScan = ''
 $result = [ordered]@{
     schema_version = 1
     kind = 'native-uia-interactions'
@@ -24,6 +26,7 @@ $result = [ordered]@{
     cache = $null
     thread = $null
     actions = @()
+    menu_discovery = @()
     final_tree = @()
     elapsed_ms = 0
     error = $null
@@ -121,24 +124,51 @@ function Expand-Control($Element) {
 }
 
 function Get-MenuItems {
-    # Native TrackPopupMenu windows are separate desktop children. Restrict all
-    # enumeration to this process and to MenuItem controls; never inspect others.
-    $condition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ProcessIdProperty, $ProcessId)
-    $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-        [System.Windows.Automation.TreeScope]::Children, $condition)
-    if ($windows.Count -gt 16) { throw 'Unexpectedly many RustTok top-level windows.' }
+    # A native #32768 popup need not be a direct child of the UIA desktop.
+    # Discover its real HWND first, with read-only process/thread ownership
+    # checks. Actual expansion and selection still use only UIA patterns.
+    $nativeWindows = [RustTokMenuWindows]::Snapshot([uint32]$ProcessId, $script:process.MainWindowHandle)
+    $popups = [Collections.Generic.List[object]]::new()
+    $found = [Collections.Generic.List[object]]::new()
     $menuCondition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
         [System.Windows.Automation.ControlType]::MenuItem)
-    for ($windowIndex = 0; $windowIndex -lt $windows.Count; $windowIndex++) {
-        $items = $windows[$windowIndex].FindAll(
-            [System.Windows.Automation.TreeScope]::Descendants, $menuCondition)
-        if ($items.Count -gt 100) { throw 'The native settings menu is unexpectedly large.' }
-        for ($index = 0; $index -lt $items.Count; $index++) {
-            if (-not $items[$index].Current.IsOffscreen) { $items[$index] }
+    foreach ($window in $nativeWindows) {
+        if ($window.ClassName -ne '#32768' -or -not $window.Visible) { continue }
+        $popup = [ordered]@{ hwnd = $window.Handle; root = $null; items = @(); error = $null }
+        try {
+            $element = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]::new($window.Handle))
+            $popup.root = Read-Control $element
+            $items = $element.FindAll([System.Windows.Automation.TreeScope]::Subtree, $menuCondition)
+            if ($items.Count -gt 100) { throw 'The native settings menu is unexpectedly large.' }
+            $metadata = [Collections.Generic.List[object]]::new()
+            for ($index = 0; $index -lt $items.Count; $index++) {
+                $metadata.Add((Read-Control $items[$index]))
+                if (-not $items[$index].Current.IsOffscreen) { $found.Add($items[$index]) }
+            }
+            $popup.items = @($metadata.ToArray())
+        } catch [System.Windows.Automation.ElementNotAvailableException] {
+            $popup.error = 'The popup was replaced during read-only discovery.'
+        } catch {
+            $popup.error = $_.Exception.Message
         }
+        $popups.Add($popup)
     }
+    $scan = [ordered]@{
+        method = 'EnumWindows + EnumThreadWindows + UIA FromHandle'
+        native_windows = @($nativeWindows)
+        popups = @($popups.ToArray())
+    }
+    $signature = $scan | ConvertTo-Json -Depth 9 -Compress
+    if ($signature -ne $script:lastMenuScan) {
+        $script:lastMenuScan = $signature
+        $scan['elapsed_ms'] = $watch.ElapsedMilliseconds
+        # Keep the first observations and the latest state, including failure,
+        # without logging every 75-ms lookup of an unchanged popup.
+        if ($menuScans.Count -eq 16) { $menuScans.RemoveAt(15) }
+        $menuScans.Add($scan)
+    }
+    $found.ToArray()
 }
 
 function Wait-Menu([string]$Name) {
@@ -189,6 +219,90 @@ try {
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
     Add-Type -AssemblyName WindowsBase
+    if ($Mode -eq 'Controls') {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public sealed class RustTokMenuWindow {
+    public long Handle;
+    public uint ProcessId;
+    public uint ThreadId;
+    public string ClassName;
+    public bool Visible;
+    public int Left, Top, Right, Bottom;
+    public int EnumerationSources;
+}
+
+public static class RustTokMenuWindows {
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private delegate bool EnumProc(IntPtr hwnd, IntPtr parameter);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(EnumProc callback, IntPtr parameter);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumThreadWindows(uint threadId, EnumProc callback, IntPtr parameter);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetClassNameW(IntPtr hwnd, StringBuilder name, int count);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+
+    public static RustTokMenuWindow[] Snapshot(uint processId, IntPtr owner) {
+        uint ownerProcess;
+        uint thread = GetWindowThreadProcessId(owner, out ownerProcess);
+        if (thread == 0 || ownerProcess != processId)
+            throw new InvalidOperationException("The native owner HWND no longer belongs to RustTok.");
+        var handles = new Dictionary<IntPtr, int>();
+        int source = 1;
+        bool exceeded = false;
+        EnumProc callback = delegate(IntPtr hwnd, IntPtr ignored) {
+            uint candidate;
+            GetWindowThreadProcessId(hwnd, out candidate);
+            if (candidate != processId) return true;
+            int prior;
+            if (handles.TryGetValue(hwnd, out prior)) { handles[hwnd] = prior | source; return true; }
+            if (handles.Count >= 32) { exceeded = true; return false; }
+            handles.Add(hwnd, source);
+            return true;
+        };
+        EnumWindows(callback, IntPtr.Zero);
+        source = 2;
+        EnumThreadWindows(thread, callback, IntPtr.Zero);
+        GC.KeepAlive(callback);
+        if (exceeded) throw new InvalidOperationException("The native window observation exceeded 32 owned windows.");
+        var result = new List<RustTokMenuWindow>();
+        foreach (var pair in handles) {
+            uint candidate;
+            uint candidateThread = GetWindowThreadProcessId(pair.Key, out candidate);
+            if (candidateThread == 0 || candidate != processId) continue;
+            var name = new StringBuilder(256);
+            GetClassNameW(pair.Key, name, name.Capacity);
+            Rect rect;
+            GetWindowRect(pair.Key, out rect);
+            result.Add(new RustTokMenuWindow {
+                Handle = pair.Key.ToInt64(), ProcessId = candidate, ThreadId = candidateThread,
+                ClassName = name.ToString(), Visible = IsWindowVisible(pair.Key),
+                Left = rect.Left, Top = rect.Top, Right = rect.Right, Bottom = rect.Bottom,
+                EnumerationSources = pair.Value
+            });
+        }
+        return result.ToArray();
+    }
+}
+'@
+    }
     $script:process = [Diagnostics.Process]::GetProcessById($ProcessId)
     $script:root = Wait-Observation {
         $script:process.Refresh()
@@ -384,6 +498,7 @@ try {
     $watch.Stop()
     $result.elapsed_ms = [Math]::Round($watch.Elapsed.TotalMilliseconds, 3)
     $result.actions = @($actions.ToArray())
+    $result.menu_discovery = @($menuScans.ToArray())
     $fullReport = [IO.Path]::GetFullPath($Report)
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($fullReport)) | Out-Null
     $temporary = $fullReport + '.tmp-' + $PID
