@@ -205,6 +205,9 @@ enum Icon {
     Message,
     Profile,
     History,
+    Fullscreen,
+    ExitFullscreen,
+    Settings,
 }
 
 struct FrameLatencyHandle(HANDLE);
@@ -836,6 +839,24 @@ impl Renderer {
             self.round(l.refresh, 10.0, PANEL, 1.0);
             self.icon(Icon::Reload, l.refresh.inset(11.0), MUTED);
         }
+        self.icon_button(
+            l.fullscreen,
+            UiAction::ToggleFullscreen,
+            if view.is_fullscreen {
+                Icon::ExitFullscreen
+            } else {
+                Icon::Fullscreen
+            },
+            view.is_fullscreen,
+            view,
+        );
+        self.icon_button(
+            l.settings,
+            UiAction::PlaybackSettings,
+            Icon::Settings,
+            false,
+            view,
+        );
         self.text_button(
             l.capabilities,
             UiAction::ShowCapabilities,
@@ -2158,6 +2179,39 @@ impl Renderer {
             self.line(x + ax * w, y + ay * h, x + bx * w, y + by * h, rgb, 1.7)
         };
         match icon {
+            Icon::Settings => {
+                for (cy, cx) in [(0.18, 0.35), (0.5, 0.67), (0.82, 0.42)] {
+                    line(0.08, cy, cx - 0.1, cy);
+                    line(cx + 0.1, cy, 0.92, cy);
+                    self.outline_round(
+                        Rect::new(
+                            x + (cx - 0.1) * w,
+                            y + (cy - 0.1) * h,
+                            x + (cx + 0.1) * w,
+                            y + (cy + 0.1) * h,
+                        ),
+                        2.0,
+                        rgb,
+                        1.6,
+                    );
+                }
+            }
+            Icon::Fullscreen | Icon::ExitFullscreen => {
+                for (cx, cy, dx, dy) in [
+                    (0.12, 0.12, 1.0, 1.0),
+                    (0.88, 0.12, -1.0, 1.0),
+                    (0.12, 0.88, 1.0, -1.0),
+                    (0.88, 0.88, -1.0, -1.0),
+                ] {
+                    let (cx, cy, dx, dy) = if matches!(icon, Icon::ExitFullscreen) {
+                        (cx + dx * 0.25, cy + dy * 0.25, -dx, -dy)
+                    } else {
+                        (cx, cy, dx, dy)
+                    };
+                    line(cx, cy, cx + dx * 0.25, cy);
+                    line(cx, cy, cx, cy + dy * 0.25);
+                }
+            }
             Icon::History => {
                 self.outline_round(
                     Rect::new(x + w * 0.06, y + h * 0.06, x + w * 0.94, y + h * 0.94),

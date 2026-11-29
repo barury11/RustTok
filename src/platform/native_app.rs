@@ -191,6 +191,9 @@ impl Application {
     }
 
     pub(super) fn browse(&mut self, request: BrowseRequest) -> Result<()> {
+        if self.cache_clear_blocks_sources() {
+            return Ok(());
+        }
         request.url().map_err(|error| fail(error.to_string()))?;
         if matches!(
             request,

@@ -3,13 +3,14 @@
 //! Control requests never cancel a playing transfer. Only selecting another
 //! post, stopping playback or shutdown cancels the separate transfer queue.
 
+use super::worker_cache::{CacheClearAck, CacheClearOutcome, CacheClearTicket, CacheMaintenance};
 use crate::{
     cache::{DEFAULT_CACHE_BYTES, DiskCache, MAX_MEDIA_BYTES},
     media::byte_stream::{ProgressiveWriter, SourceHandle, StartupKind},
     network::{HttpClient, RequestPolicy, check_cancelled, cookies::CookieSession},
     renderer::photos::{BgraFrame, MAX_PHOTO_BYTES, PhotoDecoder},
     tiktok::{
-        ImportError, MediaSource, Video,
+        ImportError, MediaSource, Video, VideoQuality,
         client::{BrowseRequest, BrowseResult, PostMetadata},
     },
 };
@@ -50,12 +51,14 @@ enum TransferTask {
         video: Video,
         protected: Vec<PathBuf>,
         streaming: bool,
+        quality: VideoQuality,
     },
     PhotoAudio {
         video: Video,
         music_url: String,
         protected: Vec<PathBuf>,
     },
+    ClearCache(CacheClearTicket),
 }
 struct Job<T> {
     generation: u64,
@@ -64,6 +67,7 @@ struct Job<T> {
 }
 struct Queue<T> {
     pending: Option<Job<T>>,
+    maintenance: Option<Job<T>>,
     stop: bool,
 }
 struct Shared<T> {
@@ -76,6 +80,7 @@ impl<T> Shared<T> {
         Self {
             queue: Mutex::new(Queue {
                 pending: None,
+                maintenance: None,
                 stop: false,
             }),
             ready: Condvar::new(),
@@ -84,19 +89,30 @@ impl<T> Shared<T> {
 
     fn next(&self) -> Option<Job<T>> {
         let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-        while queue.pending.is_none() && !queue.stop {
+        while queue.pending.is_none() && queue.maintenance.is_none() && !queue.stop {
             queue = self.ready.wait(queue).unwrap_or_else(|e| e.into_inner());
         }
         if queue.stop {
             None
         } else {
-            queue.pending.take()
+            queue.maintenance.take().or_else(|| queue.pending.take())
         }
     }
 
     fn submit(&self, job: Job<T>) {
         self.queue.lock().unwrap_or_else(|e| e.into_inner()).pending = Some(job);
         self.ready.notify_one();
+    }
+
+    fn submit_maintenance(&self, job: Job<T>) -> bool {
+        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        if queue.stop || queue.maintenance.is_some() {
+            return false;
+        }
+        queue.maintenance = Some(job);
+        drop(queue);
+        self.ready.notify_one();
+        true
     }
 
     fn clear(&self) {
@@ -107,6 +123,7 @@ impl<T> Shared<T> {
         let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
         queue.stop = true;
         queue.pending = None;
+        queue.maintenance = None;
         drop(queue);
         self.ready.notify_one();
     }
@@ -146,6 +163,13 @@ pub enum WorkerEvent {
         generation: u64,
         requested_post: String,
         result: Result<PathBuf, String>,
+    },
+    CacheClearReady {
+        request_id: u64,
+    },
+    CacheCleared {
+        request_id: u64,
+        outcome: CacheClearOutcome,
     },
 }
 
@@ -408,7 +432,24 @@ fn with_one_metadata_refresh<T>(
     }
 }
 
-fn media_candidates(video: &Video, metadata: Option<&PostMetadata>) -> Vec<String> {
+fn media_candidates(
+    video: &Video,
+    metadata: Option<&PostMetadata>,
+    quality: &VideoQuality,
+) -> Result<Vec<String>, ImportError> {
+    if let Some(variant) = quality.selected_variant(
+        &video.id,
+        metadata.map_or(&[], |metadata| &metadata.media_variants),
+    )? {
+        // Mirrors are interchangeable only within this exact published
+        // encoding. Do not append the previous source or Auto fallbacks.
+        return Ok(variant
+            .urls
+            .iter()
+            .take(MAX_SOURCE_ATTEMPTS)
+            .cloned()
+            .collect());
+    }
     let mut candidates = metadata
         .map(|metadata| metadata.media_candidates.clone())
         .unwrap_or_default();
@@ -418,7 +459,20 @@ fn media_candidates(video: &Video, metadata: Option<&PostMetadata>) -> Vec<Strin
         candidates.insert(0, source.clone());
     }
     candidates.truncate(MAX_SOURCE_ATTEMPTS);
-    candidates
+    Ok(candidates)
+}
+
+fn cached_requested_source(
+    cache: &mut DiskCache,
+    source: &str,
+    quality: &VideoQuality,
+) -> Option<PathBuf> {
+    // Before metadata selection, the previous source cannot establish that it
+    // is the user's newly chosen encoding. Exact-quality lookup occurs only
+    // inside TransferContext::candidates, after filtering its published group.
+    (*quality == VideoQuality::Auto)
+        .then(|| cache.lookup(source))
+        .flatten()
 }
 
 /// The path is owned by either SourceHandle or this file guard, never both.
@@ -587,6 +641,7 @@ struct TransferContext<'a> {
     requested_source: &'a str,
     started: &'a Cell<bool>,
     streaming: bool,
+    quality: &'a VideoQuality,
 }
 
 impl TransferContext<'_> {
@@ -596,7 +651,7 @@ impl TransferContext<'_> {
         metadata: Option<&PostMetadata>,
         referrer: Option<&Url>,
     ) -> Result<TransferOutcome, DownloadFailure> {
-        try_media_candidates(media_candidates(video, metadata), |address| {
+        try_media_candidates(media_candidates(video, metadata, self.quality)?, |address| {
             check_cancelled(self.cancel)?;
             let url = crate::tiktok::validate_media_url(&address)?;
             if let Some(path) = self.cache.lookup(&address) {
@@ -679,6 +734,7 @@ fn prepare_video(
     generation: u64,
     started: &Cell<bool>,
     streaming: bool,
+    quality: &VideoQuality,
 ) -> Result<Option<PreparedVideo>, ImportError> {
     check_cancelled(cancel)?;
     let requested_source = match &video.source {
@@ -689,7 +745,7 @@ fn prepare_video(
             ));
         }
     };
-    if let Some(path) = cache.lookup(&requested_source) {
+    if let Some(path) = cached_requested_source(cache, &requested_source, quality) {
         return Ok(Some(PreparedVideo {
             video,
             requested_source,
@@ -721,6 +777,7 @@ fn prepare_video(
         requested_source: &requested_source,
         started,
         streaming,
+        quality,
     };
     let first = context.candidates(&video, metadata.as_ref(), referrer.as_ref());
     let outcome = with_one_metadata_refresh(
@@ -972,6 +1029,7 @@ pub struct IoWorker {
     transfer_thread: Option<JoinHandle<()>>,
     active_cancel: Arc<AtomicBool>,
     stream_cancel: Arc<AtomicBool>,
+    cache_maintenance: CacheMaintenance,
     pub events: Receiver<WorkerEvent>,
     generation: u64,
 }
@@ -1001,6 +1059,7 @@ impl IoWorker {
                             video,
                             protected,
                             streaming,
+                            quality,
                         } => {
                             let started = Cell::new(false);
                             let result = (|| {
@@ -1021,6 +1080,7 @@ impl IoWorker {
                                     job.generation,
                                     &started,
                                     streaming,
+                                    &quality,
                                 )
                             })();
                             if started.get() {
@@ -1073,6 +1133,17 @@ impl IoWorker {
                                 generation: job.generation,
                                 requested_post,
                                 result,
+                            }
+                        }
+                        TransferTask::ClearCache(ticket) => {
+                            let request_id = ticket.id();
+                            let outcome = ticket.execute(cache.as_mut(), |request_id| {
+                                transfer_sink
+                                    .send(&job.cancel, WorkerEvent::CacheClearReady { request_id })
+                            });
+                            WorkerEvent::CacheCleared {
+                                request_id,
+                                outcome,
                             }
                         }
                     };
@@ -1196,6 +1267,7 @@ impl IoWorker {
             transfer_thread: Some(transfer_thread),
             active_cancel: Arc::new(AtomicBool::new(false)),
             stream_cancel: Arc::new(AtomicBool::new(false)),
+            cache_maintenance: CacheMaintenance::new(),
             events,
             generation: 0,
         })
@@ -1245,12 +1317,53 @@ impl IoWorker {
         generation
     }
     pub fn prepare(&mut self, video: Video, protected: Vec<PathBuf>) -> u64 {
-        self.submit_transfer(video, protected, true)
+        self.prepare_with_quality(video, protected, VideoQuality::Auto)
     }
     pub fn prepare_cached(&mut self, video: Video, protected: Vec<PathBuf>) -> u64 {
-        self.submit_transfer(video, protected, false)
+        self.prepare_cached_with_quality(video, protected, VideoQuality::Auto)
     }
-    fn submit_transfer(&mut self, video: Video, protected: Vec<PathBuf>, streaming: bool) -> u64 {
+    pub fn prepare_with_quality(
+        &mut self,
+        video: Video,
+        protected: Vec<PathBuf>,
+        quality: VideoQuality,
+    ) -> u64 {
+        self.submit_transfer(video, protected, true, quality)
+    }
+    pub fn prepare_cached_with_quality(
+        &mut self,
+        video: Video,
+        protected: Vec<PathBuf>,
+        quality: VideoQuality,
+    ) -> u64 {
+        self.submit_transfer(video, protected, false, quality)
+    }
+    /// Queues maintenance independently of playback and its cancellation flag.
+    /// Fresh source pins are supplied only after CacheClearReady is received.
+    pub fn request_cache_clear(&self) -> Option<u64> {
+        let ticket = self.cache_maintenance.request()?;
+        let request_id = ticket.id();
+        self.transfers
+            .submit_maintenance(Job {
+                generation: request_id,
+                task: TransferTask::ClearCache(ticket),
+                cancel: Arc::new(AtomicBool::new(false)),
+            })
+            .then_some(request_id)
+    }
+    pub fn acknowledge_cache_clear(&self, request_id: u64, ack: CacheClearAck) -> bool {
+        self.cache_maintenance.acknowledge(request_id, ack)
+    }
+    pub fn cancel_cache_clear(&self, request_id: u64) -> bool {
+        self.cache_maintenance.cancel(request_id)
+    }
+    fn submit_transfer(
+        &mut self,
+        video: Video,
+        protected: Vec<PathBuf>,
+        streaming: bool,
+        quality: VideoQuality,
+    ) -> u64 {
         self.cancel();
         self.cancel_stream();
         self.stream_cancel = Arc::new(AtomicBool::new(false));
@@ -1261,6 +1374,7 @@ impl IoWorker {
                 video,
                 protected,
                 streaming,
+                quality,
             },
             cancel: Arc::clone(&self.stream_cancel),
         });
@@ -1278,6 +1392,7 @@ impl IoWorker {
 
 impl Drop for IoWorker {
     fn drop(&mut self) {
+        self.cache_maintenance.shutdown();
         self.cancel();
         self.cancel_stream();
         self.shared.stop();
@@ -1417,8 +1532,236 @@ mod tests {
             transfer_thread: None,
             active_cancel: Arc::new(AtomicBool::new(false)),
             stream_cancel: Arc::new(AtomicBool::new(false)),
+            cache_maintenance: CacheMaintenance::new(),
             events,
             generation: 0,
+        }
+    }
+
+    fn quality_post() -> (Video, PostMetadata) {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/video/observed-h264-variants.json"
+        ))
+        .unwrap();
+        let document = serde_json::json!({
+            "__DEFAULT_SCOPE__": {
+                "webapp.video-detail": {"statusCode":0,"itemInfo":{"itemStruct":fixture["post"]}}
+            }
+        });
+        let original = "https://www.tiktok.com/@scout2015/video/6718335390845095173";
+        let mut page = crate::tiktok::parse_response(
+            &serde_json::to_vec(&document).unwrap(),
+            &Url::parse(original).unwrap(),
+            &BrowseRequest::Video(original.into()),
+        )
+        .unwrap();
+        let video = page.videos.remove(0);
+        let metadata = page.metadata.remove(&video.id).unwrap();
+        (video, metadata)
+    }
+
+    #[test]
+    fn explicit_quality_uses_only_its_mirrors_and_keeps_the_requested_post() {
+        let (video, metadata) = quality_post();
+        let selected = &metadata.media_variants[2];
+        let choice = VideoQuality::Variant(selected.key.clone());
+        let candidates = media_candidates(&video, Some(&metadata), &choice).unwrap();
+        assert_eq!(candidates, selected.urls);
+        assert!(!candidates.contains(&video.source.as_player_source()));
+        let mut another_post = video.clone();
+        another_post.id = "6718335390845095174".into();
+        assert!(media_candidates(&another_post, Some(&metadata), &choice).is_err());
+
+        let mut worker = queued_worker();
+        let initial = worker.prepare(video.clone(), Vec::new());
+        let initial_cancel = Arc::clone(&worker.stream_cancel);
+        let next = worker.prepare_with_quality(video.clone(), Vec::new(), choice.clone());
+        assert_ne!(initial, next);
+        assert!(initial_cancel.load(Ordering::Acquire));
+        {
+            let queue = worker.transfers.queue.lock().unwrap();
+            assert!(matches!(&queue.pending.as_ref().unwrap().task,
+                TransferTask::Video { video: actual, quality, streaming: true, .. }
+                    if actual.original_url == video.original_url && quality == &choice));
+        }
+        worker.prepare_cached_with_quality(video, Vec::new(), choice.clone());
+        assert!(matches!(&worker.transfers.queue.lock().unwrap().pending.as_ref().unwrap().task,
+            TransferTask::Video { quality, streaming: false, .. } if quality == &choice));
+    }
+
+    #[test]
+    fn explicit_quality_never_reuses_the_previous_quality_cache_entry() {
+        let (video, metadata) = quality_post();
+        let number = SPOOL_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "rusttok-quality-cache-{}-{number}",
+            std::process::id()
+        ));
+        let mut cache = DiskCache::new(root.clone(), 1024).unwrap();
+        let lower = video.source.as_player_source();
+        let higher = metadata.media_variants[2].urls[0].clone();
+        let mut store = |url: &str| {
+            cache
+                .store_bounded_with(url, &[], 128, |file, _| {
+                    let bytes = b"synthetic-media-for-cache-selection";
+                    file.write_all(bytes)?;
+                    Ok(bytes.len() as u64)
+                })
+                .unwrap()
+        };
+        let lower_path = store(&lower);
+        let higher_path = store(&higher);
+        assert_ne!(lower_path, higher_path);
+        assert_eq!(
+            cached_requested_source(&mut cache, &lower, &VideoQuality::Auto),
+            Some(lower_path.clone())
+        );
+        let choice = VideoQuality::Variant(metadata.media_variants[2].key.clone());
+        assert!(cached_requested_source(&mut cache, &lower, &choice).is_none());
+        let selected_path = media_candidates(&video, Some(&metadata), &choice)
+            .unwrap()
+            .iter()
+            .find_map(|url| cache.lookup(url));
+        assert_eq!(selected_path, Some(higher_path));
+        assert_eq!(cache.lookup(&lower), Some(lower_path));
+        drop(cache);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn explicit_quality_refresh_rotates_only_selected_mirrors_or_returns_missing() {
+        let (video, metadata) = quality_post();
+        let choice = VideoQuality::Variant(metadata.media_variants[1].key.clone());
+        let attempts = Cell::new(0);
+        let refreshes = Cell::new(0);
+        let first = try_media_candidates(
+            media_candidates(&video, Some(&metadata), &choice).unwrap(),
+            |_| -> Result<String, DownloadFailure> {
+                attempts.set(attempts.get() + 1);
+                Err(DownloadFailure::candidate(ImportError::Network(
+                    "Synthetic loss".into(),
+                )))
+            },
+        );
+        let mut refreshed = metadata.clone();
+        refreshed.media_variants[1].urls =
+            vec!["https://v16.tiktokcdn.com/refreshed-selected.mp4?signature=rotated".into()];
+        let result = with_one_metadata_refresh(first, true, || {
+            refreshes.set(refreshes.get() + 1);
+            try_media_candidates(
+                media_candidates(&video, Some(&refreshed), &choice)?,
+                Ok::<_, DownloadFailure>,
+            )
+            .map_err(|failure| failure.error)
+        })
+        .unwrap();
+        assert_eq!(
+            attempts.get(),
+            3,
+            "only the selected quality's three mirrors"
+        );
+        assert_eq!(refreshes.get(), 1);
+        assert_eq!(result, refreshed.media_variants[1].urls[0]);
+
+        refreshed.media_variants.remove(1);
+        let attempts_after_refresh = Cell::new(0);
+        let missing = with_one_metadata_refresh(
+            Err(DownloadFailure::candidate(ImportError::Network(
+                "Synthetic loss".into(),
+            ))),
+            true,
+            || {
+                try_media_candidates(
+                    media_candidates(&video, Some(&refreshed), &choice)?,
+                    |_| {
+                        attempts_after_refresh.set(attempts_after_refresh.get() + 1);
+                        Ok(())
+                    },
+                )
+                .map_err(|failure| failure.error)
+            },
+        );
+        assert!(matches!(missing, Err(ImportError::Unavailable(_))));
+        assert_eq!(attempts_after_refresh.get(), 0, "no silent Auto fallback");
+    }
+
+    #[test]
+    fn explicit_quality_refusals_stop_before_other_mirrors_or_refresh() {
+        let (video, metadata) = quality_post();
+        let choice = VideoQuality::Variant(metadata.media_variants[1].key.clone());
+        for error in [
+            ImportError::AccessDenied { status: 401 },
+            ImportError::AccessDenied { status: 403 },
+            ImportError::VerificationRequired,
+        ] {
+            let mut refusal = Some(error);
+            let attempts = Cell::new(0);
+            let refreshes = Cell::new(0);
+            let first = try_media_candidates(
+                media_candidates(&video, Some(&metadata), &choice).unwrap(),
+                |_| {
+                    attempts.set(attempts.get() + 1);
+                    match refusal.take() {
+                        Some(error) => Err(DownloadFailure::candidate(error)),
+                        None => Ok(()),
+                    }
+                },
+            );
+            let result = with_one_metadata_refresh(first, true, || {
+                refreshes.set(refreshes.get() + 1);
+                Ok(())
+            });
+            assert!(result.as_ref().is_err_and(stops_media_attempts));
+            assert_eq!(attempts.get(), 1);
+            assert_eq!(refreshes.get(), 0);
+        }
+    }
+
+    #[test]
+    fn cache_maintenance_has_its_own_slot_and_never_cancels_pending_playback() {
+        let mut worker = queued_worker();
+        let generation = worker.prepare(video(1), Vec::new());
+        let video_cancel = Arc::clone(&worker.stream_cancel);
+        let request = worker.request_cache_clear().unwrap();
+        assert!(
+            worker.request_cache_clear().is_none(),
+            "one maintenance slot"
+        );
+        assert!(!video_cancel.load(Ordering::Acquire));
+        worker.browse(BrowseRequest::Comments {
+            video_id: "1".into(),
+        });
+        assert!(!video_cancel.load(Ordering::Acquire));
+        let maintenance = worker.transfers.next().unwrap();
+        assert!(!maintenance.cancel.load(Ordering::Acquire));
+        match maintenance.task {
+            TransferTask::ClearCache(ticket) => {
+                assert_eq!(ticket.id(), request);
+                assert!(matches!(
+                    ticket.execute(None, |_| false),
+                    CacheClearOutcome::Failed(_)
+                ));
+            }
+            _ => panic!("maintenance is separate from the pending video"),
+        }
+        let playing = worker.transfers.next().unwrap();
+        assert_eq!(playing.generation, generation);
+        assert!(!playing.cancel.load(Ordering::Acquire));
+
+        let request = worker.request_cache_clear().unwrap();
+        worker.cancel_stream();
+        assert!(video_cancel.load(Ordering::Acquire));
+        assert!(worker.cancel_cache_clear(request));
+        let maintenance = worker.transfers.next().unwrap();
+        assert!(!maintenance.cancel.load(Ordering::Acquire));
+        match maintenance.task {
+            TransferTask::ClearCache(ticket) => {
+                assert!(matches!(
+                    ticket.execute(None, |_| false),
+                    CacheClearOutcome::Cancelled
+                ));
+            }
+            _ => panic!("cancel_stream preserves the maintenance slot"),
         }
     }
 

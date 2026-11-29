@@ -4,11 +4,14 @@
 pub mod accessibility;
 mod account_dialog;
 mod dialogs;
+mod fullscreen;
 mod history;
 mod native_app;
+mod playback_settings;
 mod session_writer;
 pub(crate) mod storage;
 mod worker;
+mod worker_cache;
 
 use std::{
     cell::RefCell,
@@ -56,7 +59,7 @@ use crate::{
     media::{MEDIA_EVENT_MESSAGE, MediaFoundationGuard, MediaPlayer, byte_stream::SourceHandle},
     network::cookies::CookieSession,
     renderer::Renderer,
-    tiktok::{MediaSource, client::BrowseRequest},
+    tiktok::{MediaSource, VideoQuality, client::BrowseRequest},
     ui::{Layout, NativePanel, NativeSection, PhotoView, UiAction, UiEntry, UiSnapshot},
 };
 use accessibility::{ACCESSIBILITY_ACTION_MESSAGE, ACCESSIBILITY_FOCUS_MESSAGE, AccessibleWindow};
@@ -77,6 +80,7 @@ fn fail(message: impl AsRef<str>) -> Error {
 enum Event {
     Paint,
     Resize,
+    DisplayChanged,
     Key {
         key: u32,
         ctrl: bool,
@@ -168,23 +172,36 @@ unsafe extern "system" fn window_proc(
                 }
                 WM_DPICHANGED => {
                     let proposed = &*(lparam.0 as *const RECT);
-                    let _ = SetWindowPos(
-                        hwnd,
-                        None,
-                        proposed.left,
-                        proposed.top,
-                        proposed.right - proposed.left,
-                        proposed.bottom - proposed.top,
-                        SWP_NOACTIVATE | SWP_NOZORDER,
-                    );
+                    if fullscreen::has_fullscreen_style(hwnd) {
+                        let _ = fullscreen::fit_to_monitor(hwnd, Some(proposed));
+                    } else {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            None,
+                            proposed.left,
+                            proposed.top,
+                            proposed.right - proposed.left,
+                            proposed.bottom - proposed.top,
+                            SWP_NOACTIVATE | SWP_NOZORDER,
+                        );
+                    }
                     events.push(Event::Resize);
+                    return LRESULT(0);
+                }
+                WM_DISPLAYCHANGE => {
+                    events.push(Event::DisplayChanged);
                     return LRESULT(0);
                 }
                 WM_GETMINMAXINFO => {
                     let info = &mut *(lparam.0 as *mut MINMAXINFO);
-                    let dpi = GetDpiForWindow(hwnd).max(96) as i32;
-                    info.ptMinTrackSize.x = 760 * dpi / 96;
-                    info.ptMinTrackSize.y = 560 * dpi / 96;
+                    if fullscreen::has_fullscreen_style(hwnd) {
+                        info.ptMinTrackSize.x = 1;
+                        info.ptMinTrackSize.y = 1;
+                    } else {
+                        let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+                        info.ptMinTrackSize.x = 760 * dpi / 96;
+                        info.ptMinTrackSize.y = 560 * dpi / 96;
+                    }
                     return LRESULT(0);
                 }
                 WM_KEYDOWN => {
@@ -556,6 +573,13 @@ struct Application {
     session_writer: SessionWriter,
     session_save_generation: u64,
     history: history::HistoryRuntime,
+    fullscreen: Option<fullscreen::WindowedState>,
+    fullscreen_smoke: fullscreen::SmokeState,
+    media_load_count: u64,
+    selected_quality: VideoQuality,
+    quality_post_key: Option<String>,
+    quality_smoke: playback_settings::QualitySmoke,
+    cache_clear: playback_settings::CacheClearState,
     cookies: CookieSession,
     player: MediaPlayer,
     renderer: Renderer,
@@ -590,6 +614,9 @@ struct Application {
     active_stream: Option<SourceHandle>,
     stream_fallback_used: bool,
     first_frame_stream_bytes: Option<(u64, u64, bool)>,
+    first_frame_media_source_kind: Option<&'static str>,
+    first_frame_video_id: Option<String>,
+    first_frame_stream_fallback_used: Option<bool>,
     photo_fingerprint: Option<u64>,
     photo_presented: Vec<(usize, u64)>,
     native_data: native_app::NativeData,
@@ -650,6 +677,13 @@ impl Application {
             session_writer,
             session_save_generation: 0,
             history: history::HistoryRuntime::default(),
+            fullscreen: None,
+            fullscreen_smoke: fullscreen::SmokeState::default(),
+            media_load_count: 0,
+            selected_quality: VideoQuality::Auto,
+            quality_post_key: None,
+            quality_smoke: playback_settings::QualitySmoke::default(),
+            cache_clear: playback_settings::CacheClearState::default(),
             cookies,
             player,
             renderer,
@@ -684,6 +718,9 @@ impl Application {
             active_stream: None,
             stream_fallback_used: false,
             first_frame_stream_bytes: None,
+            first_frame_media_source_kind: None,
+            first_frame_video_id: None,
+            first_frame_stream_fallback_used: None,
             photo_fingerprint: None,
             photo_presented: Vec::new(),
             native_data: native_app::NativeData::default(),
@@ -803,7 +840,7 @@ impl Application {
     }
 
     fn import(&mut self, inputs: Vec<String>) {
-        if inputs.is_empty() {
+        if inputs.is_empty() || self.cache_clear_blocks_sources() {
             return;
         }
         if inputs.len() == 1 && crate::tiktok::validate_tiktok_url(inputs[0].trim()).is_ok() {
@@ -841,6 +878,8 @@ impl Application {
     fn reset_media(&mut self) -> Result<()> {
         self.remember_history_progress(true)?;
         self.history.reset_selection();
+        self.fullscreen_smoke.new_frame_ready = false;
+        self.quality_smoke.new_frame_ready = false;
         self.native_data.reply_thread = None;
         if self.active_source {
             self.player.pause()?;
@@ -873,6 +912,9 @@ impl Application {
     }
 
     fn request_photo(&mut self, index: usize) {
+        if self.cache_clear_blocks_sources() {
+            return;
+        }
         let Some(video) = self.state.current().cloned() else {
             return;
         };
@@ -933,7 +975,7 @@ impl Application {
         let Some(path) = &self.options.report else {
             return Ok(());
         };
-        let report = serde_json::json!({
+        let mut report = serde_json::json!({
             "schema_version": 1,
             "passed": false,
             "kind": if self.options.smoke_ui { "ui" } else if self.options.smoke_photo { "native_photo" } else if self.options.smoke_native { "native_tiktok" } else if self.options.smoke_resume { "local_resume" } else { "playback" },
@@ -969,6 +1011,20 @@ impl Application {
             "media_state": self.player.diagnostic_state(),
             "media_error": self.player.error_description(),
         });
+        if let (serde_json::Value::Object(report), serde_json::Value::Object(fields)) = (
+            &mut report,
+            self.fullscreen_smoke
+                .report(self.hwnd, self.media_load_count),
+        ) {
+            report.extend(fields);
+        }
+        if let (serde_json::Value::Object(report), serde_json::Value::Object(fields)) = (
+            &mut report,
+            self.quality_smoke
+                .report(self.media_load_count, self.history.resumed_target),
+        ) {
+            report.extend(fields);
+        }
         save_smoke_report(path, &report)
     }
 
@@ -1023,7 +1079,8 @@ impl Application {
     }
 
     fn fallback_to_cached_video(&mut self) -> Result<bool> {
-        if self.stream_fallback_used
+        if self.cache_clear.blocking_sources
+            || self.stream_fallback_used
             || self
                 .active_stream
                 .as_ref()
@@ -1050,10 +1107,11 @@ impl Application {
         self.active_source = false;
         self.view.has_video = false;
         self.view.is_loading = true;
-        self.play_generation = Some(
-            self.worker
-                .prepare_cached(video, self.active_cached_path.iter().cloned().collect()),
-        );
+        self.play_generation = Some(self.worker.prepare_cached_with_quality(
+            video,
+            self.active_cached_path.iter().cloned().collect(),
+            self.selected_quality.clone(),
+        ));
         self.view.status = "Próba odtworzenia po pełnym pobraniu pliku…".into();
         self.view_dirty = true;
         self.dirty = true;
@@ -1062,10 +1120,22 @@ impl Application {
     }
 
     fn select(&mut self, index: usize) -> Result<()> {
+        self.select_internal(index, false)
+    }
+
+    fn select_internal(&mut self, index: usize, force_prepare: bool) -> Result<()> {
+        if self.cache_clear_blocks_sources() {
+            return Ok(());
+        }
         self.cancel_slider_drag();
         let Some(video) = self.state.session.videos.get(index).cloned() else {
             return Ok(());
         };
+        let post_key = crate::app::video_key(&video);
+        if self.quality_post_key.as_deref() != Some(post_key.as_str()) {
+            self.selected_quality = VideoQuality::Auto;
+            self.quality_post_key = Some(post_key);
+        }
         let protected: Vec<_> = self.active_cached_path.iter().cloned().collect();
         self.worker.cancel();
         self.reset_media()?;
@@ -1083,7 +1153,9 @@ impl Application {
         let mut source = video.source.as_player_source();
         self.active_source = false;
         let mut from_cache = false;
-        if let MediaSource::Https(url) = &video.source
+        if !force_prepare
+            && self.cached_source_matches_quality(&video)
+            && let MediaSource::Https(url) = &video.source
             && let Some(path) = self.cached.get(url).filter(|p| p.is_file())
         {
             source = MediaSource::Local(path.clone()).as_player_source();
@@ -1114,7 +1186,12 @@ impl Application {
                 .as_deref()
                 .is_some_and(|url| crate::tiktok::validate_tiktok_url(url).is_ok())
         {
-            self.play_generation = Some(self.worker.prepare(video, protected));
+            self.play_generation = Some(if self.selected_quality == VideoQuality::Auto {
+                self.worker.prepare(video, protected)
+            } else {
+                self.worker
+                    .prepare_with_quality(video, protected, self.selected_quality.clone())
+            });
             self.view.status = "Pobieranie strumienia w natywnej sesji HTTPS…".into();
             self.update_timer();
             return Ok(());
@@ -1122,6 +1199,7 @@ impl Application {
         if !from_cache {
             self.active_cached_path = None;
         }
+        self.media_load_count = self.media_load_count.saturating_add(1);
         self.player.load(&source)?;
         self.active_source = true;
         self.wants_play = true;
@@ -1148,6 +1226,7 @@ impl Application {
             || self.browse_generation.is_some()
             || self.play_generation.is_some()
             || self.options.smoke
+            || self.cache_clear.request_id.is_some()
         {
             return;
         }
@@ -1167,6 +1246,7 @@ impl Application {
     }
 
     fn refresh_view(&mut self) {
+        self.refresh_quality_label();
         let previous_reply_focus = match self.view.focused {
             Some(UiAction::OpenReplies(row)) => self
                 .view
@@ -1353,10 +1433,15 @@ impl Application {
     }
 
     fn action(&mut self, action: UiAction) -> Result<()> {
+        if playback_settings::changes_source(action) && self.cache_clear_blocks_sources() {
+            return Ok(());
+        }
         if !matches!(action, UiAction::Seek(_) | UiAction::Volume(_)) {
             self.cancel_slider_drag();
         }
         match action {
+            UiAction::ToggleFullscreen => self.toggle_fullscreen()?,
+            UiAction::PlaybackSettings => self.playback_settings()?,
             UiAction::Account => {
                 if self.options.smoke {
                     return Ok(());
@@ -1732,7 +1817,7 @@ impl Application {
                     MessageBoxW(
                         Some(self.hwnd),
                         w!(
-                            "Ctrl+T — publiczne posty TikToka\nCtrl+F — szukaj w bibliotece\nCtrl+Shift+F — szukaj na TikToku\nCtrl+H — lokalna historia\nDelete — usuń wpis biblioteki (plik pozostaje)\nCtrl+O — otwórz pliki / playlistę JSON\nCtrl+L — importuj link\nCtrl+V — importuj link ze schowka\nF5 — odśwież bieżący widok\nSpacja / K — odtwarzaj lub pauza\n↑ / ↓ — poprzedni / następny post\n← / → — zdjęcia karuzeli lub przewinięcie filmu o 5 sekund\nM — wyciszenie\nR — prędkość: 0,5× / 1× / 1,5× / 2×\nB — lokalna zakładka\n+ / − — głośność\nTab / Shift+Tab — zmiana kontrolki\nEnter — aktywuj kontrolkę\nEsc — anuluj pobieranie\n\nCały interfejs jest natywny. Logowanie QR znajduje się w oknie Konto; odpowiedź serwisu określa jego dostępność. Aktualny zakres funkcji znajduje się w panelu Możliwości."
+                            "Ctrl+T — publiczne posty TikToka\nCtrl+F — szukaj w bibliotece\nCtrl+Shift+F — szukaj na TikToku\nCtrl+H — lokalna historia\nDelete — usuń wpis biblioteki (plik pozostaje)\nCtrl+O — otwórz pliki / playlistę JSON\nCtrl+L — importuj link\nCtrl+V — importuj link ze schowka\nF5 — odśwież bieżący widok\nSpacja / K — odtwarzaj lub pauza\n↑ / ↓ — poprzedni / następny post\n← / → — zdjęcia karuzeli lub przewinięcie filmu o 5 sekund\nM — wyciszenie\nR — prędkość: 0,5× / 1× / 1,5× / 2×\nF11 — pełny ekran / powrót do okna\nCtrl+, — jakość wideo i cache\nB — lokalna zakładka\n+ / − — głośność\nTab / Shift+Tab — zmiana kontrolki\nEnter — aktywuj kontrolkę\nEsc — opuść pełny ekran; w oknie anuluj pobieranie\n\nCały interfejs jest natywny. Logowanie QR znajduje się w oknie Konto; odpowiedź serwisu określa jego dostępność. Aktualny zakres funkcji znajduje się w panelu Możliwości."
                         ),
                         w!("Skróty i możliwości — RustTok"),
                         MB_OK | MB_ICONINFORMATION,
@@ -1762,6 +1847,7 @@ impl Application {
                     UiAction::SearchLibrary
                 })?,
                 0x48 => self.action(UiAction::ShowHistory)?,
+                0xbc => self.action(UiAction::PlaybackSettings)?,
                 0x54 => self.action(UiAction::Discover)?,
                 0x4c => self.action(UiAction::ImportUrl)?,
                 0x56 => {
@@ -1838,7 +1924,17 @@ impl Application {
             0xbd | 0x6d => self.action(UiAction::Volume(self.state.session.volume - 0.05))?,
             0x70 if !repeated => self.action(UiAction::ShowHelp)?,
             0x74 if !repeated => self.action(UiAction::RefreshFeed)?,
-            0x1b => {
+            0x7a if !repeated => self.action(UiAction::ToggleFullscreen)?,
+            0x1b if !repeated && self.fullscreen.is_some() => {
+                self.action(UiAction::ToggleFullscreen)?
+            }
+            0x1b if !repeated => {
+                if let Some(id) = self.cache_clear.request_id {
+                    self.worker.cancel_cache_clear(id);
+                    self.view.status = "Anulowanie czyszczenia cache…".into();
+                    self.dirty = true;
+                    return Ok(());
+                }
                 let cancelling_command = self.import_generation.is_some()
                     || self.browse_generation.is_some()
                     || self.photo_generation.is_some();
@@ -1896,6 +1992,12 @@ impl Application {
         match event {
             Event::Paint => self.dirty = true,
             Event::Resize => self.resize()?,
+            Event::DisplayChanged => {
+                if self.fullscreen.is_some() {
+                    fullscreen::fit_to_monitor(self.hwnd, None)?;
+                }
+                self.resize()?;
+            }
             Event::Key {
                 key,
                 ctrl,
@@ -2075,6 +2177,13 @@ impl Application {
             Event::Worker => {
                 while let Ok(event) = self.worker.events.try_recv() {
                     match event {
+                        WorkerEvent::CacheClearReady { request_id } => {
+                            self.cache_clear_ready(request_id)
+                        }
+                        WorkerEvent::CacheCleared {
+                            request_id,
+                            outcome,
+                        } => self.cache_cleared(request_id, outcome),
                         WorkerEvent::Imported { generation, result }
                             if self.import_generation == Some(generation) =>
                         {
@@ -2248,6 +2357,7 @@ impl Application {
                             }
                             let loaded = result.and_then(|path| {
                                 self.smoke_stage = "photo_audio_set_source";
+                                self.media_load_count = self.media_load_count.saturating_add(1);
                                 self.player
                                     .load(&MediaSource::Local(path.clone()).as_player_source())
                                     .map_err(|error| error.to_string())?;
@@ -2308,6 +2418,7 @@ impl Application {
                             }
                             self.streaming_generation = Some(generation);
                             self.active_stream = Some(source.clone());
+                            self.media_load_count = self.media_load_count.saturating_add(1);
                             if let Err(error) = self.player.load_stream(source) {
                                 if !self.fallback_to_cached_video()? {
                                     return Err(error);
@@ -2371,13 +2482,17 @@ impl Application {
                                             .metadata
                                             .insert(prepared.video.id.clone(), metadata);
                                     }
-                                    self.cached
-                                        .insert(prepared.requested_source, prepared.path.clone());
+                                    if !current || self.selected_quality == VideoQuality::Auto {
+                                        self.cached
+                                            .insert(prepared.requested_source, prepared.path.clone());
+                                    }
                                     self.cached.insert(
                                         prepared.video.source.as_player_source(),
                                         prepared.path.clone(),
                                     );
                                     if current {
+                                        self.media_load_count =
+                                            self.media_load_count.saturating_add(1);
                                         self.player.load(
                                             &MediaSource::Local(prepared.path.clone())
                                                 .as_player_source(),
@@ -2439,6 +2554,12 @@ impl Application {
                 {
                     match self.player.poll_frame() {
                         Ok(true) => {
+                            if self.options.smoke_resume {
+                                self.fullscreen_smoke.new_frame_ready = true;
+                            }
+                            if self.options.smoke_native {
+                                self.quality_smoke.new_frame_ready = true;
+                            }
                             self.observe_resume_frame();
                             self.dirty = true;
                         }
@@ -2587,8 +2708,11 @@ impl Application {
             && self.smoke_finished_at.is_none()
             && (self.options.smoke_ui
                 || photo_smoke_finished
-                || (self.options.smoke_resume && self.history.smoke.complete)
+                || (self.options.smoke_resume
+                    && self.history.smoke.complete
+                    && self.fullscreen_smoke.verified)
                 || (!self.options.smoke_resume
+                    && (!self.options.smoke_native || self.quality_smoke.finished())
                     && self.view.has_video
                     && self.video_frames >= 8
                     && self.view.current_time
@@ -2638,6 +2762,17 @@ impl Application {
         self.frames += 1;
         if self.view.has_video {
             self.video_frames += 1;
+            if self.first_video_frame_ms.is_none() {
+                self.first_frame_media_source_kind = Some(if self.active_stream.is_some() {
+                    "progressive_stream"
+                } else if self.active_cached_path.is_some() {
+                    "disk_cache"
+                } else {
+                    "direct_media"
+                });
+                self.first_frame_video_id = self.state.current().map(|video| video.id.clone());
+                self.first_frame_stream_fallback_used = Some(self.stream_fallback_used);
+            }
             if self.first_video_frame_ms.is_none()
                 && let Some(source) = &self.active_stream
             {
@@ -2666,6 +2801,8 @@ impl Application {
         self.dirty = false;
         self.record_history_after_present()?;
         self.advance_resume_smoke_after_present()?;
+        self.advance_fullscreen_smoke_after_present()?;
+        self.advance_quality_smoke_after_present()?;
         if finished {
             if self.options.smoke_photo {
                 self.smoke_stage = "photo_final_clock";
@@ -2686,6 +2823,7 @@ impl Application {
             if self.options.smoke_resume {
                 self.view.current_time = self.player.current_time();
                 if !self.history.smoke.complete
+                    || !self.fullscreen_smoke.verified
                     || self.player.is_seeking()
                     || self
                         .history
@@ -2743,6 +2881,9 @@ impl Application {
                     "account_features_verified": false,
                 });
                 let resume_fields = serde_json::json!({
+                    "first_frame_media_source_kind": self.first_frame_media_source_kind,
+                    "first_frame_video_id": self.first_frame_video_id,
+                    "first_frame_stream_fallback_used": self.first_frame_stream_fallback_used,
                     "resume_verified": self.options.smoke_resume && self.history.smoke.complete,
                     "resume_dpapi_round_trip_verified": self.history.smoke.round_trip_verified,
                     "resume_saved_seconds": self.history.smoke.saved_seconds,
@@ -2758,6 +2899,20 @@ impl Application {
                 if let (serde_json::Value::Object(report), serde_json::Value::Object(fields)) =
                     (&mut report, resume_fields)
                 {
+                    report.extend(fields);
+                }
+                if let (serde_json::Value::Object(report), serde_json::Value::Object(fields)) = (
+                    &mut report,
+                    self.fullscreen_smoke
+                        .report(self.hwnd, self.media_load_count),
+                ) {
+                    report.extend(fields);
+                }
+                if let (serde_json::Value::Object(report), serde_json::Value::Object(fields)) = (
+                    &mut report,
+                    self.quality_smoke
+                        .report(self.media_load_count, self.history.resumed_target),
+                ) {
                     report.extend(fields);
                 }
                 save_smoke_report(path, &report)?;

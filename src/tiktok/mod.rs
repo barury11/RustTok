@@ -18,8 +18,10 @@ pub mod auth;
 pub mod client;
 pub mod display_api;
 pub mod photo;
+pub mod quality;
 
 pub use client::{BrowseRequest, BrowseResult, Comment, PostMetadata, Profile, parse_response};
+pub use quality::{MediaVariant, VideoQuality};
 
 pub const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_PLAYLIST_ITEMS: usize = 10_000;

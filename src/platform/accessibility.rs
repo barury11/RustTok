@@ -94,6 +94,8 @@ pub fn action_from_id(id: usize) -> Option<UiAction> {
         120 => Some(UiAction::ClearLibrarySearch),
         121 => Some(UiAction::ClearHistory),
         122 => Some(UiAction::RemoveLocal),
+        123 => Some(UiAction::ToggleFullscreen),
+        124 => Some(UiAction::PlaybackSettings),
         ROW_BASE..SEEK_BASE => Some(UiAction::Select(id - ROW_BASE)),
         SEEK_BASE..=1_001_000 => Some(UiAction::Seek((id - SEEK_BASE) as f32 / 1000.0)),
         VOLUME_BASE..=2_001_000 => Some(UiAction::Volume((id - VOLUME_BASE) as f32 / 1000.0)),
@@ -140,6 +142,8 @@ fn id_from_action(action: UiAction) -> usize {
         UiAction::ClearLibrarySearch => 120,
         UiAction::ClearHistory => 121,
         UiAction::RemoveLocal => 122,
+        UiAction::ToggleFullscreen => 123,
+        UiAction::PlaybackSettings => 124,
         UiAction::OpenReplies(index) if index <= REPLY_LAST - REPLY_BASE => REPLY_BASE + index,
         UiAction::OpenReplies(_) => usize::MAX,
     }
@@ -157,6 +161,19 @@ fn action_name(action: UiAction, view: &UiSnapshot) -> String {
         UiAction::ClearLibrarySearch => "Usuń lokalny filtr biblioteki",
         UiAction::ClearHistory => "Wyczyść lokalną historię; biblioteka i zapisane pozostaną",
         UiAction::RemoveLocal => "Usuń wybrany wpis z biblioteki; plik pozostanie na dysku",
+        UiAction::ToggleFullscreen => {
+            if view.is_fullscreen {
+                "Wyłącz pełny ekran (F11 lub Esc)"
+            } else {
+                "Pełny ekran (F11)"
+            }
+        }
+        UiAction::PlaybackSettings => {
+            return format!(
+                "Ustawienia odtwarzania i cache. Jakość wideo: {}",
+                view.quality_label
+            );
+        }
         UiAction::OpenProfile => "Otwórz profil",
         UiAction::RefreshFeed => "Odśwież widok",
         UiAction::ShowAll | UiAction::ShowLibrary => "Biblioteka",
@@ -246,6 +263,8 @@ fn accelerator(action: UiAction) -> &'static str {
         UiAction::TogglePlayback => "Space",
         UiAction::ToggleMute => "M",
         UiAction::CyclePlaybackRate => "R",
+        UiAction::ToggleFullscreen => "F11",
+        UiAction::PlaybackSettings => "Ctrl+,",
         UiAction::ToggleBookmark => "B",
         UiAction::ShowHelp => "F1",
         UiAction::Seek(_) => "Left;Right",
@@ -1293,6 +1312,8 @@ mod tests {
             UiAction::PhotoPrevious,
             UiAction::PhotoNext,
             UiAction::CyclePlaybackRate,
+            UiAction::ToggleFullscreen,
+            UiAction::PlaybackSettings,
             UiAction::BackToComments,
             UiAction::MoreReplies,
             UiAction::ShowHistory,

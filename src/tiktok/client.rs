@@ -5,6 +5,7 @@
 //! and a successful empty result are deliberately different outcomes.
 
 use super::photo::{PhotoPost, parse_image_post};
+use super::quality::MediaVariant;
 use super::{
     ImportError, MAX_DOCUMENT_BYTES, MediaSource, Video, is_tiktok_media_host, script_payload,
     validate_media_url, validate_tiktok_url, video_id_from_url,
@@ -150,6 +151,8 @@ pub struct PostMetadata {
     pub saves: Option<u64>,
     /// Unmodified addresses supplied by TikTok, with H.264 choices first.
     pub media_candidates: Vec<String>,
+    /// Actual H.264 encodings; each owns its own published CDN mirrors.
+    pub media_variants: Vec<MediaVariant>,
     pub photo: Option<PhotoPost>,
 }
 
@@ -447,14 +450,19 @@ pub(super) fn video_and_metadata(
     } else {
         format!("{author_url}/video/{id}")
     };
-    let (source, candidates, duration) = if photo.is_some() {
-        (MediaSource::Photos(original.clone()), Vec::new(), None)
+    let (source, candidates, variants, duration) = if photo.is_some() {
+        (
+            MediaSource::Photos(original.clone()),
+            Vec::new(),
+            Vec::new(),
+            None,
+        )
     } else {
         let stream = item
             .get("video")
             .filter(|v| v.is_object())
             .ok_or_else(|| unavailable("Ten wpis nie zawiera obsługiwanego filmu wideo."))?;
-        let candidates = media_candidates(stream)?;
+        let (candidates, variants) = media_sources(stream, id)?;
         let duration = match stream.get("duration") {
             None | Some(Value::Null) => None,
             Some(value) => Some(
@@ -467,6 +475,7 @@ pub(super) fn video_and_metadata(
         (
             MediaSource::Https(candidates[0].clone()),
             candidates,
+            variants,
             duration,
         )
     };
@@ -486,14 +495,22 @@ pub(super) fn video_and_metadata(
         comments: stat(item, "commentCount")?,
         saves: stat(item, "collectCount")?,
         media_candidates: candidates,
+        media_variants: variants,
         photo,
     };
     Ok((video, metadata))
 }
 
-fn media_candidates(video: &Value) -> Result<Vec<String>, ImportError> {
+fn media_sources(
+    video: &Value,
+    post_id: &str,
+) -> Result<(Vec<String>, Vec<MediaVariant>), ImportError> {
     let mut output = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut encodings: Vec<MediaVariant> = Vec::new();
+    let mut variant_url_count = 0;
+    let mut ambiguous = BTreeSet::new();
+    let mut quality_budget_exceeded = false;
     if let Some(value) = video.get("bitrateInfo").filter(|v| !v.is_null()) {
         let variants = value.as_array().ok_or_else(missing_data)?;
         if variants.len() > MAX_MEDIA_CANDIDATES {
@@ -519,7 +536,45 @@ fn media_candidates(video: &Value) -> Result<Vec<String>, ImportError> {
         });
         for variant in h264 {
             if let Some(address) = variant.get("PlayAddr") {
-                collect_addresses(address, &mut output, &mut seen)?;
+                let mut mirrors = Vec::new();
+                let mut mirror_set = BTreeSet::new();
+                collect_addresses(address, &mut mirrors, &mut mirror_set)?;
+                if mirrors.is_empty() {
+                    continue;
+                }
+                // Auto already supported these exact validated addresses.
+                // Optional quality descriptors must not break that playback.
+                for mirror in &mirrors {
+                    push_address(mirror, &mut output, &mut seen)?;
+                }
+                if quality_budget_exceeded {
+                    continue;
+                }
+                let Ok(encoding) = MediaVariant::from_published(post_id, variant, mirrors) else {
+                    continue;
+                };
+                if ambiguous.contains(&encoding.key) {
+                    continue;
+                }
+                if let Some(index) = encodings.iter().position(|item| item.key == encoding.key) {
+                    if encodings[index] != encoding {
+                        // These cannot safely be advertised as different
+                        // qualities, nor assumed to be the same encoding.
+                        // Omit the ambiguous key; an old explicit choice then
+                        // fails rather than changing its meaning on refresh.
+                        let removed = encodings.remove(index);
+                        variant_url_count -= removed.urls.len();
+                        ambiguous.insert(encoding.key);
+                    }
+                    continue;
+                }
+                variant_url_count += encoding.urls.len();
+                if variant_url_count > MAX_MEDIA_CANDIDATES {
+                    encodings.clear();
+                    quality_budget_exceeded = true;
+                    continue;
+                }
+                encodings.push(encoding);
             }
         }
     }
@@ -537,7 +592,7 @@ fn media_candidates(video: &Value) -> Result<Vec<String>, ImportError> {
             "TikTok nie udostępnił adresu odtwarzania tego filmu.",
         ));
     }
-    Ok(output)
+    Ok((output, encodings))
 }
 
 fn collect_addresses(
@@ -729,12 +784,13 @@ fn parse_profile_embed(data: &Value, request: &BrowseRequest) -> Result<BrowseRe
             unavailable_posts += 1;
             continue;
         }
-        let candidates = media_candidates(item)?;
+        let (candidates, variants) = media_sources(item, id)?;
         let metadata = PostMetadata {
             author_handle: handle.into(),
             author_url: author_url.clone(),
             views: counter(item, "playCount")?,
             media_candidates: candidates.clone(),
+            media_variants: variants,
             ..PostMetadata::default()
         };
         if result.metadata.insert(id.into(), metadata).is_some() {
@@ -1243,6 +1299,239 @@ mod tests {
             json!({"statusCode":0,"itemInfo":{"itemStruct":post}}),
         );
         assert!(parse(&data, request).is_err());
+    }
+
+    fn observed_quality_post() -> Value {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/video/observed-h264-variants.json"
+        ))
+        .unwrap();
+        fixture["post"].clone()
+    }
+
+    fn parsed_quality_post(post: &Value) -> (Video, PostMetadata) {
+        let canonical = Url::parse(&format!(
+            "https://www.tiktok.com/@scout2015/video/{}",
+            post["id"].as_str().unwrap()
+        ))
+        .unwrap();
+        video_and_metadata(post, &canonical, None).unwrap()
+    }
+
+    #[test]
+    fn observed_encodings_keep_three_qualities_and_three_mirrors_per_quality() {
+        let post = observed_quality_post();
+        let records = post["video"]["bitrateInfo"].as_array().unwrap();
+        assert!(
+            records
+                .iter()
+                .all(|record| record["PlayAddr"]["Uri"] == records[0]["PlayAddr"]["Uri"])
+        );
+        let (video, metadata) = parsed_quality_post(&post);
+        let variants = &metadata.media_variants;
+        assert_eq!(variants.len(), 3, "HEVC records are not offered as H.264");
+        assert_eq!(
+            variants
+                .iter()
+                .map(|variant| variant.bitrate_bps)
+                .collect::<Vec<_>>(),
+            [Some(992_286), Some(1_376_802), Some(2_240_963)]
+        );
+        assert_eq!(
+            variants
+                .iter()
+                .map(|variant| variant.data_size)
+                .collect::<Vec<_>>(),
+            [Some(1_307_586), Some(1_814_281), Some(2_953_029)]
+        );
+        assert_eq!(
+            variants
+                .iter()
+                .map(|variant| &variant.key)
+                .collect::<BTreeSet<_>>()
+                .len(),
+            3
+        );
+        for variant in variants {
+            assert_eq!(variant.post_id, video.id);
+            assert_eq!(variant.codec, "h264");
+            assert_eq!(
+                (variant.width, variant.height),
+                (Some(576), Some(1024))
+            );
+            assert_eq!(variant.fps, Some(30));
+            assert_eq!(variant.format.as_deref(), Some("mp4"));
+            assert_eq!(variant.urls.len(), 3);
+            assert!(variant.label().starts_with("576×1024"));
+            assert!(variant.label().contains("Mb/s"));
+            assert!(!variant.label().contains("540p"));
+            assert!(!variant.key.contains("https:"));
+            assert!(!variant.key.contains("signature"));
+        }
+        assert_eq!(metadata.media_candidates.len(), 9);
+        assert_eq!(
+            video.source,
+            MediaSource::Https(variants[0].urls[0].clone())
+        );
+    }
+
+    #[test]
+    fn quality_identity_survives_url_rotation_but_never_a_different_post() {
+        use super::super::VideoQuality;
+        let mut post = observed_quality_post();
+        let (video, before) = parsed_quality_post(&post);
+        let chosen = VideoQuality::Variant(before.media_variants[1].key.clone());
+        for (index, record) in post["video"]["bitrateInfo"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            record["PlayAddr"]["Uri"] = json!("changed-unused-media-id");
+            record["PlayAddr"]["UrlList"] = json!([
+                format!("https://v19-webapp-prime.tiktok.com/new/{index}.mp4?signature=rotated%2Fvalue"),
+                format!("https://v16-webapp-prime.tiktok.com/new/{index}.mp4?signature=other")
+            ]);
+        }
+        let (_, refreshed) = parsed_quality_post(&post);
+        assert_eq!(
+            before
+                .media_variants
+                .iter()
+                .map(|variant| &variant.key)
+                .collect::<Vec<_>>(),
+            refreshed
+                .media_variants
+                .iter()
+                .map(|variant| &variant.key)
+                .collect::<Vec<_>>()
+        );
+        let selected = chosen
+            .selected_variant(&video.id, &refreshed.media_variants)
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected.bitrate_bps, Some(1_376_802));
+        assert!(selected.urls.iter().all(|url| url.contains("/new/")));
+        assert!(
+            chosen
+                .selected_variant("other-post", &refreshed.media_variants)
+                .is_err()
+        );
+        post["id"] = json!("6718335390845095174");
+        let (other_video, other_metadata) = parsed_quality_post(&post);
+        assert!(
+            chosen
+                .selected_variant(&other_video.id, &other_metadata.media_variants)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn missing_explicit_quality_errors_instead_of_selecting_another_encoding() {
+        use super::super::VideoQuality;
+        let mut post = observed_quality_post();
+        let (video, before) = parsed_quality_post(&post);
+        let chosen = VideoQuality::Variant(before.media_variants[1].key.clone());
+        post["video"]["bitrateInfo"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|record| record["Bitrate"].as_u64() != Some(1_376_802));
+        let (_, refreshed) = parsed_quality_post(&post);
+        assert_eq!(refreshed.media_variants.len(), 2);
+        assert!(matches!(
+            chosen.selected_variant(&video.id, &refreshed.media_variants),
+            Err(ImportError::Unavailable(_))
+        ));
+        assert!(
+            VideoQuality::Auto
+                .selected_variant(&video.id, &[])
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn unsupported_optional_quality_descriptors_preserve_existing_auto_playback() {
+        use super::super::VideoQuality;
+        let original = observed_quality_post();
+        let (original_video, before) = parsed_quality_post(&original);
+        let chosen = VideoQuality::Variant(before.media_variants[2].key.clone());
+        for (field, bad) in [
+            ("/PlayAddr/DataSize", json!("18446744073709551616")),
+            ("/PlayAddr/DataSize", json!("1e5")),
+            ("/PlayAddr/DataSize", json!("-1")),
+            ("/PlayAddr/DataSize", json!("")),
+            ("/PlayAddr/Width", json!(4_294_967_296u64)),
+            ("/BitrateFPS", json!(29.97)),
+            ("/GearName", json!("")),
+        ] {
+            let mut post = original.clone();
+            *post["video"]["bitrateInfo"][0].pointer_mut(field).unwrap() = bad;
+            let (video, metadata) = parsed_quality_post(&post);
+            assert_eq!(video.source, original_video.source);
+            assert_eq!(metadata.media_candidates, before.media_candidates);
+            assert_eq!(metadata.media_variants.len(), 2);
+            assert!(
+                chosen
+                    .selected_variant(&video.id, &metadata.media_variants)
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn ambiguous_encoding_key_is_unselectable_without_breaking_auto_urls() {
+        use super::super::VideoQuality;
+        let mut post = observed_quality_post();
+        let (original_video, before) = parsed_quality_post(&post);
+        let chosen = VideoQuality::Variant(before.media_variants[2].key.clone());
+        let mut duplicate = post["video"]["bitrateInfo"][0].clone();
+        let original_record = duplicate.clone();
+        duplicate["PlayAddr"]["UrlList"] = json!(["https://v16.tiktokcdn.com/unrelated.mp4"]);
+        post["video"]["bitrateInfo"]
+            .as_array_mut()
+            .unwrap()
+            .push(duplicate);
+        post["video"]["bitrateInfo"]
+            .as_array_mut()
+            .unwrap()
+            .push(original_record);
+        let (video, metadata) = parsed_quality_post(&post);
+        assert_eq!(video.source, original_video.source);
+        assert_eq!(metadata.media_candidates.len(), 10);
+        assert!(
+            before
+                .media_candidates
+                .iter()
+                .all(|url| metadata.media_candidates.contains(url))
+        );
+        assert_eq!(metadata.media_variants.len(), 2);
+        assert!(
+            chosen
+                .selected_variant(&video.id, &metadata.media_variants)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn quality_mirror_storage_has_a_shared_bound_even_when_urls_repeat() {
+        let mut post = observed_quality_post();
+        let original = post["video"]["bitrateInfo"][0].clone();
+        let records: Vec<_> = (1..=22)
+            .map(|bitrate| {
+                let mut record = original.clone();
+                record["Bitrate"] = json!(bitrate);
+                record
+            })
+            .collect();
+        post["video"]["bitrateInfo"] = json!(records);
+        let (_, metadata) = parsed_quality_post(&post);
+        assert!(metadata.media_variants.is_empty());
+        assert_eq!(
+            metadata.media_candidates.len(),
+            3,
+            "Auto keeps its bounded validated URL set"
+        );
     }
 
     #[test]

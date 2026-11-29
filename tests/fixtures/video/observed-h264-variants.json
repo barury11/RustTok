@@ -1,0 +1,108 @@
+{
+  "source_note": "Reconstructed from preserved observations of the archived ordinary public response for @scout2015/video/6718335390845095173 after the execution workspace became unavailable. H.264 numeric values, codec, gear and format are unchanged. Unpreserved optional HEVC FPS/format fields are omitted rather than inferred. All CDN URLs and the shared PlayAddr.Uri are synthetic redactions; no service request is made by tests.",
+  "post": {
+    "id": "6718335390845095173",
+    "author": {
+      "uniqueId": "scout2015"
+    },
+    "desc": "Redacted public fixture",
+    "video": {
+      "duration": 10,
+      "width": 576,
+      "height": 1024,
+      "bitrateInfo": [
+        {
+          "Bitrate": 2240963,
+          "BitrateFPS": 30,
+          "CodecType": "h264",
+          "Format": "mp4",
+          "GearName": "normal_540_0",
+          "QualityType": 20,
+          "PlayAddr": {
+            "DataSize": "2953029",
+            "Width": 576,
+            "Height": 1024,
+            "Uri": "same-redacted-media-identity",
+            "UrlList": [
+              "https://v16-webapp-prime.tiktok.com/fixture/variant-0.mp4?signature=redacted-0",
+              "https://v19-webapp-prime.tiktok.com/fixture/variant-0.mp4?signature=redacted-1",
+              "https://www.tiktok.com/fixture/variant-0.mp4?signature=redacted-2"
+            ]
+          }
+        },
+        {
+          "Bitrate": 1376802,
+          "BitrateFPS": 30,
+          "CodecType": "h264",
+          "Format": "mp4",
+          "GearName": "lower_540_0",
+          "QualityType": 24,
+          "PlayAddr": {
+            "DataSize": "1814281",
+            "Width": 576,
+            "Height": 1024,
+            "Uri": "same-redacted-media-identity",
+            "UrlList": [
+              "https://v16-webapp-prime.tiktok.com/fixture/variant-1.mp4?signature=redacted-0",
+              "https://v19-webapp-prime.tiktok.com/fixture/variant-1.mp4?signature=redacted-1",
+              "https://www.tiktok.com/fixture/variant-1.mp4?signature=redacted-2"
+            ]
+          }
+        },
+        {
+          "Bitrate": 1175403,
+          "CodecType": "h265_hvc1",
+          "GearName": "adapt_lower_720_1",
+          "QualityType": 14,
+          "PlayAddr": {
+            "DataSize": "1542130",
+            "Width": 720,
+            "Height": 1280,
+            "Uri": "same-redacted-media-identity",
+            "UrlList": [
+              "https://v16-webapp-prime.tiktok.com/fixture/variant-2.mp4?signature=redacted-0",
+              "https://v19-webapp-prime.tiktok.com/fixture/variant-2.mp4?signature=redacted-1",
+              "https://www.tiktok.com/fixture/variant-2.mp4?signature=redacted-2"
+            ]
+          }
+        },
+        {
+          "Bitrate": 992286,
+          "BitrateFPS": 30,
+          "CodecType": "h264",
+          "Format": "mp4",
+          "GearName": "lowest_540_0",
+          "QualityType": 25,
+          "PlayAddr": {
+            "DataSize": "1307586",
+            "Width": 576,
+            "Height": 1024,
+            "Uri": "same-redacted-media-identity",
+            "UrlList": [
+              "https://v16-webapp-prime.tiktok.com/fixture/variant-3.mp4?signature=redacted-0",
+              "https://v19-webapp-prime.tiktok.com/fixture/variant-3.mp4?signature=redacted-1",
+              "https://www.tiktok.com/fixture/variant-3.mp4?signature=redacted-2"
+            ]
+          }
+        },
+        {
+          "Bitrate": 916841,
+          "CodecType": "h265_hvc1",
+          "GearName": "adapt_540_1",
+          "QualityType": 28,
+          "PlayAddr": {
+            "DataSize": "1202896",
+            "Width": 576,
+            "Height": 1024,
+            "Uri": "same-redacted-media-identity",
+            "UrlList": [
+              "https://v16-webapp-prime.tiktok.com/fixture/variant-4.mp4?signature=redacted-0",
+              "https://v19-webapp-prime.tiktok.com/fixture/variant-4.mp4?signature=redacted-1",
+              "https://www.tiktok.com/fixture/variant-4.mp4?signature=redacted-2"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

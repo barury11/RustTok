@@ -105,6 +105,8 @@ pub enum UiAction {
     Next,
     TogglePlayback,
     CyclePlaybackRate,
+    ToggleFullscreen,
+    PlaybackSettings,
     ToggleMute,
     ToggleBookmark,
     Seek(f32),
@@ -170,6 +172,8 @@ pub struct UiSnapshot {
     pub muted: bool,
     pub volume: f32,
     pub playback_rate: f64,
+    pub is_fullscreen: bool,
+    pub quality_label: String,
     pub has_video: bool,
     pub has_audio: bool,
     pub audio_loading: bool,
@@ -200,6 +204,8 @@ impl Default for UiSnapshot {
             muted: false,
             volume: 1.0,
             playback_rate: 1.0,
+            is_fullscreen: false,
+            quality_label: "Auto".into(),
             has_video: false,
             has_audio: false,
             audio_loading: false,
@@ -284,6 +290,8 @@ pub struct Layout {
     pub remove_local: Rect,
     pub profile: Rect,
     pub refresh: Rect,
+    pub fullscreen: Rect,
+    pub settings: Rect,
     pub capabilities: Rect,
     pub details: Option<Rect>,
     pub detail_author: Rect,
@@ -413,8 +421,10 @@ impl Layout {
                 y += 60.0;
             }
         }
-        let refresh = Rect::new(main_right - 196.0, 28.0, main_right - 156.0, 68.0);
-        let capabilities = Rect::new(main_right - 144.0, 28.0, main_right, 68.0);
+        let refresh = Rect::new(main_right - 256.0, 28.0, main_right - 216.0, 68.0);
+        let fullscreen = Rect::new(main_right - 204.0, 28.0, main_right - 164.0, 68.0);
+        let settings = Rect::new(main_right - 152.0, 28.0, main_right - 112.0, 68.0);
+        let capabilities = Rect::new(main_right - 100.0, 28.0, main_right, 68.0);
         let library_search = Rect::new(main_left, 80.0, main_left + 164.0, 108.0);
         let clear_library_search = Rect::new(main_left + 172.0, 80.0, main_left + 204.0, 108.0);
         let remove_local = Rect::new(main_right - 306.0, 80.0, main_right - 154.0, 108.0);
@@ -502,6 +512,8 @@ impl Layout {
             remove_local,
             profile,
             refresh,
+            fullscreen,
+            settings,
             capabilities,
             details,
             detail_author,
@@ -554,6 +566,8 @@ impl Layout {
             (self.open_file, UiAction::OpenFile, true),
             (self.import_url, UiAction::ImportUrl, true),
             (self.refresh, UiAction::RefreshFeed, view.native.can_refresh),
+            (self.fullscreen, UiAction::ToggleFullscreen, true),
+            (self.settings, UiAction::PlaybackSettings, true),
             (self.capabilities, UiAction::ShowCapabilities, true),
             (self.previous, UiAction::Previous, has_post),
             (self.next, UiAction::Next, has_post),
@@ -705,7 +719,11 @@ impl Layout {
         if view.native.can_refresh {
             actions.push(UiAction::RefreshFeed);
         }
-        actions.push(UiAction::ShowCapabilities);
+        actions.extend([
+            UiAction::ToggleFullscreen,
+            UiAction::PlaybackSettings,
+            UiAction::ShowCapabilities,
+        ]);
         if view.native.has_post || view.has_video {
             actions.extend([UiAction::Previous, UiAction::Next, UiAction::ToggleBookmark]);
         }
@@ -789,6 +807,8 @@ impl Layout {
             UiAction::Volume(_) => self.volume,
             UiAction::Select(index) => *self.rows.get(index)?,
             UiAction::RefreshFeed => self.refresh,
+            UiAction::ToggleFullscreen => self.fullscreen,
+            UiAction::PlaybackSettings => self.settings,
             UiAction::ShowCapabilities => self.capabilities,
             UiAction::ShowDetails => {
                 self.details?;
@@ -1245,6 +1265,8 @@ mod tests {
             }
             for action in [
                 UiAction::Search,
+                UiAction::ToggleFullscreen,
+                UiAction::PlaybackSettings,
                 UiAction::SearchLibrary,
                 UiAction::ShowHistory,
                 UiAction::ClearLibrarySearch,
@@ -1255,6 +1277,36 @@ mod tests {
                 let (x, y) = center(layout.action_bounds_view(&view, action).unwrap());
                 assert_eq!(layout.hit_test_view(&view, x, y), Some(action));
             }
+            for (index, rect) in [
+                layout.refresh,
+                layout.fullscreen,
+                layout.settings,
+                layout.capabilities,
+            ]
+            .iter()
+            .enumerate()
+            {
+                assert!(rect.left >= layout.player_area.left && rect.right <= width - 24.0);
+                assert!(rect.bottom < layout.library_search.top);
+                for other in [
+                    layout.refresh,
+                    layout.fullscreen,
+                    layout.settings,
+                    layout.capabilities,
+                ]
+                .iter()
+                .skip(index + 1)
+                {
+                    assert!(!overlap(*rect, *other));
+                }
+            }
+            view.is_fullscreen = true;
+            let fullscreen_layout = Layout::new(width, height).with_view(&view);
+            let (x, y) = center(fullscreen_layout.fullscreen);
+            assert_eq!(
+                fullscreen_layout.hit_test_view(&view, x, y),
+                Some(UiAction::ToggleFullscreen)
+            );
             view.native.local_view = false;
             view.native.can_clear_history = false;
             view.native.can_remove_local = false;
