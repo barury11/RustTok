@@ -2,11 +2,17 @@
 
 Implementacja i potwierdzone działanie na serwerze to osobne statusy. Brak danych, odmowa i potwierdzona pusta lista są rozróżniane. Niedokończona funkcja konta nie zmienia lokalnego licznika, udając sukces serwera.
 
+Zapisane wyniki Windows dotyczą kodu `1f8511c` i [przebiegu 46215165343](https://github.com/barury11/RustTok/actions/runs/46215165343). Dodane później pełny ekran, menu Ustawienia, wybór jakości i ręczne czyszczenie cache są zaimplementowane, ale ich wykonanie na Windows oczekuje na najbliższy CI. Wiersze tych funkcji nie są deklaracją zaliczonego testu całego UI.
+
 | Funkcja | Implementacja | Granica i weryfikacja |
 |---|---|---|
 | Własny UI | Tak | Direct2D/DirectWrite, klawiatura, UIA; rzeczywiste okno w CI |
 | Wideo lokalne i HTTPS | Tak | Media Foundation i kodeki Windows |
 | Prędkość odtwarzania | Tak | 0,5× / 1× / 1,5× / 2×; bieżący Windows CI potwierdził rzeczywisty zegar przy 1,5× dla filmu i muzyki oraz przywrócenie 1× |
+| Pełny ekran | Zaimplementowany; Windows oczekuje na CI | Przycisk, F11 i powrót Esc; okno bez ramek na bieżącym monitorze, przywrócenie zwykłego lub zmaksymalizowanego okna, bez zmiany źródła mediów |
+| Natywne Ustawienia | Zaimplementowane; Windows oczekuje na CI | Przycisk i Ctrl+, otwierają menu jakości oraz czyszczenia cache; nie są ustawieniami konta TikTok |
+| Wybór jakości wideo | Zaimplementowany; próba na żywo oczekuje na CI | Auto oraz rzeczywiste warianty H.264 posta; wymiary/bitrate tylko z opublikowanych danych. Zmiana ma zachować pozycję i zamiar odtwarzania; brak wybranego wariantu jest błędem. Mniej niż dwa odrębne warianty oznaczają nieprzetestowane przełączenie, nie sukces |
+| Czyszczenie nieużywanego cache | Zaimplementowane; integracja Windows oczekuje na CI | Jedno żądanie w istniejącym workerze, świeża ochrona aktywnego pliku, zachowanie plików progresywnych, limit 4096 wpisów i wynik częściowy. Stan zajętości nie usuwa plików i nie uruchamia ponowienia; biblioteka, historia, konto i oryginalne pliki są poza zakresem |
 | Progresywne wideo | Tak | IMFByteStream, znana długość, MP4 faststart; osobny test klatki przed EOF |
 | Pełne pobranie awaryjne | Tak | Inny kontener, nieznana długość lub pojedyncza odmowa Media Foundation |
 | Karuzele zdjęć | Tak | imagePost, WIC, EXIF, Direct2D, nawigacja i licznik; WebP zależy od kodeka Windows |
@@ -41,6 +47,9 @@ Implementacja i potwierdzone działanie na serwerze to osobne statusy. Brak dany
 
 | Następny zakres | Co trzeba zaimplementować lub dokończyć | Warunek potwierdzenia |
 |---|---|---|
+| Weryfikacja pełnego ekranu | Uruchomić nową próbę Windows dla gotowego przełączania i odtwarzania | Wejście i wyjście dla zwykłego oraz zmaksymalizowanego okna, przywrócona geometria, nowe klatki i postęp zegara bez nowego ładowania źródła; zmiany DPI i wielu monitorów pozostają osobnym sprawdzeniem sprzętowym |
+| Weryfikacja wyboru jakości | Uruchomić nową próbę publicznego filmu z co najmniej dwoma odrębnymi wariantami H.264 | Zmiana do innej opublikowanej grupy adresów tego samego posta, nowy load, przywrócony seek, nowe klatki i dalszy zegar; brak drugiego wariantu ma pozostać jawnie nieprzetestowany |
+| Weryfikacja czyszczenia cache | Wykonać nowe testy Windows właściciela cache i kolejki oraz sprawdzić akcję Ustawienia w działającym UI | Aktywny plik, oczekujący wynik i otwarty spool pozostają chronione; zajętość, anulowanie, zablokowany plik i zamknięcie kończą się jawnym wynikiem bez zakleszczenia. Test helpera nie zastępuje próby kliknięcia całej akcji UI |
 | Publiczne wyszukiwanie | Ustalić przyjmowany schemat zwykłego żądania; osobno parsować obsługiwane rodzaje wyników i pokazać je we własnym UI | Rzeczywista niepusta odpowiedź powiązana z zapytaniem, wybór wyniku i otwarcie właściwego posta/profilu; puste ciało HTTP 200 nadal jest brakiem obsługi |
 | Dalszy publiczny feed i pełny profil | Ustalić kursor lub rzeczywisty mechanizm kolejnej porcji; dodać pobieranie, deduplikację i anulowanie starego widoku | Dwie rzeczywiste porcje z nowymi ID i zgodnym źródłem; ponowne pokazanie tych samych początkowych postów nie zalicza paginacji |
 | Interakcja z wątkiem odpowiedzi | Odczyt endpointu i dalszej strony już potwierdzony; wykonać dodatkową próbę otwarcia, stronicowania i powrotu we własnym panelu | Rzeczywiste kliknięcie właściwego rodzica, zgodne odpowiedzi, brak mieszania wątków i zachowany scroll po powrocie. Test serwera i testy stanów nie zastępują całego przepływu UI |
@@ -51,7 +60,7 @@ Implementacja i potwierdzone działanie na serwerze to osobne statusy. Brak dany
 | DM i powiadomienia | Zweryfikować schemat historii, zdarzeń, nowych pozycji i stanów odczytania; dodać natywne listy i rozmowy | Rzeczywiste dane własnego konta, prawidłowa kolejność i deduplikacja po ponownym połączeniu. Wysłanie wiadomości wymaga określonego odbiorcy i treści oraz potwierdzenia serwera |
 | Ustawienia konta, prywatność i zgłoszenia | Każdą obsługiwaną operację powiązać z potwierdzonym schematem konta i odpowiedzią; oddzielić ją od lokalnych preferencji odtwarzacza | Odczyt aktualnej wartości i potwierdzony wynik zamierzonej zmiany; brak automatycznych zmian konta podczas testu samego UI |
 | Upload i publikacja oficjalną drogą | Zarejestrować aplikację, uzyskać wymagany dostęp i zakresy, skonfigurować OAuth; dodać wybór pliku, postęp, anulowanie i sprawdzanie statusu | Własna autoryzacja i wybrany materiał; udokumentowany wynik uploadu oraz końcowy status publikacji. Sam wysłany plik nie potwierdza opublikowanego posta; chronione klucze nie trafiają do EXE |
-| Edycja i pozostałe funkcje lokalne | Rozwijać lokalną edycję/eksport oraz wybór jakości; Duet/Stitch i efekty serwisu traktować jako dodatkowe integracje. Historia, lokalny filtr i zapis w tle mają osobną implementację i bramki powyżej | Testy na lokalnych materiałach i rzeczywiste odtwarzanie/eksport; funkcje serwisu osobno wymagają dostępnego protokołu, materiału i potwierdzonej publikacji |
+| Edycja i pozostałe funkcje lokalne | Rozwijać lokalną edycję/eksport; Duet/Stitch i efekty serwisu traktować jako dodatkowe integracje. Historia, lokalny filtr, zapis w tle i nowy wybór jakości mają osobne implementacje i bramki powyżej | Testy na lokalnych materiałach i rzeczywiste odtwarzanie/eksport; funkcje serwisu osobno wymagają dostępnego protokołu, materiału i potwierdzonej publikacji |
 
 Każdy adapter powinien najpierw mieć potwierdzony schemat odpowiedzi, potem typowany parser i obsługę błędów, a następnie natywny UI oraz test całego przepływu. Próbki testowe muszą być opisane jako obserwowane albo syntetyczne i pozbawione sekretów. Test kompilacji lub parsera nie zastępuje rzeczywistego wyniku usługi.
 

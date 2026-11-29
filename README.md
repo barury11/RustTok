@@ -4,6 +4,8 @@ RustTok jest klientem Windows z własnym interfejsem Direct2D / DirectWrite, kom
 
 Wersja 0.4 dodaje progresywne odtwarzanie, natywne karuzele zdjęć ze ścieżką dźwiękową, prędkość odtwarzania, publiczne wątki komentarzy oraz lokalną historię z wznawianiem. Ekran logowania QR korzysta ze wspólnej własnej sesji HTTPS i opcjonalnego zapisu DPAPI. **Pełne logowanie na koncie użytkownika i działania konta nie zostały jeszcze potwierdzone w teście rzeczywistej sesji.** Samo wyświetlenie QR, otrzymanie cookies lub HTTP 200 nie jest traktowane jako zalogowanie.
 
+**Nowszy kod dodaje pełny ekran, natywne Ustawienia, wybór opublikowanej jakości H.264 i czyszczenie nieużywanego cache w tle. Wykonanie tych zmian na Windows oczekuje na następny przebieg CI.** Paczki, zrzut i zapisane wyniki `1f8511c` poniżej dotyczą wcześniejszego kodu.
+
 ## Pobieranie i uruchomienie
 
 Zweryfikowane paczki dla kodu [`1f8511c`](https://github.com/barury11/RustTok/commit/1f8511c2aae9397e1c52d815f2e0caaf76d2f731) pochodzą z [przebiegu 46215165343](https://github.com/barury11/RustTok/actions/runs/46215165343):
@@ -35,6 +37,9 @@ Przebieg potwierdził 101 testów przenośnych, 161 testów Windows i trzy dodat
 | Funkcja | Zachowanie 0.4 |
 |---|---|
 | Publiczne wideo | Dane posta, niezmienione adresy CDN, własny odtwarzacz, pauza, głośność, przewijanie, zapętlenie i prędkość 0,5× / 1× / 1,5× / 2× |
+| Pełny ekran | Przycisk lub F11; powrót przez F11 albo Esc, z przywróceniem okna i bez ponownego otwierania materiału. Weryfikacja nowej ścieżki na Windows oczekuje na CI |
+| Ustawienia i jakość | Natywne menu pod przyciskiem Ustawienia i Ctrl+,; Auto oraz warianty H.264 rzeczywiście opublikowane dla posta, z rozmiarem i bitrate, jeśli serwis je podał. Zmiana jakości przywraca pozycję odtwarzania; test na żywo wymaga co najmniej dwóch odrębnych wariantów i jeszcze nie jest zaliczony |
+| Czyszczenie cache | Jedna operacja w tle, chroniąca odtwarzany materiał; wynik podaje liczbę usuniętych plików i bajtów oraz ewentualne częściowe wykonanie. Historia, biblioteka i konto pozostają. Nowa integracja Windows oczekuje na CI |
 | Odtwarzanie w trakcie pobierania | Własny IMFByteStream nad ograniczonym plikiem; zgodny MP4 z metadanymi na początku i znaną długością |
 | Plan B odtwarzania | Pełne pobranie do cache dla pozostałych kontenerów; pojedynczy fallback, gdy Media Foundation odrzuci źródło progresywne |
 | Karuzele zdjęć | imagePost, WIC, Direct2D, poprzednie/następne zdjęcie, licznik, EXIF i klawiatura; Media Foundation odtwarza opublikowaną ścieżkę dźwiękową bez restartu przy zmianie zdjęcia |
@@ -63,7 +68,9 @@ W badanej sesji serwis zwrócił limit prób QR (error_code=7). Klient zatrzymuj
 
 ## Sterowanie
 
-Ctrl+T — Odkrywaj; Ctrl+F — szukaj w bibliotece; Ctrl+Shift+F — szukaj w TikToku; Ctrl+H — historia; Ctrl+O — pliki; Ctrl+L — link; Ctrl+V — link ze schowka; F5 — odświeżenie; ↑/↓ — poprzedni/następny post; Spacja/K — pauza; M — wyciszenie; R — prędkość filmu lub muzyki; B — lokalna zakładka. ←/→ przewija film lub zmienia zdjęcie. Kontrolki mają obsługę Tab, Enter i Windows UI Automation.
+Ctrl+T — Odkrywaj; Ctrl+F — szukaj w bibliotece; Ctrl+Shift+F — szukaj w TikToku; Ctrl+H — historia; Ctrl+O — pliki; Ctrl+L — link; Ctrl+V — link ze schowka; F5 — odświeżenie; ↑/↓ — poprzedni/następny post; Spacja/K — pauza; M — wyciszenie; R — prędkość filmu lub muzyki; B — lokalna zakładka. ←/→ przewija film lub zmienia zdjęcie. F11 przełącza pełny ekran, a Ctrl+, otwiera **Ustawienia**. Kontrolki mają obsługę Tab, Enter i Windows UI Automation.
+
+**Ustawienia** zawierają wybór jakości i **Wyczyść nieużywany cache**. Dostępne warianty zależą od konkretnego posta; Auto wybiera dostępne źródło, bez adaptacyjnego przełączania jakości w trakcie odtwarzania. Gdy wybrany wariant przestaje być dostępny, aplikacja prosi o inny wybór. Czyszczenie nie przeładowuje odtwarzanego materiału; podczas usuwania chwilowo blokuje jego zmianę, pozostawiając pauzę, przewijanie i głośność. Jeżeli trwa przygotowanie innego źródła, operacja może zakończyć się komunikatem bez usunięcia plików i bez automatycznego ponowienia. Esc najpierw opuszcza pełny ekran; w zwykłym oknie anuluje oczekujące lub trwające czyszczenie. Anulowanie po rozpoczęciu usuwania może dać częściowy wynik.
 
 Historia powstaje po faktycznym pokazaniu klatki lub zdjęcia. Sam import, zaznaczenie lub nieudane pobranie nie oznacza obejrzenia. „Wyczyść historię” usuwa lokalne wpisy oglądania; „Usuń z biblioteki” usuwa wybraną pozycję i jej lokalną zakładkę oraz historię, zachowując oryginalny plik użytkownika. Wyszukiwanie lokalne jest odrębne od niepotwierdzonego wyszukiwania serwisu.
 
@@ -74,6 +81,7 @@ Historia powstaje po faktycznym pokazaniu klatki lub zdjęcia. Sam import, zazna
 - UI nie wykonuje synchronicznych żądań sieciowych. Pauza i minimalizacja wyłączają ciągłe odświeżanie. Dla muzyki zdjęć wystarcza aktualizacja kontrolek co 250 ms, bez odpytywania klatek wideo; nieruchome zdjęcie bez audio nie potrzebuje tego timera.
 - Transfer używa bufora 64 KiB. Skompresowany film trafia na dysk, a Media Foundation przekazuje klatki do współdzielonego D3D11.
 - Cache i pliki progresywne mieszczą się w 512 MiB; pojedynczy film ma limit 128 MiB. Seek do niepobranego fragmentu czeka na pobranie prefiksu — nie jest to transport HTTP Range.
+- Ręczne czyszczenie cache korzysta z istniejącego workera transferu, z limitem 4096 odwiedzonych wpisów na operację; nie dodaje wątku ani timera odpytywania. Pełny ekran zachowuje ten sam odtwarzacz. Te zmiany nie mają jeszcze nowych pomiarów Windows.
 - Zdjęcie: do 12 MiB wejścia, 16 megapikseli przed skalowaniem i bok do 2048 pikseli w teksturze. WIC działa poza UI.
 - Audio zdjęć: pełne pobranie do 16 MiB w tym samym cache, przez własny WinHTTP i kontekst posta. Pauza, przewijanie, wyciszenie i głośność używają tego samego silnika co filmy. CI sprawdza zegar i stany odtwarzania z wyciszonym wyjściem; nie jest odsłuchem fizycznych głośników.
 - Nie ma zewnętrznego proxy pobierającego treści ani ukrytej przeglądarki. Podpisane adresy mediów pozostają niezmienione.
@@ -99,6 +107,8 @@ cargo run --locked --release --target x86_64-pc-windows-msvc --example photo_pro
 Testy modelu, parserów, cookie jar i layoutu działają na Linux. Rzeczywiste COM, WIC, WinHTTP, DPAPI, Media Foundation i UIA wymagają Windows. Publiczne próby są raportowane osobno: zielony workflow bez udanego raportu usługi nie dowodzi dostępności TikToka.
 
 Próbkę `.test-fixtures/progressive.mp4` tworzy `scripts/make-stream-fixture.sh` w CI. Test wznowienia odtwarza ją, zapisuje faktycznie obejrzaną pozycję przez worker i DPAPI, ponownie otwiera źródło oraz wymaga nowych klatek i postępu zegara po seek. Nie jest testem samego odczytu zapisanego numeru.
+
+Paczka przenośna zawiera EXE, krótką instrukcję, dane kompilacji, sumę SHA-256 oraz informacje licencyjne zależności. Zrzuty, pełna dokumentacja i filmy testowe pozostają w repozytorium lub osobnym artefakcie smoke. Po zmianie `Cargo.lock` lub przypiętego Rust odtwórz informacje zależności poleceniem `python scripts/generate-notices.py`; potrzebne pliki licencji muszą już być pobrane przez Cargo. Pakowanie sprawdza zgodność lockfile, wersji kompilatora i sum tych plików. Ten skrypt nie jest częścią działania aplikacji.
 
 Repozytorium i artefakty nie zawierają cookies konta, tokenów QR, podpisanych URL-i CDN ani pobranych filmów. Preferencje i opcjonalna sesja znajdują się w `%LOCALAPPDATA%\RustTok`, w osobnych plikach DPAPI.
 

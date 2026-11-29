@@ -16,8 +16,29 @@ use std::{
 
 pub const DEFAULT_CACHE_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_MEDIA_BYTES: u64 = 128 * 1024 * 1024;
+pub const MAX_CACHE_CLEAR_ENTRIES: usize = 4096;
 const MAX_CACHE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// Aggregates contain no source addresses or paths. Bytes count removed media
+/// files, not physical free space or sidecars. Cancellation/limits and cleanup
+/// errors remain explicit even when an earlier entry was successfully removed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CacheClearReport {
+    pub removed_media_files: u64,
+    pub removed_media_bytes: u64,
+    pub protected_files: u64,
+    pub cleanup_errors: u64,
+    pub visited_entries: usize,
+    pub limit_reached: bool,
+    pub cancelled: bool,
+}
+
+impl CacheClearReport {
+    pub fn complete(&self) -> bool {
+        !self.cancelled && !self.limit_reached && self.cleanup_errors == 0
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 struct EntryMetadata {
@@ -218,6 +239,83 @@ impl DiskCache {
         Ok(())
     }
 
+    /// Run only on the cache owner after the UI has acknowledged its current
+    /// source pins and temporarily stopped changing sources. Never use the pin
+    /// snapshot taken when a maintenance request was originally queued.
+    ///
+    /// This does not traverse directories or touch partials, cookies, sessions,
+    /// user imports, or files outside the owned cache filename namespace.
+    pub fn clear_unused(
+        &mut self,
+        protected: &[PathBuf],
+        should_cancel: impl FnMut() -> bool,
+    ) -> Result<CacheClearReport, ImportError> {
+        self.clear_unused_with_limit(protected, should_cancel, MAX_CACHE_CLEAR_ENTRIES)
+    }
+
+    fn clear_unused_with_limit(
+        &mut self,
+        protected: &[PathBuf],
+        mut should_cancel: impl FnMut() -> bool,
+        entry_limit: usize,
+    ) -> Result<CacheClearReport, ImportError> {
+        let mut report = CacheClearReport::default();
+        if should_cancel() {
+            report.cancelled = true;
+            return Ok(report);
+        }
+        for entry in fs::read_dir(&self.root)? {
+            if should_cancel() {
+                report.cancelled = true;
+                break;
+            }
+            if report.visited_entries == entry_limit {
+                report.limit_reached = true;
+                break;
+            }
+            report.visited_entries += 1;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) => {
+                    report.cleanup_errors += 1;
+                    continue;
+                }
+            };
+            let path = entry.path();
+            if !is_cache_filename(&path) {
+                continue;
+            }
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => {
+                    report.cleanup_errors += 1;
+                    continue;
+                }
+            };
+            if !metadata.file_type().is_file() {
+                continue;
+            }
+            if protected.contains(&path) {
+                report.protected_files += 1;
+                continue;
+            }
+            match fs::remove_file(&path) {
+                Ok(()) => {
+                    report.removed_media_files += 1;
+                    report.removed_media_bytes =
+                        report.removed_media_bytes.saturating_add(metadata.len());
+                    if self.remove_owned_sidecar(&path).is_err() {
+                        report.cleanup_errors += 1;
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => report.cleanup_errors += 1,
+            }
+        }
+        Ok(report)
+    }
+
     fn entry_base(&self, url: &str) -> PathBuf {
         let key = format!("{:016x}", stable_hash(url.as_bytes()));
         self.root.join(key)
@@ -310,6 +408,10 @@ impl DiskCache {
 
     fn remove_entry(&self, path: &Path) -> Result<(), ImportError> {
         fs::remove_file(path)?;
+        self.remove_owned_sidecar(path)
+    }
+
+    fn remove_owned_sidecar(&self, path: &Path) -> Result<(), ImportError> {
         let sidecar = path.with_extension("json");
         // Old container versions can share a key. Evicting an orphan must not
         // delete the sidecar belonging to a newer (possibly pinned) container.
@@ -617,6 +719,124 @@ mod tests {
         cache.clear(&[]).unwrap();
         assert!(!path.exists());
         assert!(temp.0.join("user-file.txt").exists());
+    }
+
+    #[test]
+    fn clear_unused_preserves_active_sidecars_live_partials_and_foreign_files() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), DEFAULT_CACHE_BYTES).unwrap();
+        let pinned = write_video(&mut cache, "https://example.com/playing.mp4", 123, &[]).unwrap();
+        let unused = write_video(&mut cache, "https://example.com/unused.mp4", 217, &[]).unwrap();
+        let untouched = [
+            "rusttok-stream-123-1.media.part",
+            "rusttok-123-2.media.part",
+            "rusttok-123-3.json.part",
+            "account.dpapi",
+            "session.dpapi",
+            "original-video.mp4",
+            "user-file.txt",
+        ];
+        for name in untouched {
+            fs::write(temp.0.join(name), b"keep").unwrap();
+        }
+        let directory = temp.0.join("0123456789abcdef.mp4");
+        fs::create_dir(&directory).unwrap();
+        fs::write(directory.join("original.mp4"), b"keep").unwrap();
+        let report = cache
+            .clear_unused(std::slice::from_ref(&pinned), || false)
+            .unwrap();
+        assert!(report.complete());
+        assert_eq!(report.removed_media_files, 1);
+        assert_eq!(report.removed_media_bytes, 217);
+        assert_eq!(report.protected_files, 1);
+        assert!(pinned.is_file() && pinned.with_extension("json").is_file());
+        assert!(!unused.exists() && !unused.with_extension("json").exists());
+        for name in untouched {
+            assert_eq!(fs::read(temp.0.join(name)).unwrap(), b"keep");
+        }
+        assert_eq!(fs::read(directory.join("original.mp4")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn clear_unused_limit_and_cancellation_stop_between_real_entries() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), DEFAULT_CACHE_BYTES).unwrap();
+        for index in 0..4 {
+            fs::write(temp.0.join(format!("{index:016x}.mp4")), [1; 10]).unwrap();
+        }
+        let report = cache.clear_unused_with_limit(&[], || false, 2).unwrap();
+        assert!(!report.complete());
+        assert!(report.limit_reached && !report.cancelled);
+        assert_eq!(report.visited_entries, 2);
+        assert_eq!(report.removed_media_files, 2);
+        assert_eq!(report.removed_media_bytes, 20);
+        assert_eq!(cache.entries().unwrap().len(), 2);
+
+        let mut cancellation_checks = 0;
+        let report = cache
+            .clear_unused(&[], || {
+                cancellation_checks += 1;
+                cancellation_checks >= 3
+            })
+            .unwrap();
+        assert!(report.cancelled && !report.complete());
+        assert_eq!(report.removed_media_files, 1);
+        assert_eq!(cache.entries().unwrap().len(), 1);
+        let report = cache.clear_unused(&[], || true).unwrap();
+        assert!(report.cancelled);
+        assert_eq!(report.removed_media_files, 0);
+        assert_eq!(cache.entries().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn clear_unused_reports_unavailable_directory_as_an_error() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), DEFAULT_CACHE_BYTES).unwrap();
+        fs::remove_dir(&temp.0).unwrap();
+        assert!(matches!(
+            cache.clear_unused(&[], || false),
+            Err(ImportError::Io(_))
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clear_unused_does_not_follow_media_symlinks() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.join("cache"), DEFAULT_CACHE_BYTES).unwrap();
+        let original = temp.0.join("original.mp4");
+        fs::write(&original, b"original").unwrap();
+        let link = cache.root().join("0123456789abcdef.mp4");
+        std::os::unix::fs::symlink(&original, &link).unwrap();
+        let report = cache.clear_unused(&[], || false).unwrap();
+        assert!(report.complete());
+        assert_eq!(report.removed_media_files, 0);
+        assert!(fs::symlink_metadata(link).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read(original).unwrap(), b"original");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn clear_unused_reports_locked_files_without_counting_them_as_removed() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), DEFAULT_CACHE_BYTES).unwrap();
+        let path = write_video(&mut cache, "https://example.com/locked.mp4", 100, &[]).unwrap();
+        let locked = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let report = cache.clear_unused(&[], || false).unwrap();
+        assert!(!report.complete());
+        assert_eq!(report.cleanup_errors, 1);
+        assert_eq!(report.removed_media_files, 0);
+        assert_eq!(report.removed_media_bytes, 0);
+        assert!(path.is_file() && path.with_extension("json").is_file());
+        drop(locked);
+        assert!(cache.clear_unused(&[], || false).unwrap().complete());
+        assert!(!path.exists());
     }
 
     #[test]

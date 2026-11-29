@@ -27,6 +27,94 @@ When a frame is available, transfer it into the video rectangle first, then draw
 
 Local sources retain file URLs in the application model. At the Media Foundation boundary, the player converts these URLs to native UTF-16 file paths before calling `SetSource`. This avoids a Windows resolver failure observed with percent-encoded spaces and Polish characters in cached paths. HTTPS URLs, including signed query strings, are passed unchanged. Decoded NUL characters are rejected.
 
+## Fullscreen, quality and cache controls
+
+These controls were added after the recorded `1f8511c` run. Their new Windows
+execution is pending the next CI run; the existing [verification report](validation.md)
+does not establish their runtime behavior.
+
+### Fullscreen and the native settings menu
+
+[`fullscreen.rs`](../src/platform/fullscreen.rs) implements borderless fullscreen
+on the current monitor. The button or F11 changes the existing HWND's styles and
+size without replacing the media source or Media Engine. F11 or Esc restores the
+saved `WINDOWPLACEMENT`, including an originally maximized window. Workspace
+coordinates are restored through `SetWindowPlacement`, not interpreted as screen
+coordinates. Monitor and DPI notifications refit the fullscreen window; this is
+not an exclusive display-mode switch.
+
+The **Ustawienia** button and Ctrl+, open a native Windows popup menu implemented
+in [`playback_settings.rs`](../src/platform/playback_settings.rs). It exposes
+published video qualities and **Wyczyść nieużywany cache**. Playback is paused
+while the synchronous native menu is open, then resumes according to the current
+playback intent. No additional rendering engine or polling timer is involved.
+
+The new fullscreen smoke requires new presented frames and advancing playback
+through fullscreen entry and exit, restoration of normal and maximized window
+state, and an unchanged source-load count. Compilation and geometry-only tests
+are not substitutes for that execution. Physical multi-monitor and DPI-change
+coverage remains a separate test.
+
+### Published H.264 qualities
+
+[`quality.rs`](../src/tiktok/quality.rs) models one post's published H.264
+encodings separately from each encoding's interchangeable CDN mirrors.
+[`client.rs`](../src/tiktok/client.rs) reads `bitrateInfo[].PlayAddr` and its
+optional width, height, bitrate and other descriptors. Labels use actual returned
+dimensions and bitrate rather than inferred resolution names. Signed URLs remain
+unchanged. Invalid optional descriptors can remove an explicit menu choice while
+leaving its already validated addresses available to Auto; ambiguous encoding
+identities are not offered. Media addresses retain the existing limit of 64.
+
+An explicit choice has a deterministic key containing the post ID and encoding
+descriptors, with no URL signature or `PlayAddr.Uri`. The worker resolves that
+key again after a metadata refresh and only tries mirrors in the selected group.
+It cannot use the previously selected encoding's cache entry before this check.
+A missing or ambiguous choice returns an error rather than silently becoming
+Auto. Normal transport refusal and cancellation still stop the operation.
+
+Changing quality records the current playback position, loads the chosen source
+and restores its position through the ordinary bounded seek path while preserving
+playback intent. A new transfer may be required. Auto retains the ordinary source
+and cache selection policy; neither mode performs adaptive bitrate switching.
+The live quality smoke can run only when the returned post has at least two
+distinct selectable encodings. It requires the same post, a different published
+source group, a new load, a restored seek, new frames, advancing playback and
+matching decoder dimensions when provided. Fewer than two suitable encodings
+leave the switch explicitly unverified; they must not set
+`quality_switch_verified=true`.
+
+### Safe asynchronous cache cleanup
+
+[`worker_cache.rs`](../src/platform/worker_cache.rs) gives cleanup one separate
+maintenance slot in the existing transfer worker. The request does not cancel
+the current transfer. The worker emits `CacheClearReady` after its earlier
+transfer results, so a newly prepared file is not protected by an obsolete
+snapshot taken at the initial click. Prefetch is suppressed from the request.
+At Ready, the UI either replies Busy without deletion, or blocks source changes,
+invalidates its speculative cache map and acknowledges the current active file.
+It keeps that guard until the matching final result, including after Esc cancels
+an operation already in progress. Pause, seek, volume and presentation remain
+available. Queued source events still have generation checks.
+
+The acknowledgement wait uses a condition variable with a five-second bound;
+cancel and shutdown wake it. Busy, timeout and cancellation do not schedule a
+retry. [`DiskCache::clear_unused`](../src/cache/mod.rs) visits at most 4096
+directory entries and removes only regular files in the cache's existing owned
+media namespace and their owned sidecars. Active paths, symlinks, foreign names
+and all `.part` spools are preserved. A progressive source continues to own its
+spool until its last owner releases it, even after transfer completion.
+Cleanup does not traverse other directories or operate on session files,
+library entries or original imports.
+
+The final report distinguishes completed cleanup, partial cleanup, Busy,
+cancellation before deletion and failure. Removed byte counts describe deleted
+media files, not guaranteed physical free-space recovery. Tests cover fresh
+pins after a queued Prepared result, cancellation before ACK, timeout, shutdown,
+partial work, foreign files and directory errors; the Windows locked-file test
+and new UI integration still need the pending Windows run. These helper tests
+alone are not an end-to-end click test of the settings action.
+
 ## Validation boundaries
 
 ### Progressive byte stream in 0.4

@@ -12,6 +12,9 @@ RustTok nie zawiera ani nie uruchamia silnika przeglądarki. Interfejs i tekst s
 - Przesyłanie skompresowanego strumienia buforem 64 KiB, bez trzymania całego MP4 w RAM.
 - Jeden bieżący film i najwyżej jeden prefetch. Nowy wybór anuluje nieaktualną pracę; stare wyniki nie mogą zmienić bieżącego filmu.
 - Cache dyskowy 512 MiB, pojedynczy plik do 128 MiB; wybrany plik jest przypięty podczas czyszczenia.
+- Ręczne czyszczenie ma jedno osobne oczekujące żądanie w istniejącym workerze transferu. Przed usuwaniem uzgadnia z UI bieżące przypięcia i blokuje zmianę źródła; nie tworzy kolejnego workera ani aktywnej pętli oczekiwania. Enumeracja jest ograniczona do 4096 wpisów, a pliki progresywne i obce nazwy pozostają poza usuwaniem. Zajętość, przekroczenie czasu uzgodnienia lub anulowanie nie uruchamiają automatycznej kolejnej próby.
+- Pełny ekran zmienia styl i rozmiar tego samego okna; zachowuje silnik Media Foundation oraz źródło. Menu Ustawienia korzysta z natywnych kontrolek Windows, bez dodatkowego renderera ani timera.
+- Lista jakości powstaje z opublikowanych wariantów H.264 i współdzieli limit 64 adresów mediów. Wybór jest związany z postem i jedną grupą lustrzanych adresów; nie generuje URL-i ani nowych wersji pliku.
 - Release: opt-level 3, fat LTO, jedna jednostka codegen, panic abort, usunięte symbole, statyczny CRT.
 
 ## Istotny kompromis
@@ -19,6 +22,10 @@ RustTok nie zawiera ani nie uruchamia silnika przeglądarki. Interfejs i tekst s
 MP4 faststart ze znaną długością korzysta z własnego IMFByteStream nad rosnącym plikiem. Brak kolejnych bajtów oznacza oczekiwanie, nigdy fałszywe EOF. Odczyt asynchroniczny działa na prywatnej kolejce MF; seek i anulowanie mają generacje operacji. Spool mieści się we wspólnym budżecie dyskowym. Inny kontener, nieznana długość lub odrzucenie streamu przez MF mają ograniczoną drogę pełnego pobrania. Seek do niepobranego fragmentu czeka na pobranie prefiksu; nie jest to HTTP Range.
 
 Statyczna karuzela nie uruchamia timera wideo. WIC dekoduje wybrane zdjęcie, nakłada EXIF i skaluje do boku 2048; Direct2D otrzymuje gotowe PBGRA8. Limit wynosi 12 MiB wejścia, 16 MP źródła i 16 MiB gotowych pikseli. Ścieżka dźwiękowa korzysta z tego samego silnika MF i pliku do 16 MiB w istniejącym cache; kontrolki odświeżają się co 250 ms, bez sprawdzania klatek wideo. Pauza i minimalizacja wyłączają ten timer.
+
+Ręczna zmiana jakości otwiera właściwe źródło ponownie i przywraca bieżącą pozycję przez seek. Może wymagać nowego transferu; nie jest bezszwowym adaptacyjnym przełączaniem bitrate. Auto zachowuje zwykły dobór opublikowanych źródeł i dostępnego cache. Brak wybranego wariantu po odświeżeniu danych kończy się jawnym błędem, bez pobierania innej jakości pod tą samą etykietą.
+
+Pełny ekran, wybór jakości i ręczne czyszczenie cache dodano po kodzie `1f8511c`. Ich nowe wykonanie i koszty na Windows oczekują na następny CI. Zapisane obserwacje poniżej pozostają wynikami wcześniejszego kodu i nie dowodzą kosztu tych zmian ani udanego przełączenia jakości.
 
 Początkowy publiczny feed obecnie zawiera mało filmów i nie daje potwierdzonego kursora następnej strony. Nie jest to ograniczenie szybkości renderera ani dowód wydajnego pełnego feedu konta.
 
