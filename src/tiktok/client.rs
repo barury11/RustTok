@@ -4,6 +4,7 @@
 //! as a container for the relevant inert JSON state. Missing data, a denial,
 //! and a successful empty result are deliberately different outcomes.
 
+use super::photo::{PhotoPost, parse_image_post};
 use super::{
     ImportError, MAX_DOCUMENT_BYTES, MediaSource, Video, is_tiktok_media_host, script_payload,
     validate_media_url, validate_tiktok_url, video_id_from_url,
@@ -108,6 +109,7 @@ pub struct PostMetadata {
     pub saves: Option<u64>,
     /// Unmodified addresses supplied by TikTok, with H.264 choices first.
     pub media_candidates: Vec<String>,
+    pub photo: Option<PhotoPost>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -166,10 +168,21 @@ pub fn parse_response(
         let data: Value = serde_json::from_str(json)?;
         return parse_profile_embed(&data, request);
     }
+    let mut ordinary_post_shell = false;
     if let Some(json) = script_payload(text, "__UNIVERSAL_DATA_FOR_REHYDRATION__") {
         let data: Value = serde_json::from_str(json)?;
         if let Some(result) = parse_universal(&data, canonical, request)? {
             return Ok(result);
+        }
+        if matches!(request, BrowseRequest::Video(_))
+            && let Some(context) = data
+                .pointer("/__DEFAULT_SCOPE__/webapp.app-context")
+                .filter(|context| context.is_object())
+        {
+            // A normal HTML shell without video-detail has an observed public
+            // /video alternative for /photo links. A denial is not that state.
+            require_success_if_present(context)?;
+            ordinary_post_shell = true;
         }
     }
     // Legacy video pages are supported only by their explicitly requested ID.
@@ -178,18 +191,24 @@ pub fn parse_response(
         for name in ["SIGI_STATE", "sigi-persisted-data"] {
             if let Some(json) = script_payload(text, name) {
                 let data: Value = serde_json::from_str(json)?;
+                require_success_if_present(&data)?;
                 let expected = expected_video_id(canonical, request)?;
                 let items = data
                     .get("ItemModule")
                     .and_then(Value::as_object)
                     .ok_or_else(missing_data)?;
-                let item = expected
-                    .as_ref()
-                    .and_then(|id| items.get(id))
-                    .ok_or_else(missing_data)?;
-                return single_video(item, canonical, expected.as_deref());
+                let item = expected.as_ref().and_then(|id| items.get(id));
+                if let Some(item) = item {
+                    return single_video(item, canonical, expected.as_deref());
+                }
+                if !ordinary_post_shell {
+                    return Err(missing_data());
+                }
             }
         }
+    }
+    if ordinary_post_shell {
+        return Err(ImportError::MissingPostData);
     }
     Err(missing_data())
 }
@@ -199,6 +218,7 @@ fn parse_universal(
     canonical: &Url,
     request: &BrowseRequest,
 ) -> Result<Option<BrowseResult>, ImportError> {
+    require_success_if_present(data)?;
     let scopes = data
         .get("__DEFAULT_SCOPE__")
         .and_then(Value::as_object)
@@ -320,10 +340,7 @@ pub(super) fn video_and_metadata(
             "TikTok zwrócił inny film niż w podanym odnośniku.",
         ));
     }
-    let stream = item
-        .get("video")
-        .filter(|v| v.is_object())
-        .ok_or_else(|| unavailable("Ten wpis nie zawiera obsługiwanego filmu wideo."))?;
+    let photo = parse_image_post(item)?;
     let author = item
         .pointer("/author/uniqueId")
         .and_then(Value::as_str)
@@ -331,29 +348,44 @@ pub(super) fn video_and_metadata(
         .ok_or_else(missing_data)?;
     let handle = normalized_handle(author)?;
     let caption = optional_text(item, "desc", MAX_TEXT_BYTES)?.unwrap_or("");
-    let candidates = media_candidates(stream)?;
     let author_url = format!("https://www.tiktok.com/@{handle}");
-    let original = if video_id_from_url(canonical).as_deref() == Some(id) {
+    let original = if photo.is_some() {
+        format!("{author_url}/photo/{id}")
+    } else if video_id_from_url(canonical).as_deref() == Some(id) {
         let mut original = canonical.clone();
         original.set_query(None);
         original.to_string()
     } else {
         format!("{author_url}/video/{id}")
     };
-    let duration = match stream.get("duration") {
-        None | Some(Value::Null) => None,
-        Some(value) => Some(
-            value
-                .as_f64()
-                .filter(|d| d.is_finite() && *d >= 0.0)
-                .ok_or_else(|| unavailable("Nieprawidłowy czas filmu w odpowiedzi TikToka."))?,
-        ),
+    let (source, candidates, duration) = if photo.is_some() {
+        (MediaSource::Photos(original.clone()), Vec::new(), None)
+    } else {
+        let stream = item
+            .get("video")
+            .filter(|v| v.is_object())
+            .ok_or_else(|| unavailable("Ten wpis nie zawiera obsługiwanego filmu wideo."))?;
+        let candidates = media_candidates(stream)?;
+        let duration = match stream.get("duration") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_f64()
+                    .filter(|d| d.is_finite() && *d >= 0.0)
+                    .ok_or_else(|| unavailable("Nieprawidłowy czas filmu w odpowiedzi TikToka."))?,
+            ),
+        };
+        (
+            MediaSource::Https(candidates[0].clone()),
+            candidates,
+            duration,
+        )
     };
     let video = Video {
         id: id.into(),
         author: handle.into(),
         caption: caption.into(),
-        source: MediaSource::Https(candidates[0].clone()),
+        source,
         original_url: Some(original),
         duration,
     };
@@ -365,6 +397,7 @@ pub(super) fn video_and_metadata(
         comments: stat(item, "commentCount")?,
         saves: stat(item, "collectCount")?,
         media_candidates: candidates,
+        photo,
     };
     Ok((video, metadata))
 }
@@ -751,6 +784,13 @@ fn require_success(data: &Value) -> Result<(), ImportError> {
     Ok(())
 }
 
+fn require_success_if_present(data: &Value) -> Result<(), ImportError> {
+    if data.get("statusCode").is_some() || data.get("status_code").is_some() {
+        require_success(data)?;
+    }
+    Ok(())
+}
+
 fn stat(item: &Value, name: &str) -> Result<Option<u64>, ImportError> {
     for key in ["statsV2", "stats"] {
         if let Some(stats) = item.get(key).filter(|v| !v.is_null()) {
@@ -920,6 +960,63 @@ mod tests {
         assert_eq!(result.metadata["123"].comments, Some(0));
         assert!(parse(&data, BrowseRequest::Search("rust".into())).is_err());
         assert!(parse(&data, BrowseRequest::Profile("example.user".into())).is_err());
+    }
+
+    #[test]
+    fn photo_posts_keep_the_original_route_and_never_become_video_streams() {
+        // Synthetic fixture for the observed imagePost web schema. A separate
+        // live Windows probe must verify real transport and image decoding.
+        let mut photo = item("123");
+        photo["video"] = json!({"playAddr":"","duration":0});
+        photo["imagePost"] = json!({"images":[{
+            "imageURL":{"urlList":["https://p16.tiktokcdn.com/image.jpeg?signature=a%2Fb"]},
+            "imageWidth":750,"imageHeight":1000
+        }]});
+        let data = html(
+            "webapp.video-detail",
+            json!({"statusCode":0,"itemInfo":{"itemStruct":photo}}),
+        );
+        for route in ["photo", "video"] {
+            let request =
+                BrowseRequest::Video(format!("https://www.tiktok.com/@example.user/{route}/123"));
+            let result = parse(&data, request).unwrap();
+            let expected = "https://www.tiktok.com/@example.user/photo/123";
+            assert_eq!(
+                result.videos[0].source,
+                MediaSource::Photos(expected.into())
+            );
+            assert_eq!(result.videos[0].original_url.as_deref(), Some(expected));
+            assert_eq!(result.videos[0].duration, None);
+            assert!(result.metadata["123"].media_candidates.is_empty());
+            assert_eq!(
+                result.metadata["123"].photo.as_ref().unwrap().images.len(),
+                1
+            );
+            let playlist = super::super::Playlist {
+                version: 1,
+                videos: result.videos.clone(),
+            };
+            let bytes = serde_json::to_vec(&playlist).unwrap();
+            assert_eq!(
+                super::super::parse_playlist(&bytes, None).unwrap(),
+                result.videos
+            );
+        }
+        assert!(
+            parse(
+                &data,
+                BrowseRequest::Video("https://www.tiktok.com/@example.user/photo/999".into())
+            )
+            .is_err()
+        );
+        let data = html(
+            "webapp.foryou.video",
+            json!({"statusCode":0,"itemList":[photo,item("456")]}),
+        );
+        assert_eq!(
+            parse(&data, BrowseRequest::Discover).unwrap().videos.len(),
+            2
+        );
     }
 
     #[test]
@@ -1106,6 +1203,65 @@ mod tests {
             .comments
             .is_empty()
         );
+    }
+
+    #[test]
+    fn missing_post_scope_is_distinct_from_denial_challenge_and_malformed_data() {
+        let request = BrowseRequest::Video("https://www.tiktok.com/@example.user/photo/123".into());
+        let shell = html("webapp.app-context", json!({}));
+        assert!(matches!(
+            parse(&shell, request.clone()),
+            Err(ImportError::MissingPostData)
+        ));
+
+        for data in [
+            html("webapp.video-detail", json!({"statusCode":10216})),
+            html("webapp.app-context", json!({"statusCode":10216})),
+            html("webapp.video-detail", json!({"statusCode":0,"itemInfo":{}})),
+            html("webapp.app-context", Value::Null),
+            b"<html>Verification required: CAPTCHA</html>".to_vec(),
+            b"<script id='__UNIVERSAL_DATA_FOR_REHYDRATION__'>{broken JSON</script>".to_vec(),
+            br#"{"statusCode":10216}"#.to_vec(),
+        ] {
+            let result = parse(&data, request.clone());
+            assert!(result.is_err());
+            assert!(!matches!(result, Err(ImportError::MissingPostData)));
+        }
+        let denied_shell = format!(
+            "<script id='__UNIVERSAL_DATA_FOR_REHYDRATION__'>{}</script>",
+            json!({"statusCode":10216,"__DEFAULT_SCOPE__":{"webapp.app-context":{}}})
+        );
+        assert!(matches!(
+            parse(denied_shell.as_bytes(), request.clone()),
+            Err(ImportError::Unavailable(_))
+        ));
+
+        let with_legacy = |value: Value| {
+            let mut data = shell.clone();
+            data.extend(format!("<script id='SIGI_STATE'>{value}</script>").bytes());
+            data
+        };
+        let usable_legacy = with_legacy(json!({"ItemModule":{"123":item("123")}}));
+        assert_eq!(
+            parse(&usable_legacy, request.clone()).unwrap().videos.len(),
+            1
+        );
+        let empty_legacy = with_legacy(json!({"ItemModule":{}}));
+        assert!(matches!(
+            parse(&empty_legacy, request.clone()),
+            Err(ImportError::MissingPostData)
+        ));
+        let malformed_legacy = with_legacy(json!({"ItemModule":[]}));
+        assert!(matches!(
+            parse(&malformed_legacy, request.clone()),
+            Err(ImportError::Unavailable(_))
+        ));
+        let denied_legacy =
+            with_legacy(json!({"statusCode":10216,"ItemModule":{"123":item("123")}}));
+        assert!(matches!(
+            parse(&denied_legacy, request),
+            Err(ImportError::Unavailable(_))
+        ));
     }
 
     #[test]

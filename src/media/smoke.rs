@@ -2,8 +2,12 @@
 
 use std::{
     fs::{self, File},
-    io::{self, Read},
+    io::{self, Read, Write},
     path::PathBuf,
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -25,7 +29,10 @@ use windows::{
     core::{Error, Result},
 };
 
-use super::{MediaFoundationGuard, MediaPlayer};
+use super::{
+    MediaFoundationGuard, MediaPlayer,
+    byte_stream::{ProgressiveWriter, SourceHandle, StartupKind},
+};
 use crate::{
     cache::{DiskCache, MAX_MEDIA_BYTES},
     tiktok::{ImportError, MediaSource},
@@ -252,4 +259,343 @@ fn native_media_smoke() -> Result<()> {
     assert!(cached_player.is_paused());
     assert!(cached_player.error_description().is_none());
     Ok(())
+}
+
+/// A real local file through the same growing spool used by WinHTTP. A bounded
+/// prefix is held until the first decoded GPU frame: a complete download cannot
+/// accidentally satisfy the progressive-playback assertion on a fast CI host.
+struct SlowProducer {
+    source: SourceHandle,
+    gate: Arc<(Mutex<bool>, Condvar)>,
+    thread: Option<thread::JoinHandle<io::Result<()>>>,
+}
+
+impl SlowProducer {
+    fn start(
+        input: PathBuf,
+        source: SourceHandle,
+        mut writer: ProgressiveWriter,
+    ) -> io::Result<Self> {
+        let gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let worker_gate = Arc::clone(&gate);
+        let worker_source = source.clone();
+        let thread = thread::Builder::new()
+            .name("rusttok-slow-fixture".into())
+            .spawn(move || {
+                let mut file = File::open(input)?;
+                let mut copied = 0u64;
+                let mut buffer = [0u8; 64 * 1024];
+                loop {
+                    if worker_source.snapshot().closed {
+                        return Ok(());
+                    }
+                    if copied >= 2 * 1024 * 1024 {
+                        let mut released = worker_gate
+                            .0
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner());
+                        while !*released && !worker_source.snapshot().closed {
+                            released = worker_gate
+                                .1
+                                .wait_timeout(released, Duration::from_millis(100))
+                                .unwrap_or_else(|error| error.into_inner())
+                                .0;
+                        }
+                    }
+                    // Keep a real unread suffix until cancellation, even on a CI
+                    // machine whose software decoder needs longer for three frames.
+                    // The first-frame gate above is independent of this later gate.
+                    if copied >= worker_source.snapshot().total_bytes - 64 * 1024 {
+                        let mut released = worker_gate
+                            .0
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner());
+                        while !worker_source.snapshot().closed {
+                            released = worker_gate
+                                .1
+                                .wait_timeout(released, Duration::from_millis(100))
+                                .unwrap_or_else(|error| error.into_inner())
+                                .0;
+                        }
+                    }
+                    if worker_source.snapshot().closed {
+                        return Ok(());
+                    }
+                    let count = file.read(&mut buffer)?;
+                    if count == 0 {
+                        return writer.finish();
+                    }
+                    if let Err(error) = writer.write_all(&buffer[..count]) {
+                        if worker_source.snapshot().closed {
+                            return Ok(());
+                        }
+                        return Err(error);
+                    }
+                    copied += count as u64;
+                    thread::sleep(Duration::from_millis(40));
+                }
+            })?;
+        Ok(Self {
+            source,
+            gate,
+            thread: Some(thread),
+        })
+    }
+    fn release(&self) {
+        *self
+            .gate
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = true;
+        self.gate.1.notify_all();
+    }
+    fn stop(&mut self) -> io::Result<()> {
+        self.source.close();
+        self.release();
+        self.thread.take().map_or(Ok(()), |thread| {
+            thread
+                .join()
+                .map_err(|_| io::Error::other("Fixture producer panicked"))?
+        })
+    }
+}
+impl Drop for SlowProducer {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+fn smoke_failure(message: impl AsRef<str>) -> Error {
+    Error::new(E_FAIL, message.as_ref())
+}
+
+fn progressive_wait(
+    player: &MediaPlayer,
+    source: &SourceHandle,
+    stage: &str,
+    mut condition: impl FnMut() -> bool,
+) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(25);
+    loop {
+        if condition() {
+            return Ok(());
+        }
+        if let Some(error) = player.error_description() {
+            return Err(smoke_failure(format!("{stage}: {error}")));
+        }
+        if source.snapshot().failed {
+            return Err(smoke_failure(format!(
+                "{stage}: progressive producer failed"
+            )));
+        }
+        if Instant::now() >= deadline {
+            let progress = source.snapshot();
+            return Err(smoke_failure(format!(
+                "{stage}: timeout; received {}/{}, state {:?}, pending reads {}",
+                progress.downloaded_bytes,
+                progress.total_bytes,
+                progress.startup,
+                progress.pending_reads
+            )));
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn progressive_smoke_run(report: &mut serde_json::Value) -> Result<()> {
+    report["stage"] = "fixture".into();
+    let file = std::env::var_os("RUSTTOK_PROGRESSIVE_TEST_VIDEO").ok_or_else(|| {
+        smoke_failure("Set RUSTTOK_PROGRESSIVE_TEST_VIDEO to a real faststart H.264/AAC MP4")
+    })?;
+    let file = fs::canonicalize(file).map_err(|error| smoke_failure(error.to_string()))?;
+    let total = fs::metadata(&file)
+        .map_err(|error| smoke_failure(error.to_string()))?
+        .len();
+    report["bytes_total"] = total.into();
+    if total < 4 * 1024 * 1024 {
+        return Err(smoke_failure(
+            "Progressive fixture must contain at least 4 MiB of real media",
+        ));
+    }
+    let directory = TestDirectory::new();
+    let _com = TestCom::new()?;
+    let _mf = MediaFoundationGuard::startup()?;
+    let device = test_device()?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let path = directory.0.join("progressive.mp4.part");
+    let (source, writer) = SourceHandle::create(&path, total, Arc::clone(&cancel))
+        .map_err(|error| smoke_failure(error.to_string()))?;
+    let started_at = Instant::now();
+    let mut producer = SlowProducer::start(file, source.clone(), writer)
+        .map_err(|error| smoke_failure(error.to_string()))?;
+    let player = MediaPlayer::new(&device, HWND::default())?;
+    player.set_muted(true)?;
+    report["stage"] = "faststart header".into();
+    progressive_wait(&player, &source, "faststart header", || {
+        source.snapshot().startup != StartupKind::Pending
+    })?;
+    if source.snapshot().startup != StartupKind::FastStart {
+        return Err(smoke_failure(
+            "Fixture does not have a complete moov atom before media data",
+        ));
+    }
+    report["stage"] = "load progressive source".into();
+    player.load_stream(source.clone())?;
+    progressive_wait(
+        &player,
+        &source,
+        "progressive metadata and first video data",
+        || player.is_ready() && player.has_video(),
+    )?;
+    report["decoder_duration_seconds"] = player.duration().into();
+    let (width, height) = player.video_size();
+    report["decoder_width"] = width.into();
+    report["decoder_height"] = height.into();
+    if width == 0 || height == 0 || player.duration() < 10.0 {
+        return Err(smoke_failure(
+            "The progressive fixture did not produce real video metadata",
+        ));
+    }
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: 360,
+        Height: 640,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+        ..Default::default()
+    };
+    let mut texture = None;
+    // SAFETY: The descriptor and output slot describe a valid BGRA render target.
+    unsafe { device.CreateTexture2D(&desc, None, Some(&mut texture))? };
+    let texture = texture.ok_or_else(|| Error::from_hresult(E_FAIL))?;
+    let rect = RECT {
+        left: 0,
+        top: 0,
+        right: 360,
+        bottom: 640,
+    };
+    report["stage"] = "first decoded frame".into();
+    player.play()?;
+    progressive_wait(&player, &source, "first decoded progressive frame", || {
+        player.has_new_frame()
+    })?;
+    player.transfer_frame(&texture, rect)?;
+    let first = source.snapshot();
+    report["bytes_at_first_frame"] = first.downloaded_bytes.into();
+    report["elapsed_first_frame_ms"] = (started_at.elapsed().as_millis() as u64).into();
+    report["start_before_eof"] =
+        (!first.complete && first.downloaded_bytes < first.total_bytes).into();
+    if first.complete || first.downloaded_bytes >= first.total_bytes {
+        return Err(smoke_failure(
+            "First frame arrived only after the complete download",
+        ));
+    }
+    producer.release();
+    let mut frames = 1u64;
+    let playback_deadline = Instant::now() + Duration::from_secs(12);
+    report["stage"] = "advancing decoder".into();
+    while player.current_time() < 0.75 || frames < 3 {
+        if let Some(error) = player.error_description() {
+            return Err(smoke_failure(error));
+        }
+        if Instant::now() >= playback_deadline {
+            return Err(smoke_failure(
+                "Decoder did not advance after its first progressive frame",
+            ));
+        }
+        if player.has_new_frame() {
+            player.transfer_frame(&texture, rect)?;
+            frames += 1;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    report["frames"] = frames.into();
+    report["decoder_play_seconds"] = player.current_time().into();
+    report["stage"] = "seek inside received prefix".into();
+    player.pause()?;
+    player.seek(0.25)?;
+    player.play()?;
+    progressive_wait(
+        &player,
+        &source,
+        "decoded frame after progressive seek",
+        || player.has_new_frame(),
+    )?;
+    player.transfer_frame(&texture, rect)?;
+    report["seek_passed"] = true.into();
+    player.pause()?;
+    report["stage"] = "cancel active transfer".into();
+    if source.snapshot().complete {
+        return Err(smoke_failure(
+            "Slow source completed before cancellation could be tested",
+        ));
+    }
+    producer
+        .stop()
+        .map_err(|error| smoke_failure(error.to_string()))?;
+    if !source.wait_for_idle(Duration::from_secs(5)) || !cancel.load(Ordering::Acquire) {
+        return Err(smoke_failure(
+            "Cancellation did not release pending stream reads",
+        ));
+    }
+    report["bytes_at_cancel"] = source.snapshot().downloaded_bytes.into();
+    report["cancel_passed"] = true.into();
+    drop(player);
+    drop(producer);
+    drop(source);
+    let release_deadline = Instant::now() + Duration::from_secs(3);
+    while path.exists() && Instant::now() < release_deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    if path.exists() {
+        return Err(smoke_failure(
+            "Progressive spool remained after its last owner was released",
+        ));
+    }
+    report["temporary_file_removed"] = true.into();
+    report["stage"] = "complete".into();
+    Ok(())
+}
+
+/// Proves real Media Foundation decode/presentation before a slow producer has
+/// delivered EOF. CI supplies a normal 45-second faststart H.264/AAC MP4.
+#[test]
+#[ignore = "requires Windows MF and RUSTTOK_PROGRESSIVE_TEST_VIDEO, at least 4 MiB"]
+fn native_progressive_media_smoke() -> Result<()> {
+    let mut report = serde_json::json!({
+        "passed": false, "stage": "starting", "bytes_total": 0,
+        "bytes_at_first_frame": null, "elapsed_first_frame_ms": null,
+        "frames": 0, "decoder_play_seconds": 0.0, "start_before_eof": false,
+        "seek_passed": false, "cancel_passed": false,
+        "temporary_file_removed": false, "error": null,
+        "producer_chunk_bytes": 65536, "producer_delay_ms": 40,
+        "held_prefix_bytes": 2097152
+    });
+    let result = progressive_smoke_run(&mut report);
+    report["passed"] = result.is_ok().into();
+    if let Err(error) = &result {
+        report["error"] = error.to_string().into();
+    }
+    if let Some(path) = std::env::var_os("RUSTTOK_PROGRESSIVE_TEST_REPORT") {
+        let path = PathBuf::from(path);
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent).map_err(|error| smoke_failure(error.to_string()))?;
+        }
+        fs::write(
+            path,
+            serde_json::to_vec_pretty(&report).expect("JSON report"),
+        )
+        .map_err(|error| smoke_failure(error.to_string()))?;
+    }
+    println!("{}", serde_json::to_string(&report).expect("JSON report"));
+    result
 }

@@ -2,9 +2,10 @@
 //! mutates the application, avoiding reentrant `&mut App` aliases across COM.
 
 pub mod accessibility;
+mod account_dialog;
 mod dialogs;
 mod native_app;
-mod storage;
+pub(crate) mod storage;
 mod worker;
 
 use std::{
@@ -48,10 +49,11 @@ use windows::{
 
 use crate::{
     app::AppState,
-    media::{MEDIA_EVENT_MESSAGE, MediaFoundationGuard, MediaPlayer},
+    media::{MEDIA_EVENT_MESSAGE, MediaFoundationGuard, MediaPlayer, byte_stream::SourceHandle},
+    network::cookies::CookieSession,
     renderer::Renderer,
     tiktok::{MediaSource, client::BrowseRequest},
-    ui::{Layout, NativePanel, NativeSection, UiAction, UiEntry, UiSnapshot},
+    ui::{Layout, NativePanel, NativeSection, PhotoView, UiAction, UiEntry, UiSnapshot},
 };
 use accessibility::{ACCESSIBILITY_ACTION_MESSAGE, ACCESSIBILITY_FOCUS_MESSAGE, AccessibleWindow};
 use worker::{IoWorker, WORKER_MESSAGE, WorkerEvent};
@@ -356,6 +358,7 @@ struct Options {
     browse: Option<BrowseRequest>,
     library: bool,
     smoke_native: bool,
+    smoke_photo: bool,
     smoke_hold_ms: u64,
 }
 impl Options {
@@ -382,6 +385,13 @@ impl Options {
                     options.smoke = true;
                     options.smoke_native = true;
                     options.browse = Some(BrowseRequest::Discover);
+                }
+                "--smoke-photo" => {
+                    options.smoke = true;
+                    options.smoke_photo = true;
+                    options.browse = Some(BrowseRequest::Video(
+                        "https://www.tiktok.com/@chillezy/photo/7240568259186019630".into(),
+                    ));
                 }
                 "--smoke-hold-ms" => {
                     options.smoke_hold_ms = args
@@ -472,6 +482,7 @@ struct SliderDrag {
 struct Application {
     // Fields drop in declaration order: callback owners before device/window.
     worker: IoWorker,
+    cookies: CookieSession,
     player: MediaPlayer,
     renderer: Renderer,
     state: AppState,
@@ -495,6 +506,13 @@ struct Application {
     cache_generation: Option<u64>,
     browse_generation: Option<u64>,
     play_generation: Option<u64>,
+    photo_generation: Option<u64>,
+    streaming_generation: Option<u64>,
+    active_stream: Option<SourceHandle>,
+    stream_fallback_used: bool,
+    first_frame_stream_bytes: Option<(u64, u64, bool)>,
+    photo_fingerprint: Option<u64>,
+    photo_presented: Vec<(usize, u64)>,
     native_data: native_app::NativeData,
     cached: HashMap<String, PathBuf>,
     active_cached_path: Option<PathBuf>,
@@ -518,7 +536,7 @@ impl Application {
         } else {
             storage::data_directory()?
         };
-        let (session, warning) = if options.smoke {
+        let (session, mut warning) = if options.smoke {
             (Default::default(), None)
         } else {
             match storage::load(&data_root) {
@@ -526,15 +544,27 @@ impl Application {
                 Err(error) => (Default::default(), Some(error)),
             }
         };
+        let cookies = if options.smoke {
+            CookieSession::default()
+        } else {
+            match storage::load_account_session(&data_root) {
+                Ok(session) => session.unwrap_or_default(),
+                Err(error) => {
+                    warning.get_or_insert(error);
+                    CookieSession::default()
+                }
+            }
+        };
         let renderer = Renderer::new(hwnd)?;
         let player = MediaPlayer::new(renderer.device(), hwnd)?;
         player.set_loop(true)?;
         player.set_volume(session.volume as f64)?;
         player.set_muted(session.muted)?;
-        let worker =
-            IoWorker::new(hwnd, data_root.join("cache")).map_err(|e| fail(e.to_string()))?;
+        let worker = IoWorker::new(hwnd, data_root.join("cache"), cookies.clone())
+            .map_err(|e| fail(e.to_string()))?;
         let mut app = Self {
             worker,
+            cookies,
             player,
             renderer,
             state: AppState::new(session),
@@ -558,6 +588,13 @@ impl Application {
             cache_generation: None,
             browse_generation: None,
             play_generation: None,
+            photo_generation: None,
+            streaming_generation: None,
+            active_stream: None,
+            stream_fallback_used: false,
+            first_frame_stream_bytes: None,
+            photo_fingerprint: None,
+            photo_presented: Vec::new(),
             native_data: native_app::NativeData::default(),
             cached: HashMap::new(),
             active_cached_path: None,
@@ -687,6 +724,7 @@ impl Application {
         self.view.native.detail_offset = 0;
         self.browse_generation = None;
         self.play_generation = None;
+        self.photo_generation = None;
         self.view.status = "Importowanie…".into();
         self.view.is_loading = !self.active_source;
         self.import_generation = Some(self.worker.import(inputs));
@@ -694,12 +732,120 @@ impl Application {
         self.dirty = true;
     }
 
+    fn reset_media(&mut self) -> Result<()> {
+        if self.active_source {
+            self.player.pause()?;
+        }
+        self.active_source = false;
+        self.wants_play = false;
+        self.worker.cancel_stream();
+        if let Some(source) = self.active_stream.take() {
+            source.close();
+        }
+        self.streaming_generation = None;
+        self.stream_fallback_used = false;
+        self.photo_generation = None;
+        self.photo_fingerprint = None;
+        self.photo_presented.clear();
+        self.renderer.clear_photo();
+        self.view.photo = None;
+        self.view.has_video = false;
+        // Keep the last MF file pinned until another source replaces it. A
+        // paused engine can still own its file while a photo is being shown.
+        Ok(())
+    }
+
+    fn request_photo(&mut self, index: usize) {
+        let Some(video) = self.state.current().cloned() else {
+            return;
+        };
+        if !matches!(video.source, MediaSource::Photos(_)) {
+            return;
+        }
+        let count = self
+            .native_data
+            .metadata
+            .get(&video.id)
+            .and_then(|metadata| metadata.photo.as_ref())
+            .map_or(0, |photo| photo.images.len());
+        if count != 0 && index >= count {
+            return;
+        }
+        let cancelled_comments =
+            self.browse_generation.is_some() && self.view.native.panel == NativePanel::Comments;
+        self.import_generation = None;
+        self.cache_generation = None;
+        self.browse_generation = None;
+        self.play_generation = None;
+        self.renderer.clear_photo();
+        self.photo_fingerprint = None;
+        self.view.photo = Some(PhotoView {
+            post_identity: crate::app::video_key(&video),
+            index,
+            count,
+            ready: false,
+        });
+        self.view.is_loading = true;
+        self.view.has_video = false;
+        self.view.status = format!("Pobieranie zdjęcia {}…", index + 1);
+        if cancelled_comments {
+            self.native_data.detail_notice =
+                "Pobieranie komentarzy przerwano przy zmianie zdjęcia.".into();
+        } else if self.view.native.panel != NativePanel::Comments {
+            self.native_data.detail_notice.clear();
+        }
+        self.photo_generation = Some(self.worker.photo(video, index));
+        self.view_dirty = true;
+        self.dirty = true;
+    }
+
+    fn fallback_to_cached_video(&mut self) -> Result<bool> {
+        if self.stream_fallback_used
+            || self
+                .active_stream
+                .as_ref()
+                .is_some_and(|source| source.snapshot().failed)
+        {
+            return Ok(false);
+        }
+        let Some(video) = self.state.current().cloned().filter(|video| {
+            matches!(video.source, MediaSource::Https(_))
+                && video
+                    .original_url
+                    .as_deref()
+                    .is_some_and(|url| crate::tiktok::validate_tiktok_url(url).is_ok())
+        }) else {
+            return Ok(false);
+        };
+        self.stream_fallback_used = true;
+        self.player.pause()?;
+        self.worker.cancel_stream();
+        if let Some(source) = self.active_stream.take() {
+            source.close();
+        }
+        self.streaming_generation = None;
+        self.active_source = false;
+        self.view.has_video = false;
+        self.view.is_loading = true;
+        self.play_generation = Some(
+            self.worker
+                .prepare_cached(video, self.active_cached_path.iter().cloned().collect()),
+        );
+        self.view.status = "Próba odtworzenia po pełnym pobraniu pliku…".into();
+        self.view_dirty = true;
+        self.dirty = true;
+        self.update_timer();
+        Ok(true)
+    }
+
     fn select(&mut self, index: usize) -> Result<()> {
         self.cancel_slider_drag();
         let Some(video) = self.state.session.videos.get(index).cloned() else {
             return Ok(());
         };
+        let protected: Vec<_> = self.active_cached_path.iter().cloned().collect();
         self.worker.cancel();
+        self.reset_media()?;
         self.import_generation = None;
         self.cache_generation = None;
         self.browse_generation = None;
@@ -712,8 +858,6 @@ impl Application {
         self.native_data.comments_have_more = false;
         self.native_data.detail_notice.clear();
         let mut source = video.source.as_player_source();
-        let protected: Vec<_> = self.active_cached_path.iter().cloned().collect();
-        self.player.pause()?;
         self.active_source = false;
         let mut from_cache = false;
         if let MediaSource::Https(url) = &video.source
@@ -730,6 +874,12 @@ impl Application {
         self.view.is_loading = true;
         self.view_dirty = true;
         self.dirty = true;
+        if matches!(video.source, MediaSource::Photos(_)) {
+            self.wants_play = false;
+            self.request_photo(0);
+            self.update_timer();
+            return Ok(());
+        }
         if !from_cache
             && matches!(video.source, MediaSource::Https(_))
             && video
@@ -758,6 +908,13 @@ impl Application {
     }
 
     fn prefetch(&mut self) {
+        if self
+            .active_stream
+            .as_ref()
+            .is_some_and(|source| !source.snapshot().complete)
+        {
+            return;
+        }
         if self.import_generation.is_some()
             || self.cache_generation.is_some()
             || self.browse_generation.is_some()
@@ -775,7 +932,7 @@ impl Application {
         if self.cached.get(url).is_some_and(|p| p.is_file()) {
             return;
         }
-        self.cache_generation = Some(self.worker.prepare(
+        self.cache_generation = Some(self.worker.prepare_cached(
             self.state.session.videos[next].clone(),
             self.active_cached_path.iter().cloned().collect(),
         ));
@@ -819,6 +976,7 @@ impl Application {
                     title: video.caption.clone(),
                     author: video.author.clone(),
                     bookmarked: self.state.is_bookmarked(video),
+                    is_photo: matches!(video.source, MediaSource::Photos(_)),
                 }
             })
             .collect();
@@ -940,6 +1098,77 @@ impl Application {
             self.cancel_slider_drag();
         }
         match action {
+            UiAction::Account => {
+                if self.options.smoke {
+                    return Ok(());
+                }
+                let epoch_before = match self.cookies.epoch() {
+                    Ok(epoch) => epoch,
+                    Err(error) => {
+                        self.view.status = error.to_string();
+                        self.dirty = true;
+                        return Ok(());
+                    }
+                };
+                let playing = self.active_source && !self.player.is_paused();
+                if self.active_source {
+                    self.player.pause()?;
+                }
+                self.update_timer();
+                let result =
+                    account_dialog::open_account(self.hwnd, self.cookies.clone(), &self.data_root);
+                let session_changed = !self
+                    .cookies
+                    .epoch()
+                    .is_ok_and(|epoch| epoch == epoch_before);
+                if session_changed {
+                    self.worker.cancel();
+                    self.reset_media()?;
+                    self.import_generation = None;
+                    self.cache_generation = None;
+                    self.browse_generation = None;
+                    self.play_generation = None;
+                    self.native_data = native_app::NativeData::default();
+                    self.state.session.selected = None;
+                    self.state.result_keys = None;
+                    self.state.bookmarks_only = false;
+                    self.view.native.section = NativeSection::Library;
+                    self.view.native.panel = NativePanel::Details;
+                    self.view.native.detail_offset = 0;
+                    self.view.is_loading = false;
+                } else if playing
+                    && self.active_source
+                    && self.wants_play
+                    && !self.minimized
+                    && self.player.is_ready()
+                {
+                    self.player.play()?;
+                }
+                self.view.status = match result {
+                    Ok(Some(identity)) => match identity.username.or(identity.display_name) {
+                        Some(name) => format!("TikTok potwierdził sesję konta: {name}."),
+                        None => "TikTok potwierdził sesję konta.".into(),
+                    },
+                    Ok(None) => "Okno konta zamknięte.".into(),
+                    Err(error) => format!("Nie można otworzyć okna konta: {error}"),
+                };
+                self.view_dirty = true;
+            }
+            UiAction::PhotoPrevious | UiAction::PhotoNext => {
+                if let Some(photo) = &self.view.photo {
+                    let next = if action == UiAction::PhotoNext {
+                        photo
+                            .index
+                            .checked_add(1)
+                            .filter(|index| *index < photo.count)
+                    } else {
+                        photo.index.checked_sub(1)
+                    };
+                    if let Some(index) = next {
+                        self.request_photo(index);
+                    }
+                }
+            }
             UiAction::Discover => self.browse(BrowseRequest::Discover)?,
             UiAction::Search => {
                 if let Some(query) = dialogs::search(self.hwnd)? {
@@ -959,12 +1188,15 @@ impl Application {
             UiAction::RefreshFeed => {
                 if let Some(request) = self.native_data.request.clone() {
                     self.browse(request)?;
+                } else if self.view.photo.is_some() {
+                    let index = self.view.photo.as_ref().map_or(0, |photo| photo.index);
+                    self.request_photo(index);
                 }
             }
             UiAction::ShowComments => {
-                if self.play_generation.is_some() {
+                if self.play_generation.is_some() || self.photo_generation.is_some() {
                     self.view.status =
-                        "Trwa pobieranie filmu. Komentarze możesz otworzyć po jego zakończeniu."
+                        "Trwa przygotowanie materiału. Komentarze możesz otworzyć za chwilę."
                             .into();
                     self.dirty = true;
                     return Ok(());
@@ -1029,8 +1261,10 @@ impl Application {
                 self.view_dirty = true;
             }
             UiAction::OpenFile | UiAction::ImportUrl => {
-                let playing = !self.player.is_paused();
-                self.player.pause()?;
+                let playing = self.active_source && !self.player.is_paused();
+                if self.active_source {
+                    self.player.pause()?;
+                }
                 self.update_timer();
                 let result = if action == UiAction::OpenFile {
                     dialogs::open_files(self.hwnd).map(|p| {
@@ -1041,7 +1275,7 @@ impl Application {
                 } else {
                     dialogs::import_url(self.hwnd).map(|url| url.into_iter().collect())
                 };
-                if playing {
+                if playing && self.active_source && self.wants_play && !self.minimized {
                     self.player.play()?;
                 }
                 match result {
@@ -1067,6 +1301,9 @@ impl Application {
                 }
             }
             UiAction::TogglePlayback => {
+                if self.view.photo.is_some() {
+                    return Ok(());
+                }
                 if self.play_generation.is_some() {
                     self.wants_play = !self.wants_play;
                     self.view.status = if self.wants_play {
@@ -1119,21 +1356,23 @@ impl Application {
                 self.show_library(action == UiAction::ShowBookmarks)?
             }
             UiAction::ShowHelp => {
-                let playing = !self.player.is_paused();
-                self.player.pause()?;
+                let playing = self.active_source && !self.player.is_paused();
+                if self.active_source {
+                    self.player.pause()?;
+                }
                 self.update_timer();
                 // SAFETY: Constant strings and a live owner window for a modal message.
                 unsafe {
                     MessageBoxW(
                         Some(self.hwnd),
                         w!(
-                            "Ctrl+T — publiczne filmy TikToka\nCtrl+F — szukaj\nCtrl+O — otwórz pliki / playlistę JSON\nCtrl+L — importuj link\nCtrl+V — importuj link ze schowka\nF5 — odśwież bieżący widok\nSpacja / K — odtwarzaj lub pauza\n↑ / ↓ — poprzedni / następny film\n← / → — przewiń o 5 sekund\nM — wyciszenie\nB — lokalna zakładka\n+ / − — głośność\nTab / Shift+Tab — zmiana kontrolki\nEnter — aktywuj kontrolkę\nEsc — anuluj pobieranie\n\nCały interfejs jest natywny. Sesja gościa nie daje dostępu do funkcji konta; aktualny zakres znajduje się w panelu Możliwości."
+                            "Ctrl+T — publiczne posty TikToka\nCtrl+F — szukaj\nCtrl+O — otwórz pliki / playlistę JSON\nCtrl+L — importuj link\nCtrl+V — importuj link ze schowka\nF5 — odśwież bieżący widok\nSpacja / K — odtwarzaj lub pauza\n↑ / ↓ — poprzedni / następny post\n← / → — zdjęcia karuzeli lub przewinięcie filmu o 5 sekund\nM — wyciszenie\nB — lokalna zakładka\n+ / − — głośność\nTab / Shift+Tab — zmiana kontrolki\nEnter — aktywuj kontrolkę\nEsc — anuluj pobieranie\n\nCały interfejs jest natywny. Logowanie QR znajduje się w oknie Konto; odpowiedź serwisu określa jego dostępność. Aktualny zakres funkcji znajduje się w panelu Możliwości."
                         ),
                         w!("Skróty i możliwości — RustTok"),
                         MB_OK | MB_ICONINFORMATION,
                     );
                 }
-                if playing {
+                if playing && self.active_source && self.wants_play && !self.minimized {
                     self.player.play()?;
                 }
             }
@@ -1200,6 +1439,13 @@ impl Application {
             0x26 => self.action(UiAction::Previous)?,
             0x28 => self.action(UiAction::Next)?,
             0x25 | 0x27 => {
+                if self.view.photo.is_some() {
+                    return self.action(if key == 0x25 {
+                        UiAction::PhotoPrevious
+                    } else {
+                        UiAction::PhotoNext
+                    });
+                }
                 let direction = if key == 0x25 { -5.0 } else { 5.0 };
                 if self.active_source && self.player.is_ready() {
                     self.player
@@ -1214,11 +1460,39 @@ impl Application {
             0x70 if !repeated => self.action(UiAction::ShowHelp)?,
             0x74 if !repeated => self.action(UiAction::RefreshFeed)?,
             0x1b => {
+                let cancelling_command = self.import_generation.is_some()
+                    || self.browse_generation.is_some()
+                    || self.photo_generation.is_some();
+                let stop_current_stream = !cancelling_command
+                    && self
+                        .active_stream
+                        .as_ref()
+                        .is_some_and(|source| !source.snapshot().complete);
+                if self.play_generation.is_some()
+                    || self.cache_generation.is_some()
+                    || stop_current_stream
+                {
+                    self.worker.cancel_stream();
+                }
+                if stop_current_stream {
+                    if self.active_source {
+                        self.player.pause()?;
+                    }
+                    if let Some(source) = self.active_stream.take() {
+                        source.close();
+                    }
+                    self.active_source = false;
+                    self.wants_play = false;
+                    self.streaming_generation = None;
+                    self.view.has_video = false;
+                    self.update_timer();
+                }
                 self.worker.cancel();
                 self.import_generation = None;
                 self.cache_generation = None;
                 self.browse_generation = None;
                 self.play_generation = None;
+                self.photo_generation = None;
                 self.native_data.detail_notice = "Anulowano pobieranie.".into();
                 self.view.is_loading = self.active_source && !self.player.is_ready();
                 self.view.status = "Anulowano import / pobieranie.".into();
@@ -1337,6 +1611,9 @@ impl Application {
                     let Some(error) = self.player.error_description() else {
                         return Ok(());
                     };
+                    if self.active_stream.is_some() && self.fallback_to_cached_video()? {
+                        return Ok(());
+                    }
                     self.cancel_slider_drag();
                     self.wants_play = false;
                     self.view.is_loading = false;
@@ -1400,6 +1677,149 @@ impl Application {
                                 }
                             }
                         }
+                        WorkerEvent::PhotoReady {
+                            generation,
+                            index,
+                            result,
+                        } if self.photo_generation == Some(generation) => {
+                            self.photo_generation = None;
+                            match result {
+                                Ok(prepared) => {
+                                    if self.state.current().is_none_or(|video| {
+                                        video.source.as_player_source() != prepared.requested_source
+                                            && crate::app::video_key(video)
+                                                != crate::app::video_key(&prepared.video)
+                                    }) {
+                                        continue;
+                                    }
+                                    let count = prepared
+                                        .metadata
+                                        .photo
+                                        .as_ref()
+                                        .map_or(0, |photo| photo.images.len());
+                                    if count == 0
+                                        || prepared.index >= count
+                                        || prepared.index != index
+                                    {
+                                        return Err(fail(
+                                            "Nieprawidłowy indeks zwróconego zdjęcia.",
+                                        ));
+                                    }
+                                    if self.options.smoke_photo && count < 2 {
+                                        return Err(fail(
+                                            "Próbka karuzeli nie zawiera dwóch dostępnych zdjęć.",
+                                        ));
+                                    }
+                                    self.renderer.set_photo(&prepared.frame)?;
+                                    self.photo_fingerprint = self.options.smoke_photo.then(|| {
+                                        crate::tiktok::stable_hash(&prepared.frame.pixels)
+                                    });
+                                    let identity = crate::app::video_key(&prepared.video);
+                                    if let Some(video) =
+                                        self.state.session.videos.iter_mut().find(|video| {
+                                            crate::app::video_key(video) == identity
+                                                || video.source.as_player_source()
+                                                    == prepared.requested_source
+                                        })
+                                    {
+                                        *video = prepared.video.clone();
+                                    }
+                                    self.native_data
+                                        .metadata
+                                        .insert(prepared.video.id.clone(), prepared.metadata);
+                                    self.view.photo = Some(PhotoView {
+                                        post_identity: identity,
+                                        index,
+                                        count,
+                                        ready: true,
+                                    });
+                                    self.view.is_loading = false;
+                                    self.view.status = format!(
+                                        "Zdjęcie {} z {} • ← / →: zdjęcia",
+                                        index + 1,
+                                        count
+                                    );
+                                    if self.view.native.panel != NativePanel::Comments {
+                                        self.native_data.detail_notice.clear();
+                                    }
+                                }
+                                Err(error) => {
+                                    if self.options.smoke {
+                                        return Err(fail(error));
+                                    }
+                                    self.view.is_loading = false;
+                                    self.view.status = error.clone();
+                                    self.native_data.detail_notice = error;
+                                }
+                            }
+                            self.view_dirty = true;
+                            self.dirty = true;
+                        }
+                        WorkerEvent::StreamStarted {
+                            generation,
+                            video,
+                            requested_source,
+                            source,
+                            metadata,
+                        } if self.play_generation == Some(generation) => {
+                            self.play_generation = None;
+                            let identity = crate::app::video_key(&video);
+                            if self.state.current().is_none_or(|current| {
+                                crate::app::video_key(current) != identity
+                                    && current.source.as_player_source() != requested_source
+                            }) {
+                                source.close();
+                                continue;
+                            }
+                            if let Some(current) =
+                                self.state.session.videos.iter_mut().find(|current| {
+                                    crate::app::video_key(current) == identity
+                                        || current.source.as_player_source() == requested_source
+                                })
+                            {
+                                *current = video.clone();
+                            }
+                            if let Some(metadata) = metadata {
+                                self.native_data.metadata.insert(video.id.clone(), metadata);
+                            }
+                            self.streaming_generation = Some(generation);
+                            self.active_stream = Some(source.clone());
+                            if let Err(error) = self.player.load_stream(source) {
+                                if !self.fallback_to_cached_video()? {
+                                    return Err(error);
+                                }
+                                continue;
+                            }
+                            self.active_cached_path = None;
+                            self.active_source = true;
+                            self.view.is_loading = true;
+                            self.view.status =
+                                "Odtwarzanie rozpocznie się w trakcie pobierania…".into();
+                            self.view_dirty = true;
+                            self.dirty = true;
+                        }
+                        WorkerEvent::StreamFinished { generation, result }
+                            if self.streaming_generation == Some(generation) =>
+                        {
+                            if let Err(error) = result {
+                                self.player.pause()?;
+                                self.active_source = false;
+                                self.wants_play = false;
+                                self.view.has_video = false;
+                                self.view.is_loading = false;
+                                self.view.status = error.clone();
+                                self.native_data.detail_notice = error.clone();
+                                if self.options.smoke {
+                                    return Err(fail(error));
+                                }
+                            } else {
+                                self.prefetch();
+                            }
+                            self.view_dirty = true;
+                            self.dirty = true;
+                            self.update_timer();
+                        }
+                        WorkerEvent::StreamStarted { source, .. } => source.close(),
                         WorkerEvent::Prepared { generation, result }
                             if self.play_generation == Some(generation)
                                 || self.cache_generation == Some(generation) =>
@@ -1469,10 +1889,16 @@ impl Application {
             Event::Timer => {
                 if self.options.smoke
                     && self.started.elapsed()
-                        > Duration::from_secs(if self.options.smoke_native { 120 } else { 30 })
+                        > Duration::from_secs(
+                            if self.options.smoke_native || self.options.smoke_photo {
+                                120
+                            } else {
+                                30
+                            },
+                        )
                 {
                     return Err(fail(
-                        "Test uruchomienia przekroczył limit bez poprawnej klatki wideo.",
+                        "Test uruchomienia przekroczył limit bez poprawnie wyświetlonego materiału.",
                     ));
                 }
                 if let Some(finished) = self.smoke_finished_at
@@ -1485,6 +1911,9 @@ impl Application {
                         Ok(true) => self.dirty = true,
                         Ok(false) => {}
                         Err(error) => {
+                            if self.active_stream.is_some() && self.fallback_to_cached_video()? {
+                                return Ok(());
+                            }
                             self.wants_play = false;
                             let _ = self.player.pause();
                             self.update_timer();
@@ -1583,9 +2012,23 @@ impl Application {
             self.last_accessibility_update = Instant::now();
             self.last_accessibility_focus = self.view.focused;
         }
+        let photo_ready = self.view.photo.as_ref().is_some_and(|photo| photo.ready);
+        let photo_smoke_finished = self.options.smoke_photo
+            && self
+                .view
+                .photo
+                .as_ref()
+                .is_some_and(|photo| photo.ready && photo.index == 1)
+            && self.photo_presented.iter().any(|(index, fingerprint)| {
+                *index == 0
+                    && self
+                        .photo_fingerprint
+                        .is_some_and(|current| current != *fingerprint)
+            });
         let finished = self.options.smoke
             && self.smoke_finished_at.is_none()
             && (self.options.smoke_ui
+                || photo_smoke_finished
                 || (self.view.has_video
                     && self.video_frames >= 8
                     && self.view.current_time
@@ -1593,8 +2036,20 @@ impl Application {
         if finished && let Some(path) = self.options.screenshot.take() {
             self.renderer.request_capture(path);
         }
+        if self.options.smoke_photo
+            && photo_ready
+            && self.photo_presented.is_empty()
+            && let Some(path) = &self.options.screenshot
+        {
+            let stem = path
+                .file_stem()
+                .unwrap_or_else(|| OsStr::new("native-photo"))
+                .to_string_lossy();
+            self.renderer
+                .request_capture(path.with_file_name(format!("{stem}-first.bmp")));
+        }
         if !self.options.smoke
-            && (self.view.has_video || self.options.inputs.is_empty())
+            && (self.view.has_video || photo_ready || self.options.inputs.is_empty())
             && let Some(path) = self.options.screenshot.take()
         {
             self.renderer.request_capture(path);
@@ -1606,8 +2061,28 @@ impl Application {
         self.frames += 1;
         if self.view.has_video {
             self.video_frames += 1;
+            if self.first_video_frame_ms.is_none()
+                && let Some(source) = &self.active_stream
+            {
+                let snapshot = source.snapshot();
+                self.first_frame_stream_bytes = Some((
+                    snapshot.downloaded_bytes,
+                    snapshot.total_bytes,
+                    snapshot.complete,
+                ));
+            }
             self.first_video_frame_ms
                 .get_or_insert(self.started.elapsed().as_secs_f64() * 1000.0);
+        }
+        if self.options.smoke_photo
+            && let Some(photo) = self.view.photo.as_ref().filter(|photo| photo.ready)
+            && let Some(fingerprint) = self.photo_fingerprint
+            && !self
+                .photo_presented
+                .iter()
+                .any(|(index, _)| *index == photo.index)
+        {
+            self.photo_presented.push((photo.index, fingerprint));
         }
         self.first_present_ms
             .get_or_insert(self.started.elapsed().as_secs_f64() * 1000.0);
@@ -1619,7 +2094,7 @@ impl Application {
                 }
                 let report = serde_json::json!({
                     "passed": true,
-                    "kind": if self.options.smoke_ui { "ui" } else if self.options.smoke_native { "native_tiktok" } else { "playback" },
+                    "kind": if self.options.smoke_ui { "ui" } else if self.options.smoke_photo { "native_photo" } else if self.options.smoke_native { "native_tiktok" } else { "playback" },
                     "rendered_frames": self.frames,
                     "video_frames_transferred": self.video_frames,
                     "playback_seconds": self.view.current_time,
@@ -1630,10 +2105,21 @@ impl Application {
                     "architecture": std::env::consts::ARCH,
                     "browser_engine": false,
                     "native_ui": true,
-                    "native_https": self.options.smoke_native,
+                    "native_https": self.options.smoke_native || self.options.smoke_photo,
                     "public_video_count": self.state.session.videos.len(),
                     "current_video_id": self.state.current().map(|video| &video.id),
-                    "playback_from_cache": self.active_cached_path.is_some(),
+                    "playback_from_cache": self.active_source && self.active_cached_path.is_some(),
+                    "media_source_kind": if photo_ready { "native_photo" } else if self.active_stream.is_some() { "progressive_stream" } else if self.active_cached_path.is_some() && self.active_source { "disk_cache" } else if self.active_source { "direct_media" } else { "none" },
+                    "first_frame_downloaded_bytes": self.first_frame_stream_bytes.map(|(bytes,_,_)| bytes),
+                    "first_frame_total_bytes": self.first_frame_stream_bytes.map(|(_,total,_)| total),
+                    "first_frame_before_download_complete": self.first_frame_stream_bytes.map(|(bytes,total,complete)| !complete && bytes < total),
+                    "stream_fallback_used": self.stream_fallback_used,
+                    "photo_count": self.view.photo.as_ref().map(|photo| photo.count),
+                    "photo_index": self.view.photo.as_ref().map(|photo| photo.index),
+                    "photo_indices_presented": self.photo_presented.iter().map(|(index,_)| *index).collect::<Vec<_>>(),
+                    "photo_pixel_fingerprints": self.photo_presented.iter().map(|(_,fingerprint)| format!("{fingerprint:016x}")).collect::<Vec<_>>(),
+                    "photo_navigation_verified": photo_smoke_finished,
+                    "photo_audio_verified": false,
                     "account_features_verified": false,
                 });
                 std::fs::write(
@@ -1644,6 +2130,18 @@ impl Application {
             }
             self.smoke_finished_at = Some(Instant::now());
             self.closing = self.options.smoke_hold_ms == 0;
+        } else if self.options.smoke_photo
+            && self.smoke_finished_at.is_none()
+            && self
+                .view
+                .photo
+                .as_ref()
+                .is_some_and(|photo| photo.ready && photo.index == 0)
+            && self.photo_presented.iter().any(|(index, _)| *index == 0)
+        {
+            // Exercise the actual native UI action after presenting image one.
+            // No second image is downloaded or marked displayed before this.
+            self.action(UiAction::PhotoNext)?;
         }
         Ok(())
     }

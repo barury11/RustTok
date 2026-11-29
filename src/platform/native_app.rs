@@ -30,10 +30,10 @@ impl Application {
         if matches!(
             request,
             BrowseRequest::Comments { .. } | BrowseRequest::MoreComments { .. }
-        ) && self.play_generation.is_some()
+        ) && (self.play_generation.is_some() || self.photo_generation.is_some())
         {
             self.view.status =
-                "Trwa pobieranie filmu. Komentarze możesz otworzyć po jego zakończeniu.".into();
+                "Trwa przygotowanie materiału. Komentarze możesz otworzyć za chwilę.".into();
             self.dirty = true;
             return Ok(());
         }
@@ -55,9 +55,7 @@ impl Application {
             self.view.native.panel = NativePanel::Comments;
             self.native_data.detail_notice = "Pobieranie publicznych komentarzy…".into();
         } else {
-            self.player.pause()?;
-            self.wants_play = false;
-            self.active_source = false;
+            self.reset_media()?;
             self.state.session.selected = None;
             self.state.result_keys = Some(BTreeSet::new());
             self.state.bookmarks_only = false;
@@ -126,12 +124,36 @@ impl Application {
                     format!("Pobrano komentarze: {}.", self.native_data.comments.len());
             }
         } else {
+            let smoke_video = if self.options.smoke_native {
+                Some(
+                    page.videos
+                        .iter()
+                        .find(|video| matches!(video.source, MediaSource::Https(_)))
+                        .map(video_key)
+                        .ok_or_else(|| {
+                            fail("Publiczny zestaw nie zawiera filmu do testu odtwarzania.")
+                        })?,
+                )
+            } else {
+                None
+            };
             self.native_data.notice = page.notice;
             self.native_data.profile = page.profile;
             self.native_data.metadata.extend(page.metadata);
             self.state.result_keys = Some(page.videos.iter().map(video_key).collect());
             self.state.session.selected = None;
-            if let Some(index) = self.state.append(page.videos) {
+            let first = self.state.append(page.videos);
+            let first = smoke_video
+                .as_ref()
+                .and_then(|key| {
+                    self.state
+                        .session
+                        .videos
+                        .iter()
+                        .position(|video| &video_key(video) == key)
+                })
+                .or(first);
+            if let Some(index) = first {
                 self.select(index)?;
             } else {
                 self.active_source = false;
@@ -162,12 +184,13 @@ impl Application {
     }
 
     pub(super) fn show_library(&mut self, saved: bool) -> Result<()> {
-        let interrupted_prepare = self.play_generation.is_some();
+        let interrupted_prepare = self.play_generation.is_some() || self.photo_generation.is_some();
         self.worker.cancel();
         self.import_generation = None;
         self.cache_generation = None;
         self.browse_generation = None;
         self.play_generation = None;
+        self.photo_generation = None;
         self.state.result_keys = None;
         self.state.bookmarks_only = saved;
         self.native_data.request = None;
@@ -206,9 +229,7 @@ impl Application {
             if let Some(&first) = visible.first() {
                 self.select(first)?;
             } else {
-                self.player.pause()?;
-                self.active_source = false;
-                self.wants_play = false;
+                self.reset_media()?;
                 self.state.session.selected = None;
                 self.view.is_loading = false;
                 self.update_timer();
@@ -228,13 +249,15 @@ impl Application {
         self.view.native.can_copy_link = current
             .and_then(|video| video.original_url.as_ref())
             .is_some();
-        self.view.native.can_refresh = self.native_data.request.is_some();
+        self.view.native.can_refresh =
+            self.native_data.request.is_some() || self.view.photo.is_some();
         self.view.native.can_more_comments =
             self.native_data.comments_have_more && self.browse_generation.is_none();
         let (heading, subtitle) = match &self.native_data.request {
-            Some(BrowseRequest::Discover) => {
-                ("Odkrywaj".into(), "Publiczne filmy • sesja gościa".into())
-            }
+            Some(BrowseRequest::Discover) => (
+                "Odkrywaj".into(),
+                "Publiczne posty • natywna sesja HTTPS".into(),
+            ),
             Some(BrowseRequest::Search(query)) => (
                 format!("Szukaj: {query}"),
                 "Publiczne wyniki TikToka".into(),
@@ -244,15 +267,20 @@ impl Application {
                 "Publiczny profil TikToka".into(),
             ),
             Some(BrowseRequest::Video(_)) => (
-                "Film z TikToka".into(),
-                "Własny interfejs • natywne odtwarzanie".into(),
+                if self.view.photo.is_some() {
+                    "Zdjęcia z TikToka"
+                } else {
+                    "Film z TikToka"
+                }
+                .into(),
+                "Własny interfejs • natywne multimedia".into(),
             ),
             _ if self.state.bookmarks_only => {
                 ("Zapisane".into(), "Zakładki na tym komputerze".into())
             }
             _ => (
                 "Biblioteka".into(),
-                "Twoje pliki i zaimportowane filmy".into(),
+                "Twoje pliki i zaimportowane posty".into(),
             ),
         };
         self.view.native.heading = heading;
@@ -265,12 +293,14 @@ impl Application {
                 self.view.native.detail_title = "Możliwości klienta".into();
                 for text in [
                     "Interfejs, HTTPS, stan i sterowanie: Rust. Grafika: Direct2D / Direct3D. Odtwarzanie: Media Foundation.",
-                    "Publiczne filmy: odczyt danych i bezpośrednie pobranie z serwerów TikToka, kiedy serwis udostępnia strumień.",
-                    "Odkrywaj: początkowe publiczne filmy. To sesja gościa; nie jest to spersonalizowany feed konta ani nieskończona lista.",
+                    "Publiczne filmy: bezpośrednie HTTPS i odtwarzanie w trakcie pobierania, gdy format MP4 na to pozwala. W pozostałych przypadkach najpierw pobierany jest cały plik.",
+                    "Karuzele zdjęć: natywne dekodowanie i przyciski ← / →. Dostępność zależy od publicznych adresów obrazów. Dźwięk karuzeli nie jest jeszcze odtwarzany.",
+                    "Odkrywaj: początkowy publiczny zestaw. Nie jest to potwierdzony spersonalizowany feed konta ani nieskończona lista.",
                     "Profil: publiczne dane. Lista filmów i komentarze zależą od danych udostępnionych przez serwis.",
                     "Wyszukiwanie jest próbą odczytu publicznej odpowiedzi. Brak obsługi w odpowiedzi jest komunikowany jako niedostępność.",
                     "Zapisane oznacza lokalne zakładki; nie zmienia kolekcji ani polubień na koncie TikTok.",
-                    "Logowanie do konta, polubienia, obserwowanie, wysyłanie komentarzy, wiadomości, publikacja i LIVE nie są jeszcze zaimplementowane.",
+                    "Konto: własny dialog logowania QR, z potwierdzeniem przez TikToka. Serwis może wymagać dodatkowej weryfikacji albo odmówić dostępu. Sam zapis sesji nie oznacza potwierdzonego logowania.",
+                    "Polubienia, obserwowanie, wysyłanie komentarzy, wiadomości, publikacja i LIVE nie są jeszcze zaimplementowane.",
                     "Brak WebView, Chromium, Electron, Node oraz zewnętrznego serwisu pośredniczącego.",
                 ] {
                     lines.push(text.into());
@@ -300,7 +330,9 @@ impl Application {
             }
             NativePanel::Details => {
                 self.view.native.detail_title = if self.native_data.profile.is_some() {
-                    "Profil i film"
+                    "Profil i post"
+                } else if self.view.photo.is_some() {
+                    "O karuzeli zdjęć"
                 } else {
                     "O filmie"
                 }
@@ -326,6 +358,22 @@ impl Application {
                 }
                 if let Some(video) = current {
                     lines.push(format!("@{}", video.author).into());
+                    if let Some(photo) = metadata.and_then(|metadata| metadata.photo.as_ref()) {
+                        if !photo.title.is_empty() {
+                            lines.push(photo.title.as_str().into());
+                        }
+                        lines.push(format!("Zdjęcia: {}", photo.images.len()).into());
+                        if let Some(music) = &photo.music {
+                            if !music.title.is_empty() || !music.author.is_empty() {
+                                lines.push(
+                                    format!("Dźwięk: {} — {}", music.title, music.author).into(),
+                                );
+                            }
+                            if music.url.is_some() {
+                                lines.push("Dźwięk karuzeli nie jest jeszcze odtwarzany.".into());
+                            }
+                        }
+                    }
                     lines.push(video.caption.as_str().into());
                     if let Some(duration) = video.duration {
                         lines.push(format!("Długość: {duration:.1} s").into());

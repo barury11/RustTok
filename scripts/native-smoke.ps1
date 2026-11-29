@@ -58,10 +58,15 @@ try {
     if (-not (Test-Path $report)) { throw 'Native public playback produced no success report.' }
     $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
     if (-not $result.passed -or -not $result.native_https -or $result.browser_engine -or
-        -not $result.native_ui -or -not $result.playback_from_cache -or
+        -not $result.native_ui -or $result.media_source_kind -notin @('disk_cache', 'progressive_stream') -or
         $result.video_frames_transferred -lt 8 -or $result.playback_seconds -le 2 -or
         $result.public_video_count -lt 1) {
         throw 'The report does not prove native HTTPS retrieval and real native video playback.'
+    }
+    if ($result.media_source_kind -eq 'progressive_stream' -and
+        ($null -eq $result.first_frame_downloaded_bytes -or $null -eq $result.first_frame_total_bytes -or
+         $result.first_frame_downloaded_bytes -gt $result.first_frame_total_bytes)) {
+        throw 'Progressive playback did not record a consistent first-frame byte observation.'
     }
     if (-not $observed -or -not (Test-Path $capture)) {
         throw 'Native process evidence or GPU frame capture is missing.'

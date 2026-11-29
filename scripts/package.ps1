@@ -14,6 +14,6 @@ Copy-Item (Join-Path $root 'fixtures') (Join-Path $destination 'fixtures') -Recu
 $hash = (Get-FileHash (Join-Path $destination 'RustTok.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  RustTok.exe" | Set-Content -Encoding ascii (Join-Path $destination 'SHA256SUMS.txt')
 $length = (Get-Item (Join-Path $destination 'RustTok.exe')).Length
-@{ architecture = $Architecture; version = '0.3.0'; native_ui = $true; browser_engine = $false; bytes = $length; sha256 = $hash } | ConvertTo-Json |
+@{ architecture = $Architecture; version = '0.4.0'; native_ui = $true; browser_engine = $false; bytes = $length; sha256 = $hash } | ConvertTo-Json |
     Set-Content -Encoding utf8 (Join-Path $destination 'build-info.json')
 Write-Host "Packaged $Architecture executable: $length bytes"

@@ -6,6 +6,11 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+pub mod cookies;
+
+#[cfg(windows)]
+pub mod account;
+
 #[cfg(windows)]
 mod winhttp;
 #[cfg(windows)]
@@ -68,12 +73,8 @@ pub fn resolve_input_with_client(
     let url = tiktok::validate_media_url(input)?;
     use crate::tiktok::{MAX_DOCUMENT_BYTES, MediaSource};
     if url.host_str().is_some_and(tiktok::is_tiktok_host) {
-        let (body, canonical) =
-            client.get_bytes(&url, RequestPolicy::TikTokPage, MAX_DOCUMENT_BYTES, cancel)?;
-        let html = std::str::from_utf8(&body).map_err(|_| {
-            ImportError::Unavailable("TikTok returned an unsupported page encoding.".into())
-        })?;
-        return Ok(vec![tiktok::parse_public_page(html, &canonical)?]);
+        return browse(client, &tiktok::BrowseRequest::Video(url.into()), cancel)
+            .map(|result| result.videos);
     }
     if url.path().to_ascii_lowercase().ends_with(".json") {
         let (body, _) =
@@ -116,5 +117,67 @@ pub fn browse(
         cancel,
     )?;
     check_cancelled(cancel)?;
-    crate::tiktok::client::parse_response(&bytes, &canonical, request)
+    let parsed = crate::tiktok::client::parse_response(&bytes, &canonical, request);
+    // Some published photo links return an empty SSR shell, while TikTok's
+    // ordinary /video/ route returns that same photo post's inert JSON. This
+    // fallback is restricted to a successful HTTP response with missing data;
+    // a transport error, authorization denial or rate limit never reaches it.
+    if matches!(&parsed, Err(ImportError::MissingPostData))
+        && matches!(request, tiktok::BrowseRequest::Video(_))
+        && let Some(alternative) = photo_video_route(&canonical)
+    {
+        let (bytes, final_url) = client.get_bytes(
+            &alternative,
+            RequestPolicy::TikTokPage,
+            tiktok::MAX_DOCUMENT_BYTES,
+            cancel,
+        )?;
+        check_cancelled(cancel)?;
+        return crate::tiktok::client::parse_response(&bytes, &final_url, request);
+    }
+    parsed
+}
+
+#[cfg(any(windows, test))]
+fn photo_video_route(canonical: &url::Url) -> Option<url::Url> {
+    tiktok::validate_tiktok_url(canonical.as_str()).ok()?;
+    let segments: Vec<_> = canonical.path_segments()?.collect();
+    let [handle, "photo", id] = segments.as_slice() else {
+        return None;
+    };
+    if !handle.starts_with('@')
+        || handle.len() < 2
+        || id.is_empty()
+        || id.len() > 32
+        || !id.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let mut alternative = canonical.clone();
+    alternative.set_path(&format!("/{handle}/video/{id}"));
+    Some(alternative)
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::photo_video_route;
+    use url::Url;
+
+    #[test]
+    fn photo_fallback_changes_only_the_same_public_post_route() {
+        let original = Url::parse("https://www.tiktok.com/@example/photo/123456?lang=pl").unwrap();
+        assert_eq!(
+            photo_video_route(&original).unwrap().as_str(),
+            "https://www.tiktok.com/@example/video/123456?lang=pl"
+        );
+        for input in [
+            "https://example.com/@example/photo/123456",
+            "https://www.tiktok.com/@example/video/123456",
+            "https://www.tiktok.com/@example/photo/123456/extra",
+            "https://www.tiktok.com/@example/photo/not-an-id",
+            "https://www.tiktok.com/photo/123456",
+        ] {
+            assert!(photo_video_route(&Url::parse(input).unwrap()).is_none());
+        }
+    }
 }

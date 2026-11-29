@@ -6,7 +6,7 @@
 //! depends on the codec, installed decoder, driver, and device.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     marker::PhantomData,
     os::windows::ffi::OsStrExt,
     rc::Rc,
@@ -25,8 +25,8 @@ use windows::{
         },
         Media::MediaFoundation::{
             CLSID_MFMediaEngineClassFactory, IMFAttributes, IMFDXGIDeviceManager, IMFMediaEngine,
-            IMFMediaEngineClassFactory, IMFMediaEngineNotify, IMFMediaEngineNotify_Impl,
-            MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_DXGI_MANAGER,
+            IMFMediaEngineClassFactory, IMFMediaEngineEx, IMFMediaEngineNotify,
+            IMFMediaEngineNotify_Impl, MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_DXGI_MANAGER,
             MF_MEDIA_ENGINE_EVENT_NOTIFYSTABLESTATE, MF_MEDIA_ENGINE_PRELOAD_AUTOMATIC,
             MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA, MF_MEDIA_ENGINE_REAL_TIME_MODE,
             MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_VERSION, MFARGB, MFCreateAttributes,
@@ -41,6 +41,9 @@ use windows::{
     },
     core::{BSTR, Error, HRESULT, Interface, Result, implement},
 };
+
+pub mod byte_stream;
+use byte_stream::SourceHandle;
 
 /// Posted to the application window with `WPARAM = MF_MEDIA_ENGINE_EVENT` and
 /// `LPARAM = param2` (the extended HRESULT for an error event).
@@ -117,6 +120,7 @@ pub struct MediaPlayer {
     _device_manager: IMFDXGIDeviceManager,
     callback_target: Arc<AtomicIsize>,
     frame_error: Cell<Option<HRESULT>>,
+    stream: RefCell<Option<SourceHandle>>,
     _same_thread: PhantomData<Rc<()>>,
 }
 
@@ -169,6 +173,7 @@ impl MediaPlayer {
                 _device_manager: manager,
                 callback_target,
                 frame_error: Cell::new(None),
+                stream: RefCell::new(None),
                 _same_thread: PhantomData,
             };
             player
@@ -190,12 +195,43 @@ impl MediaPlayer {
             ));
         }
         let source = media_source_bstr(source)?;
+        self.close_stream();
         self.frame_error.set(None);
         // SAFETY: BSTR owns the UTF-16 input for the duration of SetSource;
         // SetSource copies it and starts MF's asynchronous load algorithm.
         unsafe {
             self.engine.Pause()?;
             self.engine.SetSource(&source)
+        }
+    }
+
+    /// Opens a producer-backed byte stream. The source handle owns the spool
+    /// until MF releases its reader, including pending asynchronous operations.
+    pub fn load_stream(&self, source: SourceHandle) -> Result<()> {
+        self.close_stream();
+        self.frame_error.set(None);
+        let result = (|| {
+            let stream = source.byte_stream()?;
+            let engine: IMFMediaEngineEx = self.engine.cast()?;
+            // SAFETY: MF owns the byte-stream reference after SetSourceFromByteStream;
+            // this owned BSTR selects the MP4 handler without an external URL fetch.
+            unsafe {
+                self.engine.Pause()?;
+                engine.SetSourceFromByteStream(&stream, &BSTR::from("rusttok-stream.mp4"))
+            }
+        })();
+        if let Err(error) = result {
+            source.close();
+            return Err(error);
+        }
+        *self.stream.borrow_mut() = Some(source);
+        Ok(())
+    }
+
+    fn close_stream(&self) {
+        let source = self.stream.borrow_mut().take();
+        if let Some(source) = source {
+            source.close();
         }
     }
 
@@ -411,9 +447,16 @@ impl MediaPlayer {
 impl Drop for MediaPlayer {
     fn drop(&mut self) {
         self.callback_target.store(0, Ordering::Release);
+        let source = self.stream.get_mut().take();
+        if let Some(source) = &source {
+            source.close();
+        }
         // SAFETY: Shutdown disconnects the engine's work queues and releases
         // decode/audio resources before the COM interface and DXGI manager drop.
         let _ = unsafe { self.engine.Shutdown() };
+        if let Some(source) = source {
+            source.wait_for_idle(std::time::Duration::from_secs(2));
+        }
     }
 }
 

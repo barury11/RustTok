@@ -30,9 +30,25 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --all-targets
+      - name: Generate synthetic streaming fixture
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y ffmpeg
+          fi
+          bash scripts/make-stream-fixture.sh .test-fixtures/progressive.mp4
+      - name: Share test fixture with Windows
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: progressive-test-fixture
+          path: .test-fixtures/progressive.mp4
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 5
 
   windows:
     name: Windows ${{ matrix.arch }}
+    needs: portable
     runs-on: windows-2022
     timeout-minutes: 30
     strategy:
@@ -64,6 +80,12 @@ jobs:
             $result = Install-WindowsFeature -Name Server-Media-Foundation
             if (-not $result.Success) { throw 'Media Foundation installation failed.' }
           }
+      - name: Download synthetic streaming fixture
+        if: matrix.arch == 'x64'
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: progressive-test-fixture
+          path: .test-fixtures
       - name: Native UI and playback smoke
         if: matrix.arch == 'x64'
         shell: pwsh
@@ -72,6 +94,15 @@ jobs:
           $env:RUSTTOK_TEST_VIDEO = (Resolve-Path ./fixtures/smoke.mp4).Path
           cargo test --locked --target ${{ matrix.target }} --lib native_media_smoke -- --ignored --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Native media regression test failed.' }
+      - name: Prove playback before download completes
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $env:RUSTTOK_PROGRESSIVE_TEST_VIDEO = (Resolve-Path ./.test-fixtures/progressive.mp4).Path
+          $env:RUSTTOK_PROGRESSIVE_TEST_REPORT = (Join-Path (Resolve-Path ./test-output).Path 'native-progressive.json')
+          cargo test --locked --target ${{ matrix.target }} --lib native_progressive_media_smoke -- --ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Progressive Media Foundation regression test failed.' }
+          if (-not (Test-Path $env:RUSTTOK_PROGRESSIVE_TEST_REPORT)) { throw 'Progressive playback produced no evidence report.' }
       - name: Observe native public TikTok playback
         if: matrix.arch == 'x64'
         id: public_tiktok
@@ -85,6 +116,14 @@ jobs:
         run: |
           cargo run --locked --release --target ${{ matrix.target }} --example service_probe -- ./test-output/native-provider.json
           if ($LASTEXITCODE -ne 0) { throw 'Public service probe reported a feature failure; inspect native-provider.json.' }
+      - name: Observe native photo decoding and carousel
+        if: matrix.arch == 'x64'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          cargo run --locked --release --target ${{ matrix.target }} --example photo_probe -- ./test-output/native-photo-provider.json
+          if ($LASTEXITCODE -ne 0) { throw 'Public native photo decoding failed; inspect native-photo-provider.json.' }
+          ./scripts/photo-smoke.ps1 -Executable ./target/${{ matrix.target }}/release/rusttok.exe -Output ./test-output
       - name: Package executable and instructions
         shell: pwsh
         run: |

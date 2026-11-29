@@ -8,3 +8,4 @@
 !.env.example
 /rusttok-settings.json
 /test-output/
+/.test-fixtures/

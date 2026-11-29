@@ -1,10 +1,10 @@
-# Wydajność 0.3
+# Wydajność 0.4
 
 ## Ograniczenie kosztów
 
 RustTok nie zawiera ani nie uruchamia silnika przeglądarki. Interfejs i tekst są renderowane natywnie, a Media Foundation korzysta z urządzenia D3D11 klienta. Callbacki i worker przesyłają zdarzenia do głównej pętli; sieć i zapis cache nie blokują wątku UI.
 
-- Jeden proces, jeden bounded worker, bez runtime Tokio.
+- Jeden proces, dwa ograniczone workery danych i transferu, krótkotrwały worker konta; bez runtime Tokio.
 - Zablokowana pętla GetMessage, gdy nie ma pracy. Timer odtwarzania jest wyłączany dla pauzy i minimalizacji.
 - Wirtualizowana lista filmów i szczegółów; renderer otrzymuje widoczne wiersze.
 - Szczegóły są łamane według pomiarów DirectWrite, z cache ostatniego zestawu i rozmiaru panelu. Limit 128 KiB wejścia oraz 2048 fragmentów ogranicza koszt układania tekstu; pominięcie dalszej części jest jawnie sygnalizowane.
@@ -15,7 +15,9 @@ RustTok nie zawiera ani nie uruchamia silnika przeglądarki. Interfejs i tekst s
 
 ## Istotny kompromis
 
-Pobrany film trafia w całości do cache przed rozpoczęciem dekodowania. Pozwala to zachować kontekst własnej sesji HTTPS i użyć natywnego Media Foundation, ale oznacza oczekiwanie zależne od wielkości filmu. Kolejny film może być gotowy wcześniej dzięki prefetch. Implementacja progresywnego IMFByteStream wymaga osobnego sprawdzenia seek, anulowania i ograniczenia buforów; nie jest deklarowana jako już wykonana.
+MP4 faststart ze znaną długością korzysta z własnego IMFByteStream nad rosnącym plikiem. Brak kolejnych bajtów oznacza oczekiwanie, nigdy fałszywe EOF. Odczyt asynchroniczny działa na prywatnej kolejce MF; seek i anulowanie mają generacje operacji. Spool mieści się we wspólnym budżecie dyskowym. Inny kontener, nieznana długość lub odrzucenie streamu przez MF mają ograniczoną drogę pełnego pobrania. Seek do niepobranego fragmentu czeka na pobranie prefiksu; nie jest to HTTP Range.
+
+Statyczna karuzela nie uruchamia timera wideo. WIC dekoduje wybrane zdjęcie, nakłada EXIF i skaluje do boku 2048; Direct2D otrzymuje gotowe PBGRA8. Limit wynosi 12 MiB wejścia, 16 MP źródła i 16 MiB gotowych pikseli. Muzyka karuzeli nie jest jeszcze odtwarzana.
 
 Początkowy publiczny feed obecnie zawiera mało filmów i nie daje potwierdzonego kursora następnej strony. Nie jest to ograniczenie szybkości renderera ani dowód wydajnego pełnego feedu konta.
 
@@ -28,6 +30,10 @@ Początkowy publiczny feed obecnie zawiera mało filmów i nie daje potwierdzone
 `ui.json`, `playback.json` i `native-tiktok.json` zapisują czas do pierwszego Present, liczbę klatek przekazanych do D3D11, czas odtwarzania i wybrany typ urządzenia grafiki. Urządzenie D3D11 hardware nie jest samo w sobie dowodem sprzętowego dekodowania kodeka — raport nie oznacza tego jako potwierdzone.
 
 Są to pojedyncze obserwacje współdzielonego runnera, nie benchmark porównawczy. Cel „najlżejszy i najszybszy” wymaga serii cold/warm startów na konkretnym Windows, pomiaru pierwszej klatki i percentyli przewijania, różnych DPI/rozdzielczości oraz porównania identycznych klipów przy tej samej sieci.
+
+`native-progressive.json` pochodzi z rzeczywistego Media Foundation i syntetycznego 45-sekundowego MP4. Producent podaje 64 KiB co 40 ms i wstrzymuje dopływ ponad 2 MiB do pierwszego skutecznego TransferVideoFrame. Test wymaga `bytes_at_first_frame < bytes_total`, następnie sprawdza seek, anulowanie i usunięcie pliku. To dowód działania niepełnego źródła, nie pomiar sieci TikToka.
+
+`native-photo.json` wymaga dwóch odmiennych zdjęć publicznego posta, rzeczywistej akcji UI i dwóch zrzutów. Audio karuzeli i funkcje konta pozostają niezweryfikowane.
 
 ## Zapisana obserwacja wydania 0.3
 

@@ -69,6 +69,9 @@ impl Default for NativeView {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UiAction {
+    Account,
+    PhotoPrevious,
+    PhotoNext,
     OpenFile,
     ImportUrl,
     Previous,
@@ -104,11 +107,22 @@ pub struct UiEntry {
     pub title: String,
     pub author: String,
     pub bookmarked: bool,
+    pub is_photo: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PhotoView {
+    pub post_identity: String,
+    pub index: usize,
+    pub count: usize,
+    /// True only after a decoded image was uploaded to the renderer.
+    pub ready: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct UiSnapshot {
     pub native: NativeView,
+    pub photo: Option<PhotoView>,
     pub title: String,
     pub author: String,
     pub caption: String,
@@ -134,6 +148,7 @@ impl Default for UiSnapshot {
     fn default() -> Self {
         Self {
             native: NativeView::default(),
+            photo: None,
             title: String::new(),
             author: String::new(),
             caption: String::new(),
@@ -202,6 +217,10 @@ pub struct Layout {
     pub progress: Rect,
     pub mute: Rect,
     pub volume: Rect,
+    pub account: Rect,
+    pub photo_previous: Rect,
+    pub photo_next: Rect,
+    pub photo_counter: Rect,
     pub open_file: Rect,
     pub import_url: Rect,
     pub all: Rect,
@@ -272,11 +291,18 @@ impl Layout {
             height - 50.0,
         );
         let nav_right = sidebar_width - 16.0;
-        let discover = Rect::new(16.0, 104.0, nav_right, 144.0);
-        let search = Rect::new(16.0, 148.0, nav_right, 188.0);
-        let profile = Rect::new(16.0, 192.0, nav_right, 232.0);
-        let all = Rect::new(16.0, 236.0, nav_right, 276.0);
-        let bookmarks = Rect::new(16.0, 280.0, nav_right, 320.0);
+        let nav_top = if height < 600.0 { 96.0 } else { 104.0 };
+        let nav_height = if height < 600.0 { 36.0 } else { 40.0 };
+        let nav = |index: f32| {
+            let y = nav_top + index * (nav_height + 4.0);
+            Rect::new(16.0, y, nav_right, y + nav_height)
+        };
+        let discover = nav(0.0);
+        let search = nav(1.0);
+        let profile = nav(2.0);
+        let all = nav(3.0);
+        let bookmarks = nav(4.0);
+        let account = Rect::new(16.0, height - 214.0, nav_right, height - 172.0);
         let open_file = Rect::new(16.0, height - 164.0, nav_right, height - 122.0);
         let import_url = Rect::new(16.0, height - 114.0, nav_right, height - 72.0);
         let help = Rect::new(
@@ -286,12 +312,15 @@ impl Layout {
             height - 40.0,
         );
         let center = (main_left + player_right) * 0.5;
+        let photo_previous = Rect::new(center - 105.0, height - 94.0, center - 63.0, height - 52.0);
+        let photo_next = Rect::new(center + 63.0, height - 94.0, center + 105.0, height - 52.0);
+        let photo_counter = Rect::new(center - 55.0, height - 94.0, center + 55.0, height - 52.0);
         let empty_open = Rect::new(center - 144.0, middle + 58.0, center - 6.0, middle + 100.0);
         let empty_import = Rect::new(center + 6.0, middle + 58.0, center + 144.0, middle + 100.0);
         let mut rows = Vec::new();
         if !compact {
             let mut y = 374.0;
-            while y + 54.0 < open_file.top - 16.0 {
+            while y + 54.0 < account.top - 16.0 {
                 rows.push(Rect::new(16.0, y, nav_right, y + 54.0));
                 y += 60.0;
             }
@@ -359,6 +388,10 @@ impl Layout {
             progress,
             mute,
             volume,
+            account,
+            photo_previous,
+            photo_next,
+            photo_counter,
             open_file,
             import_url,
             all,
@@ -402,6 +435,7 @@ impl Layout {
             (self.profile, UiAction::OpenProfile, true),
             (self.all, UiAction::ShowLibrary, true),
             (self.bookmarks, UiAction::ShowBookmarks, true),
+            (self.account, UiAction::Account, true),
             (self.open_file, UiAction::OpenFile, true),
             (self.import_url, UiAction::ImportUrl, true),
             (self.refresh, UiAction::RefreshFeed, view.native.can_refresh),
@@ -412,6 +446,18 @@ impl Layout {
             (self.playback, UiAction::TogglePlayback, view.has_video),
             (self.mute, UiAction::ToggleMute, view.has_video),
             (self.help, UiAction::ShowHelp, true),
+            (
+                self.photo_previous,
+                UiAction::PhotoPrevious,
+                view.photo.as_ref().is_some_and(|photo| photo.index > 0),
+            ),
+            (
+                self.photo_next,
+                UiAction::PhotoNext,
+                view.photo
+                    .as_ref()
+                    .is_some_and(|photo| photo.index + 1 < photo.count),
+            ),
         ] {
             if enabled && rect.contains(x, y) {
                 return Some(action);
@@ -495,7 +541,7 @@ impl Layout {
             UiAction::ShowBookmarks,
         ];
         actions.extend((0..view.entries.len().min(self.rows.len())).map(UiAction::Select));
-        actions.extend([UiAction::OpenFile, UiAction::ImportUrl]);
+        actions.extend([UiAction::Account, UiAction::OpenFile, UiAction::ImportUrl]);
         if view.native.can_refresh {
             actions.push(UiAction::RefreshFeed);
         }
@@ -505,6 +551,14 @@ impl Layout {
         }
         if view.has_video {
             actions.extend([UiAction::TogglePlayback, UiAction::ToggleMute]);
+        }
+        if let Some(photo) = &view.photo {
+            if photo.index > 0 {
+                actions.push(UiAction::PhotoPrevious);
+            }
+            if photo.index + 1 < photo.count {
+                actions.push(UiAction::PhotoNext);
+            }
         }
         if self.details.is_some() {
             actions.push(UiAction::ShowDetails);
@@ -530,6 +584,9 @@ impl Layout {
 
     pub fn action_bounds_view(&self, _view: &UiSnapshot, action: UiAction) -> Option<Rect> {
         Some(match action {
+            UiAction::Account => self.account,
+            UiAction::PhotoPrevious => self.photo_previous,
+            UiAction::PhotoNext => self.photo_next,
             UiAction::Discover => self.discover,
             UiAction::Search => self.search,
             UiAction::OpenProfile => self.profile,
@@ -662,7 +719,9 @@ mod tests {
                 );
                 assert!(!overlap(r, details));
             }
-            assert!(l.bookmarks.bottom < l.open_file.top);
+            assert!(l.bookmarks.bottom < l.account.top);
+            assert!(l.account.bottom < l.open_file.top);
+            assert!(l.rows.iter().all(|row| row.bottom < l.account.top));
             assert!(!overlap(l.refresh, l.capabilities));
             assert!(!l.detail_rows.is_empty());
         }
@@ -683,6 +742,42 @@ mod tests {
         assert_eq!(l.hit_test_view(&v, x, y), None);
         v.has_video = true;
         assert_eq!(l.hit_test_view(&v, x, y), Some(UiAction::Seek(0.5)));
+    }
+
+    #[test]
+    fn photo_navigation_has_native_hit_targets_without_video_controls() {
+        for (width, height) in [(760.0, 520.0), (900.0, 520.0), (1200.0, 800.0)] {
+            let layout = Layout::new(width, height);
+            let mut view = UiSnapshot {
+                photo: Some(PhotoView {
+                    post_identity: "photo-123".into(),
+                    index: 0,
+                    count: 2,
+                    ready: true,
+                }),
+                ..UiSnapshot::default()
+            };
+            view.native.has_post = true;
+            let actions = layout.focusable_actions_view(&view);
+            assert!(actions.contains(&UiAction::Account));
+            assert!(actions.contains(&UiAction::PhotoNext));
+            assert!(!actions.contains(&UiAction::PhotoPrevious));
+            assert!(!actions.contains(&UiAction::TogglePlayback));
+            let (x, y) = center(layout.photo_next);
+            assert_eq!(layout.hit_test_view(&view, x, y), Some(UiAction::PhotoNext));
+            assert!(!overlap(layout.photo_next, layout.video));
+            assert!(!overlap(layout.photo_previous, layout.photo_counter));
+            assert!(!overlap(layout.photo_next, layout.photo_counter));
+            view.photo.as_mut().unwrap().index = 1;
+            assert_eq!(layout.hit_test_view(&view, x, y), None);
+            let (x, y) = center(layout.photo_previous);
+            assert_eq!(
+                layout.hit_test_view(&view, x, y),
+                Some(UiAction::PhotoPrevious)
+            );
+            view.photo = None;
+            assert_eq!(layout.hit_test_view(&view, x, y), None);
+        }
     }
 
     #[test]

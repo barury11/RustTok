@@ -2,7 +2,7 @@
 //! Redirects are checked individually; system TLS verification stays enabled.
 
 use crate::{
-    network::check_cancelled,
+    network::{check_cancelled, cookies::CookieSession},
     tiktok::{ImportError, is_tiktok_media_host, validate_media_url, validate_tiktok_url},
 };
 use std::{
@@ -10,7 +10,7 @@ use std::{
     io::Write,
     ptr,
     sync::atomic::AtomicBool,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use url::Url;
 use windows::{
@@ -44,6 +44,7 @@ impl Drop for InternetHandle {
 #[derive(Clone, Copy)]
 pub enum RequestPolicy {
     TikTokPage,
+    TikTokAccount,
     PublicHttps,
 }
 
@@ -53,6 +54,7 @@ impl RequestPolicy {
             Self::TikTokPage => {
                 validate_tiktok_url(url.as_str())?;
             }
+            Self::TikTokAccount => validate_account_target(url)?,
             Self::PublicHttps => {
                 validate_media_url(url.as_str())?;
             }
@@ -62,10 +64,10 @@ impl RequestPolicy {
 }
 
 pub struct HttpClient {
-    // WinHTTP owns a private, in-memory cookie jar for this session. The worker
-    // keeps this owner alive across page and media requests; no browser cookies
-    // are imported, persisted, or exposed to application code.
     session: InternetHandle,
+    // Only responses received by RustTok populate this shared native jar.
+    // Separate bounded media/control workers can retain the same session.
+    cookies: CookieSession,
 }
 
 struct Response {
@@ -76,11 +78,55 @@ struct Response {
     content_type: String,
     content_length: Option<u64>,
     encoded: bool,
+    status: u32,
+    location: Option<String>,
+    retry_after: Option<String>,
 }
 
-struct AuthorizedPost<'a> {
+struct RequestExtra<'a> {
     headers: &'a [u16],
     body: &'a [u8],
+    post: bool,
+    use_session: bool,
+    accept_status: bool,
+}
+
+pub struct AccountReply {
+    pub bytes: Vec<u8>,
+    pub status: u16,
+    pub location: Option<Url>,
+    pub retry_after: Option<String>,
+    pub retry_after_seconds: Option<u64>,
+}
+
+impl std::fmt::Debug for AccountReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountReply")
+            .field("status", &self.status)
+            .field("body", &"[redacted]")
+            .finish()
+    }
+}
+
+fn validate_account_target(url: &Url) -> Result<(), ImportError> {
+    validate_media_url(url.as_str())?;
+    if url.port_or_known_default() != Some(443)
+        || !matches!(
+            url.host_str(),
+            Some(
+                "www.tiktok.com"
+                    | "web-sg.tiktok.com"
+                    | "login-us.www.tiktok.com"
+                    | "login-eu.www.tiktok.com"
+            )
+        )
+        || !url.path().starts_with("/passport/")
+    {
+        return Err(ImportError::InvalidInput(
+            "Niedozwolony adres usługi konta TikTok.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Decide independently for every redirect whether the native session may be
@@ -102,12 +148,19 @@ impl RequestContext {
             .map(|url| validate_tiktok_url(url.as_str()))
             .transpose()?;
         let enabled = !authorized
-            && (matches!(policy, RequestPolicy::TikTokPage) || referrer.is_some())
+            && (matches!(
+                policy,
+                RequestPolicy::TikTokPage | RequestPolicy::TikTokAccount
+            ) || referrer.is_some())
             && allows_tiktok_context(policy, initial);
         Ok(Self {
             enabled,
             referrer: referrer.map(|url| wide(url.as_str())).or_else(|| {
-                matches!(policy, RequestPolicy::TikTokPage).then(|| wide("https://www.tiktok.com/"))
+                matches!(
+                    policy,
+                    RequestPolicy::TikTokPage | RequestPolicy::TikTokAccount
+                )
+                .then(|| wide("https://www.tiktok.com/"))
             }),
         })
     }
@@ -135,17 +188,22 @@ fn allows_tiktok_context(policy: RequestPolicy, target: &Url) -> bool {
     }
     match policy {
         RequestPolicy::TikTokPage => validate_tiktok_url(target.as_str()).is_ok(),
+        RequestPolicy::TikTokAccount => validate_account_target(target).is_ok(),
         RequestPolicy::PublicHttps => target.host_str().is_some_and(is_tiktok_media_host),
     }
 }
 
 impl HttpClient {
     pub fn new() -> Result<Self, ImportError> {
+        Self::with_session(CookieSession::default())
+    }
+
+    pub fn with_session(cookies: CookieSession) -> Result<Self, ImportError> {
         // SAFETY: strings are static NUL-terminated UTF-16; the returned handle
         // is immediately owned, and no async callback can outlive this owner.
         let session = InternetHandle::checked(unsafe {
             WinHttpOpen(
-                w!("RustTok/0.3 (Windows native client)"),
+                w!("RustTok/0.4 (Windows native client)"),
                 WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                 PCWSTR::null(),
                 PCWSTR::null(),
@@ -156,7 +214,151 @@ impl HttpClient {
         // SAFETY: session is a live WinHTTP session; all timeout values are valid milliseconds.
         unsafe { WinHttpSetTimeouts(session.0, 5_000, 8_000, 8_000, 5_000) }
             .map_err(network_error)?;
-        Ok(Self { session })
+        Ok(Self { session, cookies })
+    }
+
+    pub fn cookie_session(&self) -> CookieSession {
+        self.cookies.clone()
+    }
+
+    /// Auth requests are tied to the current native session and never follow a
+    /// redirect implicitly. The auth state machine validates a reported handoff.
+    pub fn auth_request(
+        &self,
+        specification: &crate::tiktok::auth::AuthRequest,
+        cancel: &AtomicBool,
+    ) -> Result<AccountReply, ImportError> {
+        use crate::tiktok::auth::{AuthMethod, AuthPurpose, CsrfRequirement};
+        let url = specification.url.expose();
+        if specification.purpose == AuthPurpose::Bootstrap {
+            let (bytes, _) = self.get_bytes(
+                url,
+                RequestPolicy::TikTokPage,
+                crate::tiktok::MAX_DOCUMENT_BYTES,
+                cancel,
+            )?;
+            return Ok(AccountReply {
+                bytes,
+                status: 200,
+                location: None,
+                retry_after: None,
+                retry_after_seconds: None,
+            });
+        }
+        validate_account_target(url)?;
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(
+                specification
+                    .form
+                    .iter()
+                    .map(|(key, value)| (*key, value.expose())),
+            )
+            .finish();
+        let post_body = (specification.method == AuthMethod::Post).then_some(body.as_bytes());
+        if body.len() > 16 * 1024 {
+            return Err(ImportError::TooLarge);
+        }
+        let mut headers = String::new();
+        for (name, value) in &specification.fixed_headers {
+            if !matches!(
+                *name,
+                "Origin"
+                    | "Referer"
+                    | "Accept"
+                    | "Content-Type"
+                    | "x-tt-passport-force-refresh-cookie"
+            ) || value.bytes().any(|byte| !(32..127).contains(&byte))
+            {
+                return Err(ImportError::InvalidInput(
+                    "Nieprawidłowy nagłówek autoryzacji.".into(),
+                ));
+            }
+            // Referer is passed via WinHttpOpenRequest below, once only.
+            if *name != "Referer" {
+                headers.push_str(&format!("{name}: {value}\r\n"));
+            }
+        }
+        if let Some(ticket) = &specification.migration_ticket {
+            if ticket.expose().len() > 8192 || ticket.expose().bytes().any(|b| b <= 32 || b >= 127)
+            {
+                return Err(ImportError::Unavailable(
+                    "Nieprawidłowy kontekst przeniesienia sesji.".into(),
+                ));
+            }
+            headers.push_str("x-tt-passport-ttwid-ticket: ");
+            headers.push_str(ticket.expose());
+            headers.push_str("\r\n");
+        }
+        if specification.csrf == CsrfRequirement::OwnSessionCookie {
+            // These are the passport SDK's published cookie names and order.
+            // The frontend override, when actually present in this client's
+            // bootstrap response, takes precedence. No cookie is guessed to
+            // be equivalent to appContext.csrfToken.
+            let mut csrf = specification
+                .csrf_override
+                .as_ref()
+                .map(|value| value.expose().to_owned());
+            if csrf.is_none() {
+                for name in ["passport_csrf_token", "passport_csrf_token_default"] {
+                    if let Some(value) = self.cookies.value(url, name)? {
+                        csrf = Some(value);
+                        break;
+                    }
+                }
+            }
+            if let Some(csrf) = csrf {
+                if csrf.is_empty() || csrf.len() > 4096 || csrf.bytes().any(|b| b <= 32 || b >= 127)
+                {
+                    return Err(ImportError::Unavailable(
+                        "Nieprawidłowy token CSRF serwera.".into(),
+                    ));
+                }
+                headers.push_str("x-tt-passport-csrf-token: ");
+                headers.push_str(&csrf);
+                headers.push_str("\r\n");
+            }
+        }
+        let headers: Vec<u16> = headers.encode_utf16().collect();
+        let referrer = Url::parse("https://www.tiktok.com/login/qrcode").expect("static URL");
+        let started = Instant::now();
+        let response = self.open_request(
+            url,
+            RequestPolicy::TikTokAccount,
+            Some(&referrer),
+            cancel,
+            started,
+            Some(RequestExtra {
+                headers: &headers,
+                body: post_body.unwrap_or(&[]),
+                post: post_body.is_some(),
+                use_session: true,
+                accept_status: true,
+            }),
+        )?;
+        let mut bytes = Vec::new();
+        // HTTP denial/rate-limit/redirect status is authoritative. Do not let
+        // a huge or truncated error body hide 429 as a generic transport error
+        // that the account worker might otherwise consider retryable.
+        if response.status == 200 {
+            self.copy_response(&response, &mut bytes, 256 * 1024, cancel, started)?;
+        }
+        let location = response
+            .location
+            .as_deref()
+            .map(|value| response.canonical.join(value))
+            .transpose()
+            .map_err(|_| ImportError::Unavailable("Nieprawidłowe przekierowanie konta.".into()))?;
+        let retry_after_seconds = response
+            .retry_after
+            .as_deref()
+            .and_then(|value| value.trim().parse().ok());
+        Ok(AccountReply {
+            bytes,
+            status: response.status as u16,
+            location,
+            retry_after: response.retry_after,
+            retry_after_seconds,
+        })
     }
 
     pub fn get_bytes(
@@ -228,6 +430,32 @@ impl HttpClient {
         self.copy_response(&response, destination, limit, cancel, started)
     }
 
+    /// Starts a bounded body consumer only after validating response headers.
+    /// The caller can publish a progressive stream at this point while this
+    /// worker continues to feed it. A failed copy drops the consumer so its
+    /// cancellation/error guard can wake blocked readers.
+    pub fn download_started<W: Write>(
+        &self,
+        url: &Url,
+        referrer: Option<&Url>,
+        limit: u64,
+        cancel: &AtomicBool,
+        begin: impl FnOnce(Option<u64>) -> Result<W, ImportError>,
+    ) -> Result<(W, u64), ImportError> {
+        let started = Instant::now();
+        let response = self.open(url, RequestPolicy::PublicHttps, referrer, cancel, started)?;
+        require_media_type(&response.content_type)?;
+        if response.content_length.is_some_and(|size| size > limit) {
+            return Err(ImportError::TooLarge);
+        }
+        let length = (!response.encoded)
+            .then_some(response.content_length)
+            .flatten();
+        let mut writer = begin(length)?;
+        let copied = self.copy_response(&response, &mut writer, limit, cancel, started)?;
+        Ok((writer, copied))
+    }
+
     /// The bearer token is sent only to this fixed official API endpoint.
     /// Authorized requests never follow redirects, including same-host redirects.
     pub(crate) fn post_display_list(
@@ -253,9 +481,12 @@ impl HttpClient {
             None,
             cancel,
             started,
-            Some(AuthorizedPost {
+            Some(RequestExtra {
                 headers: &headers,
                 body,
+                post: true,
+                use_session: false,
+                accept_status: false,
             }),
         )?;
         let mut bytes = Vec::new();
@@ -281,12 +512,21 @@ impl HttpClient {
         referrer: Option<&Url>,
         cancel: &AtomicBool,
         started: Instant,
-        post: Option<AuthorizedPost<'_>>,
+        extra: Option<RequestExtra<'_>>,
     ) -> Result<Response, ImportError> {
-        let mut context = RequestContext::new(policy, initial, referrer, post.is_some())?;
+        let mut context = RequestContext::new(
+            policy,
+            initial,
+            referrer,
+            extra.as_ref().is_some_and(|e| !e.use_session),
+        )?;
+        let session_epoch = self.cookies.epoch()?;
         let mut current = initial.clone();
         for _ in 0..=MAX_REDIRECTS {
             check_deadline(cancel, started)?;
+            if self.cookies.epoch()? != session_epoch {
+                return Err(ImportError::Cancelled);
+            }
             policy.validate(&current)?;
             context.update_target(policy, &current);
             let host = wide(
@@ -310,7 +550,7 @@ impl HttpClient {
             let request = InternetHandle::checked(unsafe {
                 WinHttpOpenRequest(
                     connection.0,
-                    if post.is_some() {
+                    if extra.as_ref().is_some_and(|e| e.post) {
                         w!("POST")
                     } else {
                         w!("GET")
@@ -330,12 +570,7 @@ impl HttpClient {
             set_u32_option(
                 &request,
                 WINHTTP_OPTION_DISABLE_FEATURE,
-                WINHTTP_DISABLE_AUTHENTICATION
-                    | if context.enabled {
-                        0
-                    } else {
-                        WINHTTP_DISABLE_COOKIES
-                    },
+                WINHTTP_DISABLE_AUTHENTICATION | WINHTTP_DISABLE_COOKIES,
             )?;
             set_u32_option(
                 &request,
@@ -348,8 +583,14 @@ impl HttpClient {
                 WINHTTP_OPTION_DECOMPRESSION,
                 WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE,
             )?;
-            let headers = post.as_ref().map(|post| post.headers);
-            let body = post.as_ref().map(|post| post.body);
+            let mut request_headers = extra.as_ref().map_or_else(Vec::new, |e| e.headers.to_vec());
+            if context.enabled
+                && let Some(cookie) = self.cookies.request_header(&current)?
+            {
+                request_headers.extend(format!("Cookie: {cookie}\r\n").encode_utf16());
+            }
+            let headers = (!request_headers.is_empty()).then_some(request_headers.as_slice());
+            let body = extra.as_ref().filter(|e| e.post).map(|e| e.body);
             let length = body.map_or(0, |body| body.len() as u32);
             // SAFETY: request is live and synchronous. Optional header/body
             // storage remains alive throughout SendRequest and ReceiveResponse;
@@ -367,15 +608,27 @@ impl HttpClient {
                 WinHttpReceiveResponse(request.0, ptr::null_mut()).map_err(network_error)?;
             }
             check_deadline(cancel, started)?;
+            if self.cookies.epoch()? != session_epoch {
+                return Err(ImportError::Cancelled);
+            }
             let status = status_code(&request)?;
-            if matches!(status, 301 | 302 | 303 | 307 | 308) {
-                if post.is_some() {
+            if context.enabled {
+                for value in headers_all(&request, WINHTTP_QUERY_SET_COOKIE) {
+                    self.cookies
+                        .receive_in_epoch(&current, &value, session_epoch)?;
+                }
+            }
+            let location = header(&request, WINHTTP_QUERY_LOCATION);
+            let retry_after = header(&request, WINHTTP_QUERY_RETRY_AFTER);
+            let accept_status = extra.as_ref().is_some_and(|e| e.accept_status);
+            if matches!(status, 301 | 302 | 303 | 307 | 308) && !accept_status {
+                if extra.is_some() {
                     return Err(ImportError::Network(
                         "The official API returned a redirect; the authorized request was stopped."
                             .into(),
                     ));
                 }
-                let location = header(&request, WINHTTP_QUERY_LOCATION).ok_or_else(|| {
+                let location = location.ok_or_else(|| {
                     ImportError::Network(
                         "The server sent a redirect without a usable Location header.".into(),
                     )
@@ -385,13 +638,22 @@ impl HttpClient {
                 })?;
                 continue;
             }
-            if status != 200 {
+            if status != 200 && !accept_status {
+                if status == 429 {
+                    let now = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0, |duration| duration.as_secs());
+                    return Err(ImportError::RateLimited {
+                        retry_at_unix: retry_after
+                            .as_deref()
+                            .and_then(|value| crate::tiktok::auth::parse_retry_after(value, now)),
+                    });
+                }
                 return Err(ImportError::Unavailable(match status {
                     401 | 403 => {
                         "The server requires authorization or blocked this native request.".into()
                     }
                     404 | 410 => "This video is no longer available at that URL.".into(),
-                    429 => "The server is rate limiting requests. Try again later.".into(),
                     _ => format!("The server returned HTTP {status}."),
                 }));
             }
@@ -407,6 +669,9 @@ impl HttpClient {
                 content_type,
                 content_length,
                 encoded,
+                status,
+                location,
+                retry_after,
             });
         }
         Err(ImportError::Network(
@@ -546,6 +811,40 @@ fn header(request: &InternetHandle, field: u32) -> Option<String> {
         .position(|&ch| ch == 0)
         .unwrap_or((bytes as usize / 2).min(buffer.len()));
     String::from_utf16(&buffer[..length]).ok()
+}
+
+fn headers_all(request: &InternetHandle, field: u32) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut index = 0;
+    for _ in 0..64 {
+        let mut buffer = [0u16; 8192];
+        let mut bytes = std::mem::size_of_val(&buffer) as u32;
+        // SAFETY: Index enumerates separate headers; the initialized UTF-16
+        // output is bounded. Missing/oversized headers stop this enumeration.
+        if unsafe {
+            WinHttpQueryHeaders(
+                request.0,
+                field,
+                PCWSTR::null(),
+                Some(buffer.as_mut_ptr().cast()),
+                &mut bytes,
+                &mut index,
+            )
+        }
+        .is_err()
+        {
+            break;
+        }
+        let count = (bytes as usize / 2).min(buffer.len());
+        let end = buffer[..count]
+            .iter()
+            .position(|&x| x == 0)
+            .unwrap_or(count);
+        if let Ok(value) = String::from_utf16(&buffer[..end]) {
+            result.push(value);
+        }
+    }
+    result
 }
 
 fn check_deadline(cancel: &AtomicBool, started: Instant) -> Result<(), ImportError> {

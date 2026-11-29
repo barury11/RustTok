@@ -29,6 +29,37 @@ Local sources retain file URLs in the application model. At the Media Foundation
 
 ## Validation boundaries
 
+### Progressive byte stream in 0.4
+
+`src/media/byte_stream.rs` implements IMFByteStream over a bounded growing file
+written by WinHTTP. Complete initial MP4 metadata is required before publication.
+The capabilities advertise readable, seekable, remote, partially downloaded and
+slow-seek behavior as appropriate. Pending bytes are not EOF. A private MF queue
+performs BeginRead; Close and seek cancellation synchronize with publication into
+the caller's buffer. This is sequential transfer, not HTTP Range fetching.
+
+Transfer, source and queued jobs share an owner. The final owner closes file
+handles before removing the spool. A dropped writer marks failure and wakes
+readers. MediaPlayer retains the source until replacement/shutdown. Missing
+length or late metadata uses complete-cache playback. A rejected stream has one
+bounded complete-download fallback. Rate limits stop candidate retries.
+
+The explicit `native_progressive_media_smoke` test consumes
+`RUSTTOK_PROGRESSIVE_TEST_VIDEO`; `RUSTTOK_PROGRESSIVE_TEST_REPORT` records JSON.
+CI generates a real 45-second synthetic MP4, feeds it in 64 KiB chunks, requires
+a successful GPU frame transfer before EOF, and verifies seek, cancellation and
+temporary-file removal. It makes no TikTok request.
+
+### Native photos in 0.4
+
+WIC decodes bounded JPEG/PNG off the UI thread; WebP depends on installed Windows
+codecs. Dimensions and allocations are checked, EXIF orientation applied, and the
+maximum edge is 2048 pixels. The worker returns owned PBGRA8 bytes, not COM
+interfaces. The UI validates the frame and uploads it once to Direct2D. Photo
+navigation is separate from post navigation. Photo-post audio is not yet played.
+
+### Runtime coverage
+
 Building for Windows verifies the generated COM signatures and Windows dependency features. It does not establish that a particular GPU, codec or remote URL works. Run desktop playback checks for local H.264/AAC MP4, remote HTTPS media, pause/seek/end-of-media, resize, minimize/restore and repeated source switches. Measure CPU, GPU, working set and frame presentation with actual playback.
 
 Windows N installations need the Media Feature Pack. The Media Engine reference does not list Windows Server support, so a successful Windows Server CI build is not a substitute for desktop playback testing. The opt-in native smoke test in `src/media/smoke.rs` exercises actual pipeline creation, loading and a GPU frame transfer when supplied with a local test video. It also publishes that fixture through the real disk-cache transaction, checks the container-derived `.mp4` suffix, converts the canonical cache path containing spaces and Polish characters into a file URL, then loads and plays the cached copy using a fresh native engine. The cache transport in this test is local and makes no network request.

@@ -61,6 +61,17 @@ impl DiskCache {
         self.quota_bytes
     }
 
+    /// Reserve the maximum bounded progressive spool before creating it.
+    /// Its `rusttok-*.media.part` filename keeps its live bytes in this cache's
+    /// accounting. Pinned entries cannot be evicted to satisfy a reservation.
+    #[cfg(windows)]
+    pub fn reserve_stream(&mut self, protected: &[PathBuf]) -> Result<(), ImportError> {
+        self.prune_to(
+            self.quota_bytes - self.quota_bytes.min(MAX_MEDIA_BYTES),
+            protected,
+        )
+    }
+
     pub fn lookup(&self, url: &str) -> Option<PathBuf> {
         let normalized = validate_media_url(url).ok()?;
         let base = self.entry_base(normalized.as_str());
@@ -487,6 +498,26 @@ mod tests {
                 .sum::<u64>()
                 <= 1024
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn progressive_reservation_counts_live_spools_and_preserves_pinned_media() {
+        let temp = TestDir::new();
+        let mut cache = DiskCache::new(temp.0.clone(), 1024).unwrap();
+        let pinned = write_video(&mut cache, "https://example.com/pinned.mp4", 600, &[]).unwrap();
+        assert!(cache.reserve_stream(std::slice::from_ref(&pinned)).is_err());
+        assert_eq!(fs::metadata(&pinned).unwrap().len(), 600);
+        cache.reserve_stream(&[]).unwrap();
+        assert!(!pinned.exists());
+
+        let spool = temp.0.join("rusttok-stream-123-1.media.part");
+        fs::write(&spool, [0u8; 100]).unwrap();
+        assert!(
+            cache.reserve_stream(&[]).is_err(),
+            "a live stream counts against the reservation budget"
+        );
+        assert_eq!(fs::metadata(&spool).unwrap().len(), 100);
     }
 
     #[test]

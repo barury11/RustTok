@@ -81,6 +81,9 @@ pub fn action_from_id(id: usize) -> Option<UiAction> {
         109 => Some(UiAction::DetailsUp),
         110 => Some(UiAction::DetailsDown),
         111 => Some(UiAction::MoreComments),
+        112 => Some(UiAction::Account),
+        113 => Some(UiAction::PhotoPrevious),
+        114 => Some(UiAction::PhotoNext),
         ROW_BASE..SEEK_BASE => Some(UiAction::Select(id - ROW_BASE)),
         SEEK_BASE..=1_001_000 => Some(UiAction::Seek((id - SEEK_BASE) as f32 / 1000.0)),
         VOLUME_BASE..=2_001_000 => Some(UiAction::Volume((id - VOLUME_BASE) as f32 / 1000.0)),
@@ -115,11 +118,17 @@ fn id_from_action(action: UiAction) -> usize {
         UiAction::DetailsUp => 109,
         UiAction::DetailsDown => 110,
         UiAction::MoreComments => 111,
+        UiAction::Account => 112,
+        UiAction::PhotoPrevious => 113,
+        UiAction::PhotoNext => 114,
     }
 }
 
 fn action_name(action: UiAction, view: &UiSnapshot) -> String {
     match action {
+        UiAction::Account => "Konto TikTok",
+        UiAction::PhotoPrevious => "Poprzednie zdjęcie",
+        UiAction::PhotoNext => "Następne zdjęcie",
         UiAction::Discover => "Odkrywaj filmy",
         UiAction::Search => "Szukaj filmów",
         UiAction::OpenProfile => "Otwórz profil",
@@ -182,6 +191,8 @@ fn accelerator(action: UiAction) -> &'static str {
         UiAction::ShowHelp => "F1",
         UiAction::Seek(_) => "Left;Right",
         UiAction::Volume(_) => "+;-",
+        UiAction::PhotoPrevious => "Left",
+        UiAction::PhotoNext => "Right",
         _ => "",
     }
 }
@@ -879,10 +890,14 @@ impl AccessibleWindow {
                 children.push(Element {
                     id: id_from_action(action),
                     revision: 0,
-                    identity: if let UiAction::Select(index) = action {
-                        view.entries.get(index).map(|entry| entry.identity.clone())
-                    } else {
-                        None
+                    identity: match action {
+                        UiAction::Select(index) => {
+                            view.entries.get(index).map(|entry| entry.identity.clone())
+                        }
+                        UiAction::PhotoPrevious | UiAction::PhotoNext => {
+                            view.photo.as_ref().map(|photo| photo.post_identity.clone())
+                        }
+                        _ => None,
                     },
                     name: action_name(action, view),
                     accelerator: accelerator(action),
@@ -920,6 +935,22 @@ impl AccessibleWindow {
                     interactive: true,
                 });
             }
+        }
+        if let Some(photo) = &view.photo {
+            children.push(Element {
+                id: TEXT_BASE + 65_536,
+                revision: 0,
+                identity: Some(photo.post_identity.clone()),
+                name: if photo.count == 0 {
+                    "Wczytywanie zdjęć".into()
+                } else {
+                    format!("Zdjęcie {} z {}", photo.index + 1, photo.count)
+                },
+                accelerator: "",
+                bounds: layout.photo_counter,
+                value: None,
+                interactive: false,
+            });
         }
         // Real displayed metadata is readable text, never an invented action.
         if let Some(panel) = layout.details {
@@ -1129,6 +1160,9 @@ mod tests {
             UiAction::DetailsUp,
             UiAction::DetailsDown,
             UiAction::MoreComments,
+            UiAction::Account,
+            UiAction::PhotoPrevious,
+            UiAction::PhotoNext,
         ] {
             let id = id_from_action(action);
             assert!(id < ROW_BASE);

@@ -1,76 +1,70 @@
-# RustTok 0.3 — natywny klient w Rust
+# RustTok 0.4 — własny natywny klient w Rust
 
-RustTok jest klientem Windows z własnym interfejsem rysowanym przez Direct2D / DirectWrite, kompozycją Direct3D 11, odtwarzaniem Media Foundation i komunikacją HTTPS przez WinHTTP. **Nie zawiera WebView, Chromium, Electron, Node ani okna strony TikToka.**
+RustTok jest klientem Windows z własnym interfejsem Direct2D / DirectWrite, kompozycją Direct3D 11, odtwarzaniem Media Foundation i komunikacją WinHTTP. Nie zawiera WebView, Chromium, Electron, Node ani renderera strony TikToka. HTML służy wyłącznie do odczytu opublikowanych danych JSON; skrypty strony nie są wykonywane.
 
-Wersja 0.3 zastępuje architekturę hybrydową z 0.2. Czyta dane publiczne TikToka do własnych struktur Rust; HTML, jeśli jest źródłem danych JSON, nie jest renderowany, a skrypty strony nie są wykonywane.
+Wersja 0.4 dodaje progresywne odtwarzanie, natywne karuzele zdjęć i ekran logowania QR ze wspólną własną sesją HTTPS oraz opcjonalnym zapisem DPAPI. **Pełne logowanie na koncie użytkownika i działania konta nie zostały jeszcze potwierdzone w teście rzeczywistej sesji.** Samo wyświetlenie QR, otrzymanie cookies lub HTTP 200 nie jest traktowane jako zalogowanie.
 
-## Potwierdzone wydanie 0.3
+## Pobieranie i uruchomienie
 
-[Windows x64 — ZIP](https://github.com/barury11/RustTok/actions/runs/46205784681/artifacts/15287622476) · [Windows ARM64 — ZIP](https://github.com/barury11/RustTok/actions/runs/46205784681/artifacts/15287965902) · [pełny przebieg Windows CI](https://github.com/barury11/RustTok/actions/runs/46205784681)
-
-Paczki pochodzą z kodu [`161c77d74f64`](https://github.com/barury11/RustTok/commit/161c77d74f641aa8b4e0d20bd4bed9461104fcaa). **Publiczny film został pobrany własnym WinHTTP i rzeczywiście odtworzony w natywnym oknie.** Oba kroki publicznego serwisu zakończyły się sukcesem; wynik nie opiera się wyłącznie na zielonym statusie całego workflow. Szczegółowe raporty i sumy SHA-256: [verification-0.3.json](docs/verification-0.3.json).
-
-| Pomiar na runnerze Windows x64 | Wynik |
-|---|---:|
-| Rozmiar EXE x64 | 1 104 896 B |
-| Rozmiar EXE ARM64 | 1 001 984 B |
-| Puste okno: private bytes / working set | 21,6 / 41,5 MiB |
-| Publiczny film: private bytes / working set | 90,1 / 117,1 MiB |
-| Pierwsza klatka publicznego filmu od startu | 1,68 s |
-| Procesy potomne aplikacji / wykryte moduły przeglądarki | 0 / 0 |
-
-To pojedyncza obserwacja CI, obejmująca sieć i pobranie całego skompresowanego filmu. ARM64 jest skompilowany i ma sprawdzony format PE; nie był uruchamiany na fizycznym urządzeniu ARM64. Testy: **42 testy przenośne, 64 testy Windows oraz osobny test rzeczywistego Media Foundation**. Funkcje konta i sprzętowe dekodowanie nie są oznaczane jako zweryfikowane.
-
-![Rzeczywiste natywne odtwarzanie TikToka na Windows](docs/screenshots/native-tiktok.png)
-
-## Co obsługuje
-
-| Funkcja | Zakres 0.3 |
-|---|---|
-| Publiczne filmy TikToka | Dane filmu, opublikowane adresy CDN, własny odtwarzacz i kontrolki |
-| Odkrywaj | Początkowy publiczny zestaw z `/foryou`; sesja gościa, bez obietnicy nieskończonej paginacji |
-| Profile | Dane publicznego profilu i częściowa lista filmów udostępniona przez `/embed/@użytkownik` |
-| Komentarze | Odczyt publicznych komentarzy oraz kolejnych stron z kursorem serwera |
-| Opis i statystyki | Rzeczywiste liczniki, jeśli występują w odpowiedzi; brak danych pozostaje brakiem danych |
-| Zapisane | Lokalne zakładki, zachowywane przy odświeżeniu wygasającego adresu filmu |
-| Udostępnienie | Kopiowanie oryginalnego linku do schowka |
-| Pliki i playlisty | Lokalne filmy, bezpośrednie adresy HTTPS i playlisty JSON |
-| Wyszukiwanie | Adapter publicznego endpointu; podczas prób serwis zwracał pustą odpowiedź, więc nie oznaczamy funkcji jako działającej |
-| Konto i działania społeczne | Logowanie, spersonalizowany feed, polubienia, obserwowanie, pisanie komentarzy, DM, publikacja i LIVE nie są jeszcze zaimplementowane |
-| Zdjęcia i zaawansowana edycja | Brak obsługi karuzel zdjęć, Duet/Stitch, efektów i mobilnego edytora |
-
-**To działający kierunek natywnego klienta publicznego, nie deklaracja pełnej zgodności ze wszystkimi funkcjami konta TikTok.** Aktualny zakres pokazuje również panel „Możliwości źródła” w aplikacji. Dane serwisu i dostępność endpointów mogą się różnić między sesjami i regionami.
-
-## Uruchomienie
-
-Paczki x64 i ARM64 powstają w [GitHub Actions](https://github.com/barury11/RustTok/actions). Pobierz artefakt odpowiedniej architektury, rozpakuj go i uruchom `RustTok.exe`. Windows 10/11 musi mieć dostępne składniki Media Foundation; edycja Windows N wymaga Media Feature Pack. Aplikacja nie wymaga instalowania silnika przeglądarki.
-
-Domyślnie otwiera się własny widok Odkrywaj. Bibliotekę bez połączenia z serwisem można uruchomić tak:
+Paczki `RustTok-windows-x64` i `RustTok-windows-arm64` powstają w [GitHub Actions](https://github.com/barury11/RustTok/actions). Rozpakuj odpowiedni ZIP i uruchom `RustTok.exe`. Windows 10/11 potrzebuje składników Media Foundation; Windows N wymaga Media Feature Pack.
 
 ```powershell
+.\RustTok.exe
 .\RustTok.exe --library
 .\RustTok.exe --profile tiktok
 .\RustTok.exe "C:\Filmy\przyklad.mp4"
 .\RustTok.exe "https://www.tiktok.com/@scout2015/video/6718335390845095173"
+.\RustTok.exe "https://www.tiktok.com/@chillezy/photo/7240568259186019630"
 ```
 
-Najważniejsze skróty: `Ctrl+T` — Odkrywaj, `Ctrl+F` — wyszukiwanie, `Ctrl+O` — pliki, `Ctrl+L` — link, `Ctrl+V` — link ze schowka, `F5` — odświeżenie, `↑/↓` — poprzedni/następny film, `Spacja/K` — pauza, `←/→` — przewijanie, `M` — wyciszenie, `B` — lokalna zakładka. Kontrolki obsługują Tab, Enter i Windows UI Automation. Dane szczegółów i komentarzy można przewijać niezależnie.
+Dokładny stan testów i dowody opisuje [dokumentacja weryfikacji](https://github.com/barury11/RustTok/blob/main/docs/validation.md). ARM64 jest kompilowany i pakowany; wykonanie na fizycznym urządzeniu ARM64 pozostaje osobną bramką. Pakiety nie mają podpisu Authenticode.
 
-## Architektura i wydajność
+## Obecny zakres
 
-- Jeden proces aplikacji i jeden ograniczony worker I/O. Interfejs nie czeka synchronicznie na sieć.
-- Własny renderer, bez drzewa DOM, CSS, JavaScript ani procesów przeglądarki.
-- Media Foundation przekazuje klatki do tekstury D3D11; produkcyjna ścieżka nie kopiuje każdej klatki przez RAM CPU.
-- Zatrzymany lub zminimalizowany odtwarzacz wyłącza timer odtwarzania. Normalny pusty widok nie ma pętli ciągłego rysowania.
-- Pobierany jest wybrany film, a następnie najwyżej jeden kolejny. Pamięć bufora transmisji jest ograniczona; skompresowane media trafiają do cache dyskowego.
-- Cache ma budżet 512 MiB i limit 128 MiB na film. Plik pojawia się w cache dopiero po pełnym pobraniu i sprawdzeniu kontenera; anulowane pliki tymczasowe są usuwane.
-- Sesja HTTP jest własną anonimową sesją RustTok. Jej cookies pozostają w pamięci procesu, a WinHTTP dobiera je do domeny i ścieżki. Aplikacja nie importuje sesji innej przeglądarki.
+| Funkcja | Zachowanie 0.4 |
+|---|---|
+| Publiczne wideo | Dane posta, niezmienione adresy CDN, własny odtwarzacz, pauza, głośność, przewijanie i zapętlenie |
+| Odtwarzanie w trakcie pobierania | Własny IMFByteStream nad ograniczonym plikiem; zgodny MP4 z metadanymi na początku i znaną długością |
+| Plan B odtwarzania | Pełne pobranie do cache dla pozostałych kontenerów; pojedynczy fallback, gdy Media Foundation odrzuci źródło progresywne |
+| Karuzele zdjęć | imagePost, WIC, Direct2D, poprzednie/następne zdjęcie, licznik, EXIF i klawiatura; muzyka posta nie jest jeszcze odtwarzana |
+| Odkrywaj | Początkowy publiczny zestaw /foryou; bez deklaracji pełnego spersonalizowanego feedu i nieskończonej paginacji |
+| Profile | Publiczne dane i częściowa lista postów z /embed/@użytkownik |
+| Komentarze | Odczyt i kolejne strony z prawdziwym kursorem serwera |
+| Opisy i statystyki | Rzeczywiste wartości, jeśli są w odpowiedzi; brak pola pozostaje brakiem danych |
+| Zapisane i udostępnianie | Lokalne zakładki oraz kopiowanie oryginalnego linku |
+| Pliki i playlisty | Lokalne wideo, bezpośredni HTTPS i playlisty JSON |
+| Konto | Natywny QR, anulowanie, wygaśnięcie, odmowa, nonce, sprawdzanie sesji, logout i opcjonalny DPAPI; pełna autoryzacja wymaga potwierdzonej sesji użytkownika |
+| Wyszukiwanie | Adapter i UI; dotychczasowe publiczne próby bez danych, więc funkcja nie jest oznaczana jako działająca |
+| Funkcje społeczne i tworzenie | Pełny FYP/Following, like/follow, wysyłanie komentarzy, DM, powiadomienia, publikacja, LIVE, Duet/Stitch i efekty nie mają jeszcze kompletnej zweryfikowanej implementacji |
 
-Dla filmów TikToka odtwarzanie zaczyna się po pobraniu wybranego skompresowanego pliku. To umożliwia zachowanie poprawnego kontekstu sesji i natywne dekodowanie, lecz opóźnienie pierwszego filmu zależy od długości pliku i sieci. Rozmiar EXE i pojedynczy pomiar CI nie są dowodem „najszybszego klienta na świecie”. Szczegóły: [wydajność](docs/performance.md).
+[Macierz funkcji](docs/features.md) odróżnia implementację, pomiar i ograniczenia usługi. Dostępność danych może różnić się między sesjami i regionami.
+
+## Konto i sesja
+
+Przycisk **Konto** otwiera natywne okno i sprawdza bieżącą sesję. Wybierz **Utwórz kod QR**, zeskanuj kod w TikToku na telefonie i potwierdź logowanie. Klient dopiero po zgodności jednorazowego sekretu oraz poprawnej odpowiedzi account/info może pokazać potwierdzoną tożsamość. Nie zapisuje haseł i nie importuje sesji przeglądarki.
+
+Zapamiętanie sesji jest opcjonalne. Cookies pochodzą wyłącznie z odpowiedzi otrzymanych przez RustTok, są dobierane do domeny i ścieżki, a ich trwały zapis chroni DPAPI bieżącego użytkownika Windows. Odtworzenie pliku nie jest dowodem ważnego logowania. Wylogowanie usuwa lokalny zapis nawet przy odmowie serwera; brak zdalnego potwierdzenia jest pokazywany wprost. Stare odpowiedzi HTTP nie mogą odtworzyć sesji po wylogowaniu.
+
+W badanej sesji serwis zwrócił limit prób QR (error_code=7). Klient zatrzymuje takie próby; nie rotuje hostów, urządzeń ani proxy po odmowie. Szczegóły: [integracja](docs/integration.md).
+
+## Sterowanie
+
+Ctrl+T — Odkrywaj; Ctrl+F — wyszukiwanie; Ctrl+O — pliki; Ctrl+L — link; Ctrl+V — link ze schowka; F5 — odświeżenie; ↑/↓ — poprzedni/następny post; Spacja/K — pauza; M — wyciszenie; B — lokalna zakładka. ←/→ przewija film lub zmienia zdjęcie. Kontrolki mają obsługę Tab, Enter i Windows UI Automation.
+
+## Wydajność i zasoby
+
+- Jeden proces. Dwa ograniczone workery rozdzielają żądania danych i transfer filmu; komentarze nie anulują odtwarzanego strumienia. Krótkotrwały worker konta działa przy operacjach logowania.
+- UI nie wykonuje synchronicznych żądań sieciowych. Pauza i minimalizacja wyłączają ciągłe odświeżanie. Statyczna karuzela nie wymaga timera wideo.
+- Transfer używa bufora 64 KiB. Skompresowany film trafia na dysk, a Media Foundation przekazuje klatki do współdzielonego D3D11.
+- Cache i pliki progresywne mieszczą się w 512 MiB; pojedynczy film ma limit 128 MiB. Seek do niepobranego fragmentu czeka na pobranie prefiksu — nie jest to transport HTTP Range.
+- Zdjęcie: do 12 MiB wejścia, 16 megapikseli przed skalowaniem i bok do 2048 pikseli w teksturze. WIC działa poza UI.
+- Nie ma zewnętrznego proxy pobierającego treści ani ukrytej przeglądarki. Podpisane adresy mediów pozostają niezmienione.
+
+Szybki start zależy także od kontenera, kodeka, sieci i serwera. Rozmiar EXE nie jest pomiarem RAM ani dowodem najszybszego klienta. Test progresywny sprawdza start przed końcem transferu; nie jest benchmarkiem innych aplikacji. Zobacz [wydajność](docs/performance.md).
 
 ## Budowanie i testy
 
-Przypięty toolchain: Rust 1.100.1, MSVC. Nie potrzeba Node ani menedżera pakietów JavaScript.
+Przypięty toolchain: Rust 1.100.1, MSVC. Bez Node i pakietów JavaScript. Skrypty testowe uruchamiaj w PowerShell 7 (`pwsh`); sama aplikacja go nie wymaga. FFmpeg służy wyłącznie do generowania syntetycznej próbki testowej; nie jest częścią klienta.
 
 ```powershell
 cargo test --locked --all-targets
@@ -78,18 +72,21 @@ cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnin
 cargo build --locked --release --target x86_64-pc-windows-msvc
 .\scripts\smoke.ps1 -Executable .\target\x86_64-pc-windows-msvc\release\rusttok.exe
 .\scripts\native-smoke.ps1 -Executable .\target\x86_64-pc-windows-msvc\release\rusttok.exe
+.\scripts\photo-smoke.ps1 -Executable .\target\x86_64-pc-windows-msvc\release\rusttok.exe
 cargo run --locked --release --target x86_64-pc-windows-msvc --example service_probe -- .\test-output\native-provider.json
+cargo run --locked --release --target x86_64-pc-windows-msvc --example photo_probe -- .\test-output\native-photo-provider.json
 ```
 
-Przenośne testy modelu, cache, parserów i layoutu działają również na Linux. Testy rzeczywistego COM, WinHTTP, odtwarzania i UIA wymagają Windows. Raporty publicznego serwisu są oceniane oddzielnie od testów deterministycznych; zielony workflow bez raportu publicznego odtwarzania nie dowodzi działania TikToka.
+Testy modelu, parserów, cookie jar i layoutu działają na Linux. Rzeczywiste COM, WIC, WinHTTP, DPAPI, Media Foundation i UIA wymagają Windows. Publiczne próby są raportowane osobno: zielony workflow bez udanego raportu usługi nie dowodzi dostępności TikToka.
 
-W repozytorium nie ma cookies, tokenów konta, rzeczywistych podpisanych adresów CDN ani pobranych filmów TikToka. Fixture MP4 służący do testów lokalnych jest syntetyczny. Preferencje i lokalna lista są zapisywane w `%LOCALAPPDATA%\RustTok` z użyciem DPAPI.
+Repozytorium i artefakty nie zawierają cookies konta, tokenów QR, podpisanych URL-i CDN ani pobranych filmów. Preferencje i opcjonalna sesja znajdują się w `%LOCALAPPDATA%\RustTok`, w osobnych plikach DPAPI.
 
 ## Dokumentacja
 
-- [Scenariusze i decyzja architektoniczna](docs/scenarios.md)
-- [Integracja publicznych danych](docs/integration.md)
-- [Macierz funkcji i kolejność rozwoju](docs/features.md)
-- [Pomiary wydajności](docs/performance.md)
-- [Plan weryfikacji i dowody](docs/validation.md)
+- [Scenariusze architektury](docs/scenarios.md)
+- [Transport i granice integracji](docs/integration.md)
+- [Macierz funkcji](docs/features.md)
+- [Wydajność](docs/performance.md)
+- [Weryfikacja i dowody](docs/validation.md)
 - [Natywny tor mediów](docs/media.md)
+- [Historyczny pomiar 0.3](docs/verification-0.3.json)

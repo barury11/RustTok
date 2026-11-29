@@ -5,6 +5,8 @@
 //! draws overlays without clearing the video. No decoded pixels pass through
 //! CPU memory during ordinary playback.
 
+pub mod photos;
+
 use std::path::{Path, PathBuf};
 use std::{borrow::Cow, collections::HashMap};
 
@@ -187,6 +189,9 @@ enum Icon {
     Link,
     Up,
     Down,
+    Left,
+    Right,
+    Photo,
     Play,
     Pause,
     Volume,
@@ -237,6 +242,7 @@ pub struct Renderer {
     formats: HashMap<Font, IDWriteTextFormat>,
     text_cache: HashMap<TextKey, IDWriteTextLayout>,
     detail_reflow: Option<DetailReflow>,
+    photo: Option<ID2D1Bitmap1>,
     target: Option<ID2D1Bitmap1>,
     back_buffer: Option<ID3D11Texture2D>,
     latency: Option<FrameLatencyHandle>,
@@ -466,6 +472,7 @@ impl Renderer {
                 formats,
                 text_cache: HashMap::new(),
                 detail_reflow: None,
+                photo: None,
                 target: None,
                 back_buffer: None,
                 latency,
@@ -484,6 +491,47 @@ impl Renderer {
 
     pub fn device(&self) -> &ID3D11Device {
         &self.device
+    }
+
+    pub fn clear_photo(&mut self) {
+        self.photo = None;
+    }
+
+    /// Upload one decoded image, then release its CPU buffer on the caller.
+    pub fn set_photo(&mut self, frame: &photos::BgraFrame) -> Result<()> {
+        if frame.width == 0
+            || frame.height == 0
+            || frame.width > photos::MAX_PHOTO_EDGE
+            || frame.height > photos::MAX_PHOTO_EDGE
+            || frame.stride != frame.width * 4
+            || frame.pixels.len() != frame.stride as usize * frame.height as usize
+        {
+            return Err(Error::new(E_FAIL, "Nieprawidłowy bufor zdjęcia."));
+        }
+        let properties = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+            colorContext: core::mem::ManuallyDrop::new(None),
+        };
+        // SAFETY: Dimensions, stride and slice extent were checked above.
+        // Direct2D copies the complete pixels before this method returns.
+        self.photo = Some(unsafe {
+            self.d2d.CreateBitmap(
+                D2D_SIZE_U {
+                    width: frame.width,
+                    height: frame.height,
+                },
+                Some(frame.pixels.as_ptr().cast()),
+                frame.stride,
+                &properties,
+            )?
+        });
+        Ok(())
     }
     pub fn frame_latency_handle(&self) -> Option<HANDLE> {
         self.latency.as_ref().map(|handle| handle.0)
@@ -782,7 +830,9 @@ impl Renderer {
             false,
             view,
         )?;
-        if view.has_video {
+        if view.photo.is_some() {
+            self.draw_photo(l, view)?;
+        } else if view.has_video {
             self.draw_player(l, view)?;
         } else if view.is_loading {
             self.draw_loading(l)?;
@@ -903,9 +953,9 @@ impl Renderer {
                 view,
             )?;
         }
-        if !l.compact && l.open_file.top > 374.0 {
+        if !l.compact && l.account.top > 374.0 {
             self.text(
-                "FILMY",
+                "POSTY",
                 Rect::new(24.0, 336.0, 170.0, 360.0),
                 Font::Tiny,
                 MUTED,
@@ -920,7 +970,7 @@ impl Renderer {
                 true,
                 false,
             )?;
-            if view.entries.is_empty() && l.open_file.top > 426.0 {
+            if view.entries.is_empty() && l.account.top > 426.0 {
                 self.text(
                     "Tutaj pojawią się filmy\nz tego widoku.",
                     Rect::new(25.0, 374.0, 202.0, 416.0),
@@ -947,7 +997,11 @@ impl Renderer {
                 );
                 self.round(thumb, 5.0, if active { 0x2f5554 } else { 0x292c34 }, 1.0);
                 self.icon(
-                    Icon::Play,
+                    if entry.is_photo {
+                        Icon::Photo
+                    } else {
+                        Icon::Play
+                    },
                     thumb.inset(5.0),
                     if active { CYAN } else { SECONDARY },
                 );
@@ -1011,6 +1065,15 @@ impl Renderer {
                 );
             }
         }
+        self.nav_button(
+            l.account,
+            UiAction::Account,
+            Icon::Profile,
+            "Konto",
+            false,
+            l.compact,
+            view,
+        )?;
         self.nav_button(
             l.open_file,
             UiAction::OpenFile,
@@ -1246,7 +1309,7 @@ impl Renderer {
         Ok(())
     }
 
-    fn draw_unavailable(&mut self, l: &Layout, _view: &UiSnapshot) -> Result<()> {
+    fn draw_unavailable(&mut self, l: &Layout, view: &UiSnapshot) -> Result<()> {
         self.round(l.video, 10.0, PANEL, 1.0);
         self.outline_round(l.video, 10.0, LINE, 1.0);
         let cx = (l.video.left + l.video.right) * 0.5;
@@ -1257,7 +1320,11 @@ impl Renderer {
             SECONDARY,
         );
         self.text(
-            "Film niedostępny",
+            if view.photo.is_some() {
+                "Zdjęcie niedostępne"
+            } else {
+                "Film niedostępny"
+            },
             Rect::new(
                 l.video.left + 12.0,
                 cy - 10.0,
@@ -1270,7 +1337,7 @@ impl Renderer {
             true,
         )?;
         self.text(
-            "Dane filmu pozostają dostępne",
+            "Opis pozostaje dostępny",
             Rect::new(
                 l.video.left + 12.0,
                 cy + 36.0,
@@ -1560,6 +1627,88 @@ impl Renderer {
         }
         self.circle(volume_x, volume_y, 4.0, TEXT, 1.0);
         Ok(())
+    }
+
+    fn draw_photo(&mut self, l: &Layout, view: &UiSnapshot) -> Result<()> {
+        let Some(photo) = &view.photo else {
+            return Ok(());
+        };
+        if photo.ready {
+            if let Some(bitmap) = &self.photo {
+                self.fill(l.video, 0x070809, 1.0);
+                // SAFETY: The retained bitmap belongs to this live D2D device.
+                let size = unsafe { bitmap.GetSize() };
+                let scale = (l.video.width() / size.width).min(l.video.height() / size.height);
+                let width = size.width * scale;
+                let height = size.height * scale;
+                let left = l.video.left + (l.video.width() - width) * 0.5;
+                let top = l.video.top + (l.video.height() - height) * 0.5;
+                let destination = D2D_RECT_F {
+                    left,
+                    top,
+                    right: left + width,
+                    bottom: top + height,
+                };
+                // SAFETY: An open draw batch owns the target. The destination
+                // preserves aspect ratio and contains no borrowed pixel memory.
+                unsafe {
+                    self.d2d.DrawBitmap(
+                        bitmap,
+                        Some(&destination),
+                        1.0,
+                        D2D1_INTERPOLATION_MODE_LINEAR,
+                        None,
+                        None,
+                    );
+                }
+                self.outline_round(l.video, 2.0, LINE, 1.0);
+            }
+        } else if view.is_loading {
+            self.draw_loading(l)?;
+        } else {
+            self.draw_unavailable(l, view)?;
+        }
+        self.draw_post_navigation(l, view)?;
+        for (rect, action, icon, enabled) in [
+            (
+                l.photo_previous,
+                UiAction::PhotoPrevious,
+                Icon::Left,
+                photo.index > 0,
+            ),
+            (
+                l.photo_next,
+                UiAction::PhotoNext,
+                Icon::Right,
+                photo.index + 1 < photo.count,
+            ),
+        ] {
+            if enabled {
+                self.icon_button(rect, action, icon, false, view);
+            } else {
+                self.round(rect, 10.0, PANEL, 1.0);
+                self.icon(icon, rect.inset(12.0), MUTED);
+            }
+        }
+        let label = if photo.count == 0 {
+            "Zdjęcia…".into()
+        } else {
+            format!("{} / {}", photo.index + 1, photo.count)
+        };
+        self.text(&label, l.photo_counter, Font::Medium, TEXT, true, false)?;
+        self.text(
+            "← / →  zdjęcia",
+            Rect::new(
+                l.photo_previous.left,
+                l.photo_previous.bottom + 2.0,
+                l.photo_next.right,
+                l.photo_next.bottom + 15.0,
+            ),
+            Font::Tiny,
+            MUTED,
+            true,
+            false,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1893,6 +2042,27 @@ impl Renderer {
             Icon::Down => {
                 line(0.12, 0.33, 0.5, 0.7);
                 line(0.5, 0.7, 0.88, 0.33);
+            }
+            Icon::Left => {
+                line(0.67, 0.12, 0.3, 0.5);
+                line(0.3, 0.5, 0.67, 0.88);
+            }
+            Icon::Right => {
+                line(0.33, 0.12, 0.7, 0.5);
+                line(0.7, 0.5, 0.33, 0.88);
+            }
+            Icon::Photo => {
+                self.outline_round(
+                    Rect::new(x + w * 0.06, y + h * 0.12, x + w * 0.94, y + h * 0.88),
+                    2.0,
+                    rgb,
+                    1.4,
+                );
+                self.circle(x + w * 0.70, y + h * 0.32, w * 0.08, rgb, 1.0);
+                line(0.12, 0.78, 0.38, 0.42);
+                line(0.38, 0.42, 0.61, 0.74);
+                line(0.61, 0.74, 0.78, 0.57);
+                line(0.78, 0.57, 0.92, 0.80);
             }
             Icon::Play => {
                 line(0.22, 0.08, 0.86, 0.5);

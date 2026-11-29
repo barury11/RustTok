@@ -1,20 +1,28 @@
-//! One bounded, cancellable I/O worker; it never touches the UI or media engine.
+//! Two bounded, cancellable I/O queues, with one shared native cookie session.
+//!
+//! Control requests never cancel a playing transfer. Only selecting another
+//! post, stopping playback or shutdown cancels the separate transfer queue.
 
 use crate::{
-    cache::{DEFAULT_CACHE_BYTES, DiskCache},
-    network::{HttpClient, check_cancelled},
+    cache::{DEFAULT_CACHE_BYTES, DiskCache, MAX_MEDIA_BYTES},
+    media::byte_stream::{ProgressiveWriter, SourceHandle, StartupKind},
+    network::{HttpClient, RequestPolicy, check_cancelled, cookies::CookieSession},
+    renderer::photos::{BgraFrame, MAX_PHOTO_BYTES, PhotoDecoder},
     tiktok::{
         ImportError, MediaSource, Video,
         client::{BrowseRequest, BrowseResult, PostMetadata},
     },
 };
 use std::{
+    cell::Cell,
     collections::VecDeque,
-    path::PathBuf,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver},
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -29,28 +37,71 @@ pub const WORKER_MESSAGE: u32 = WM_APP + 2;
 const MAX_FRESH_POSTS: usize = 64;
 const FRESH_POST_AGE: Duration = Duration::from_secs(5 * 60);
 const MAX_SOURCE_ATTEMPTS: usize = 6;
+static SPOOL_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 enum Task {
     Import(Vec<String>),
     Browse(BrowseRequest),
-    Prepare {
-        video: Video,
-        protected: Vec<PathBuf>,
-    },
+    Photo { video: Video, index: usize },
 }
-struct Job {
+struct TransferTask {
+    video: Video,
+    protected: Vec<PathBuf>,
+    streaming: bool,
+}
+struct Job<T> {
     generation: u64,
-    task: Task,
+    task: T,
     cancel: Arc<AtomicBool>,
 }
-#[derive(Default)]
-struct Queue {
-    pending: Option<Job>,
+struct Queue<T> {
+    pending: Option<Job<T>>,
     stop: bool,
 }
-struct Shared {
-    queue: Mutex<Queue>,
+struct Shared<T> {
+    queue: Mutex<Queue<T>>,
     ready: Condvar,
+}
+
+impl<T> Shared<T> {
+    fn new() -> Self {
+        Self {
+            queue: Mutex::new(Queue {
+                pending: None,
+                stop: false,
+            }),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn next(&self) -> Option<Job<T>> {
+        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        while queue.pending.is_none() && !queue.stop {
+            queue = self.ready.wait(queue).unwrap_or_else(|e| e.into_inner());
+        }
+        if queue.stop {
+            None
+        } else {
+            queue.pending.take()
+        }
+    }
+
+    fn submit(&self, job: Job<T>) {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner()).pending = Some(job);
+        self.ready.notify_one();
+    }
+
+    fn clear(&self) {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner()).pending = None;
+    }
+
+    fn stop(&self) {
+        let mut queue = self.queue.lock().unwrap_or_else(|e| e.into_inner());
+        queue.stop = true;
+        queue.pending = None;
+        drop(queue);
+        self.ready.notify_one();
+    }
 }
 
 pub enum WorkerEvent {
@@ -67,6 +118,22 @@ pub enum WorkerEvent {
         generation: u64,
         result: Result<PreparedVideo, String>,
     },
+    StreamStarted {
+        generation: u64,
+        video: Video,
+        requested_source: String,
+        source: SourceHandle,
+        metadata: Option<PostMetadata>,
+    },
+    StreamFinished {
+        generation: u64,
+        result: Result<(), String>,
+    },
+    PhotoReady {
+        generation: u64,
+        index: usize,
+        result: Result<PreparedPhoto, String>,
+    },
 }
 
 pub struct PreparedVideo {
@@ -76,9 +143,45 @@ pub struct PreparedVideo {
     pub metadata: Option<PostMetadata>,
 }
 
-fn http_client(slot: &mut Option<HttpClient>) -> Result<&HttpClient, ImportError> {
+pub struct PreparedPhoto {
+    pub video: Video,
+    pub requested_source: String,
+    pub index: usize,
+    pub metadata: PostMetadata,
+    pub frame: BgraFrame,
+}
+
+#[derive(Clone)]
+struct EventSink {
+    sender: Sender<WorkerEvent>,
+    target: isize,
+}
+
+impl EventSink {
+    fn send(&self, cancel: &AtomicBool, event: WorkerEvent) -> bool {
+        if cancel.load(Ordering::Acquire) || self.sender.send(event).is_err() {
+            return false;
+        }
+        // SAFETY: Only an integer notification is posted. IoWorker joins both
+        // owned threads before the application destroys its target window.
+        let _ = unsafe {
+            PostMessageW(
+                Some(HWND(self.target as *mut _)),
+                WORKER_MESSAGE,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        };
+        true
+    }
+}
+
+fn http_client<'a>(
+    slot: &'a mut Option<HttpClient>,
+    cookies: &CookieSession,
+) -> Result<&'a HttpClient, ImportError> {
     if slot.is_none() {
-        *slot = Some(HttpClient::new()?);
+        *slot = Some(HttpClient::with_session(cookies.clone())?);
     }
     slot.as_ref()
         .ok_or_else(|| ImportError::Network("Nie można utworzyć sesji HTTPS.".into()))
@@ -91,8 +194,8 @@ struct FreshPost {
     received_at: Instant,
 }
 
-/// This cache and the HTTP cookie session belong to the same worker thread.
-/// Nothing is persisted: a restored session must establish its own HTTP context.
+/// Both queues share these bounded metadata and their native cookie session.
+/// No network call is made while holding this cache's outer mutex.
 #[derive(Default)]
 struct FreshPosts {
     entries: VecDeque<FreshPost>,
@@ -122,18 +225,17 @@ impl FreshPosts {
         // Public profile embeds omit duration and publish a single address
         // without codec metadata. Resolve their full video page first so the
         // provider can select an H.264 source compatible with Windows.
-        if video.duration.is_none() {
-            return;
-        }
         let Some(original_url) = video.original_url.as_deref() else {
             return;
         };
-        let MediaSource::Https(source) = &video.source else {
-            return;
+        let valid_source = match &video.source {
+            MediaSource::Https(source) => {
+                video.duration.is_some() && metadata.media_candidates.contains(source)
+            }
+            MediaSource::Photos(source) => source == original_url && metadata.photo.is_some(),
+            MediaSource::Local(_) => false,
         };
-        if crate::tiktok::validate_tiktok_url(original_url).is_err()
-            || !metadata.media_candidates.contains(source)
-        {
+        if crate::tiktok::validate_tiktok_url(original_url).is_err() || !valid_source {
             return;
         }
         self.entries
@@ -150,15 +252,20 @@ impl FreshPosts {
     fn lookup(&mut self, video: &Video, now: Instant) -> Option<PostMetadata> {
         self.prune(now);
         let original_url = video.original_url.as_deref()?;
-        let MediaSource::Https(source) = &video.source else {
-            return None;
-        };
         self.entries
             .iter()
             .find(|entry| {
                 entry.original_url == original_url
                     && entry.id == video.id
-                    && entry.metadata.media_candidates.contains(source)
+                    && match &video.source {
+                        MediaSource::Https(source) => {
+                            entry.metadata.media_candidates.contains(source)
+                        }
+                        MediaSource::Photos(source) => {
+                            source == original_url && entry.metadata.photo.is_some()
+                        }
+                        MediaSource::Local(_) => false,
+                    }
             })
             .map(|entry| entry.metadata.clone())
     }
@@ -174,7 +281,7 @@ impl FreshPosts {
 /// Refresh exactly the requested post, preserving the user's saved identity.
 fn refresh_post(
     client: &HttpClient,
-    fresh: &mut FreshPosts,
+    fresh: &Mutex<FreshPosts>,
     video: &mut Video,
     referrer: &Url,
     cancel: &AtomicBool,
@@ -189,13 +296,19 @@ fn refresh_post(
         .into_iter()
         .find(|item| item.id == video.id)
         .ok_or_else(|| {
-            ImportError::Unavailable("TikTok zwrócił inny lub niedostępny film.".into())
+            ImportError::Unavailable("TikTok zwrócił inny lub niedostępny post.".into())
         })?;
     let metadata = page.metadata.remove(&refreshed.id);
-    // A redirect or renamed creator must not invalidate saved/result keys.
     refreshed.original_url = video.original_url.clone();
+    if matches!(refreshed.source, MediaSource::Photos(_)) {
+        refreshed.source = MediaSource::Photos(referrer.as_str().into());
+    }
     if let Some(metadata) = &metadata {
-        fresh.remember(&refreshed, metadata, Instant::now());
+        fresh.lock().unwrap_or_else(|e| e.into_inner()).remember(
+            &refreshed,
+            metadata,
+            Instant::now(),
+        );
     }
     *video = refreshed;
     Ok(metadata)
@@ -215,15 +328,7 @@ impl From<ImportError> for DownloadFailure {
     }
 }
 
-fn download_candidates(
-    client: &HttpClient,
-    cache: &mut DiskCache,
-    video: &Video,
-    metadata: Option<&PostMetadata>,
-    referrer: Option<&Url>,
-    protected: &[PathBuf],
-    cancel: &AtomicBool,
-) -> Result<(String, PathBuf), DownloadFailure> {
+fn media_candidates(video: &Video, metadata: Option<&PostMetadata>) -> Vec<String> {
     let mut candidates = metadata
         .map(|metadata| metadata.media_candidates.clone())
         .unwrap_or_default();
@@ -232,198 +337,603 @@ fn download_candidates(
     {
         candidates.insert(0, source.clone());
     }
-    let mut last_error = None;
-    // Keep the provider's H.264 bitrate ordering and published CDN alternatives.
-    for source in candidates.into_iter().take(MAX_SOURCE_ATTEMPTS) {
-        check_cancelled(cancel)?;
-        let parsed = crate::tiktok::validate_media_url(&source)?;
-        let mut refreshable = false;
-        let result = if let Some(path) = cache.lookup(&source) {
-            Ok(path)
-        } else {
-            cache.store_with(&source, protected, |file, limit| {
-                let result = client.download_with_referrer(&parsed, referrer, file, limit, cancel);
-                // Only a network/server failure may warrant new page data.
-                // Disk, quota, format, cancellation and size errors do not.
-                refreshable = matches!(
-                    &result,
-                    Err(ImportError::Network(_) | ImportError::Unavailable(_))
-                );
-                result
-            })
-        };
-        match result {
-            Ok(path) => return Ok((source, path)),
-            Err(ImportError::Cancelled) => return Err(ImportError::Cancelled.into()),
-            Err(error) => last_error = Some(DownloadFailure { error, refreshable }),
-        }
-    }
-    Err(last_error.unwrap_or_else(|| {
-        ImportError::Unavailable("Brak dostępnego strumienia wideo.".into()).into()
-    }))
+    candidates.truncate(MAX_SOURCE_ATTEMPTS);
+    candidates
 }
 
+/// The path is owned by either SourceHandle or this file guard, never both.
+struct CompleteSpool {
+    file: Option<File>,
+    path: PathBuf,
+}
+impl Drop for CompleteSpool {
+    fn drop(&mut self) {
+        self.file.take();
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+enum BodyStorage {
+    Progressive {
+        source: SourceHandle,
+        writer: Option<ProgressiveWriter>,
+    },
+    Complete(CompleteSpool),
+}
+
+struct StartNotice<'a> {
+    sink: &'a EventSink,
+    generation: u64,
+    video: &'a Video,
+    requested_source: &'a str,
+    metadata: Option<&'a PostMetadata>,
+    cancel: &'a AtomicBool,
+    started: &'a Cell<bool>,
+    enabled: bool,
+}
+
+struct DownloadBody<'a> {
+    storage: BodyStorage,
+    notice: StartNotice<'a>,
+}
+
+impl<'a> DownloadBody<'a> {
+    fn new(
+        root: &Path,
+        total: Option<u64>,
+        cancel: Arc<AtomicBool>,
+        notice: StartNotice<'a>,
+    ) -> Result<Self, ImportError> {
+        for _ in 0..32 {
+            let number = SPOOL_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let path = root.join(format!(
+                "rusttok-stream-{}-{number}.media.part",
+                std::process::id()
+            ));
+            let storage = match total {
+                Some(total) => match SourceHandle::create(&path, total, Arc::clone(&cancel)) {
+                    Ok((source, writer)) => BodyStorage::Progressive {
+                        source,
+                        writer: Some(writer),
+                    },
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => return Err(error.into()),
+                },
+                None => match OpenOptions::new().write(true).create_new(true).open(&path) {
+                    Ok(file) => BodyStorage::Complete(CompleteSpool {
+                        file: Some(file),
+                        path,
+                    }),
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(error) => return Err(error.into()),
+                },
+            };
+            return Ok(Self { storage, notice });
+        }
+        Err(ImportError::Unavailable(
+            "Nie można utworzyć pliku strumienia.".into(),
+        ))
+    }
+
+    fn path(&self) -> &Path {
+        match &self.storage {
+            BodyStorage::Progressive { source, .. } => source.path(),
+            BodyStorage::Complete(spool) => &spool.path,
+        }
+    }
+
+    fn finish(&mut self) -> Result<(), ImportError> {
+        match &mut self.storage {
+            BodyStorage::Progressive { writer, .. } => {
+                writer
+                    .take()
+                    .ok_or_else(|| ImportError::Unavailable("Strumień już zamknięty.".into()))?
+                    .finish()?;
+            }
+            BodyStorage::Complete(spool) => {
+                if let Some(mut file) = spool.file.take() {
+                    file.flush()?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Write for DownloadBody<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let count = match &mut self.storage {
+            BodyStorage::Progressive { writer, .. } => writer
+                .as_mut()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "Stream completed"))?
+                .write(bytes)?,
+            BodyStorage::Complete(spool) => spool
+                .file
+                .as_mut()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "Download completed"))?
+                .write(bytes)?,
+        };
+        if self.notice.enabled
+            && !self.notice.started.get()
+            && let BodyStorage::Progressive { source, .. } = &self.storage
+        {
+            let progress = source.snapshot();
+            if progress.startup == StartupKind::FastStart
+                && progress.downloaded_bytes < progress.total_bytes
+            {
+                let accepted = self.notice.sink.send(
+                    self.notice.cancel,
+                    WorkerEvent::StreamStarted {
+                        generation: self.notice.generation,
+                        video: self.notice.video.clone(),
+                        requested_source: self.notice.requested_source.into(),
+                        source: source.clone(),
+                        metadata: self.notice.metadata.cloned(),
+                    },
+                );
+                if !accepted {
+                    source.close();
+                    return Err(io::Error::new(
+                        io::ErrorKind::Interrupted,
+                        "Stream cancelled",
+                    ));
+                }
+                self.notice.started.set(true);
+            }
+        }
+        Ok(count)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match &mut self.storage {
+            BodyStorage::Progressive { writer, .. } => writer.as_mut().map_or(Ok(()), Write::flush),
+            BodyStorage::Complete(spool) => spool.file.as_mut().map_or(Ok(()), Write::flush),
+        }
+    }
+}
+
+enum TransferOutcome {
+    Streamed,
+    Cached { source: String, path: PathBuf },
+}
+
+struct TransferContext<'a> {
+    client: &'a HttpClient,
+    cache: &'a mut DiskCache,
+    protected: &'a [PathBuf],
+    cancel: &'a Arc<AtomicBool>,
+    sink: &'a EventSink,
+    generation: u64,
+    requested_source: &'a str,
+    started: &'a Cell<bool>,
+    streaming: bool,
+}
+
+impl TransferContext<'_> {
+    fn candidates(
+        &mut self,
+        video: &Video,
+        metadata: Option<&PostMetadata>,
+        referrer: Option<&Url>,
+    ) -> Result<TransferOutcome, DownloadFailure> {
+        let mut last_error = None;
+        for address in media_candidates(video, metadata) {
+            check_cancelled(self.cancel)?;
+            let url = crate::tiktok::validate_media_url(&address)?;
+            if let Some(path) = self.cache.lookup(&address) {
+                return Ok(TransferOutcome::Cached {
+                    source: address,
+                    path,
+                });
+            }
+            self.cache.reserve_stream(self.protected)?;
+            let mut candidate = video.clone();
+            candidate.source = MediaSource::Https(address.clone());
+            let notice = StartNotice {
+                sink: self.sink,
+                generation: self.generation,
+                video: &candidate,
+                requested_source: self.requested_source,
+                metadata,
+                cancel: self.cancel,
+                started: self.started,
+                enabled: self.streaming,
+            };
+            let root = self.cache.root().to_path_buf();
+            let limit = MAX_MEDIA_BYTES.min(self.cache.quota_bytes());
+            let transfer =
+                self.client
+                    .download_started(&url, referrer, limit, self.cancel, |length| {
+                        DownloadBody::new(&root, length, Arc::clone(self.cancel), notice)
+                    });
+            let result = transfer.and_then(|(mut body, bytes)| {
+                body.finish()?;
+                if self.started.get() {
+                    return Ok(TransferOutcome::Streamed);
+                }
+                // Unknown lengths, non-faststart MP4 and other containers use
+                // the exact complete-file cache path. No early playback claim.
+                let path = self
+                    .cache
+                    .store_with(&address, self.protected, |file, limit| {
+                        check_cancelled(self.cancel)?;
+                        if bytes == 0 || bytes > limit {
+                            return Err(ImportError::TooLarge);
+                        }
+                        let mut input = File::open(body.path())?.take(limit);
+                        let mut copied = 0u64;
+                        let mut buffer = [0u8; 64 * 1024];
+                        loop {
+                            check_cancelled(self.cancel)?;
+                            let count = input.read(&mut buffer)?;
+                            if count == 0 {
+                                break;
+                            }
+                            file.write_all(&buffer[..count])?;
+                            copied += count as u64;
+                        }
+                        Ok(copied)
+                    })?;
+                Ok(TransferOutcome::Cached {
+                    source: address.clone(),
+                    path,
+                })
+            });
+            match result {
+                Ok(outcome) => return Ok(outcome),
+                Err(error) if self.started.get() => return Err(error.into()),
+                Err(ImportError::Cancelled) => return Err(ImportError::Cancelled.into()),
+                Err(error @ ImportError::RateLimited { .. }) => return Err(error.into()),
+                Err(error) => {
+                    let refreshable = matches!(
+                        &error,
+                        ImportError::Network(_) | ImportError::Unavailable(_)
+                    );
+                    last_error = Some(DownloadFailure { error, refreshable });
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| {
+            ImportError::Unavailable("Brak dostępnego strumienia wideo.".into()).into()
+        }))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn prepare_video(
     client: &HttpClient,
     cache: &mut DiskCache,
-    fresh: &mut FreshPosts,
+    fresh: &Mutex<FreshPosts>,
     mut video: Video,
     protected: &[PathBuf],
-    cancel: &AtomicBool,
-) -> Result<PreparedVideo, ImportError> {
+    cancel: &Arc<AtomicBool>,
+    sink: &EventSink,
+    generation: u64,
+    started: &Cell<bool>,
+    streaming: bool,
+) -> Result<Option<PreparedVideo>, ImportError> {
     check_cancelled(cancel)?;
     let requested_source = match &video.source {
         MediaSource::Https(url) => url.clone(),
-        MediaSource::Local(_) => {
+        MediaSource::Local(_) | MediaSource::Photos(_) => {
             return Err(ImportError::InvalidInput(
-                "Plik lokalny nie wymaga pobrania.".into(),
+                "To źródło nie jest filmem HTTPS.".into(),
             ));
         }
     };
     if let Some(path) = cache.lookup(&requested_source) {
-        return Ok(PreparedVideo {
+        return Ok(Some(PreparedVideo {
             video,
             requested_source,
             path,
             metadata: None,
-        });
+        }));
     }
     let referrer = video
         .original_url
         .as_deref()
         .and_then(|url| crate::tiktok::validate_tiktok_url(url).ok());
-    let mut metadata = fresh.lookup(&video, Instant::now());
+    let mut metadata = fresh
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .lookup(&video, Instant::now());
     let from_fresh_page = metadata.is_some();
     if let Some(referrer) = &referrer
         && !from_fresh_page
     {
-        // Saved/expired posts still bootstrap this process's own session and
-        // renew signed media URLs before contacting the CDN.
         metadata = refresh_post(client, fresh, &mut video, referrer, cancel)?;
     }
-    let first = download_candidates(
+    let mut context = TransferContext {
         client,
         cache,
-        &video,
-        metadata.as_ref(),
-        referrer.as_ref(),
         protected,
         cancel,
-    );
-    let (source, path) = match (first, referrer.as_ref()) {
-        (Ok(prepared), _) => prepared,
-        (Err(failure), Some(referrer)) if from_fresh_page && failure.refreshable => {
-            // Published URLs may expire before the conservative five-minute
-            // TTL. At most one page refresh is allowed; retry never recurses.
+        sink,
+        generation,
+        requested_source: &requested_source,
+        started,
+        streaming,
+    };
+    let first = context.candidates(&video, metadata.as_ref(), referrer.as_ref());
+    let outcome = match (first, referrer.as_ref()) {
+        (Ok(outcome), _) => outcome,
+        (Err(failure), Some(referrer))
+            if from_fresh_page && failure.refreshable && !started.get() =>
+        {
             check_cancelled(cancel)?;
-            fresh.remove(&video);
+            fresh
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&video);
             metadata = refresh_post(client, fresh, &mut video, referrer, cancel)?;
-            download_candidates(
-                client,
-                cache,
-                &video,
-                metadata.as_ref(),
-                Some(referrer),
-                protected,
-                cancel,
-            )
-            .map_err(|failure| failure.error)?
+            context
+                .candidates(&video, metadata.as_ref(), Some(referrer))
+                .map_err(|failure| failure.error)?
         }
         (Err(failure), _) => return Err(failure.error),
     };
-    video.source = MediaSource::Https(source);
-    Ok(PreparedVideo {
+    match outcome {
+        TransferOutcome::Streamed => Ok(None),
+        TransferOutcome::Cached { source, path } => {
+            video.source = MediaSource::Https(source);
+            Ok(Some(PreparedVideo {
+                video,
+                requested_source,
+                path,
+                metadata,
+            }))
+        }
+    }
+}
+
+fn download_photo(
+    client: &HttpClient,
+    decoder: &PhotoDecoder,
+    metadata: &PostMetadata,
+    index: usize,
+    referrer: &Url,
+    cancel: &AtomicBool,
+) -> Result<BgraFrame, DownloadFailure> {
+    let image = metadata
+        .photo
+        .as_ref()
+        .and_then(|post| post.images.get(index))
+        .ok_or_else(|| ImportError::InvalidInput("Nie ma zdjęcia o tym numerze.".into()))?;
+    let mut last_error = None;
+    for address in &image.urls {
+        check_cancelled(cancel)?;
+        let url = crate::tiktok::validate_media_url(address)?;
+        let result = client.get_bytes_with_referrer(
+            &url,
+            RequestPolicy::PublicHttps,
+            Some(referrer),
+            MAX_PHOTO_BYTES,
+            cancel,
+        );
+        match result {
+            Ok((bytes, _)) => {
+                check_cancelled(cancel)?;
+                match decoder.decode(&bytes) {
+                    Ok(frame) => {
+                        check_cancelled(cancel)?;
+                        return Ok(frame);
+                    }
+                    Err(error) => {
+                        last_error = Some(DownloadFailure {
+                            error: ImportError::Unavailable(format!(
+                                "Nie można zdekodować zdjęcia: {error}"
+                            )),
+                            refreshable: false,
+                        })
+                    }
+                }
+            }
+            Err(ImportError::Cancelled) => return Err(ImportError::Cancelled.into()),
+            Err(error @ ImportError::RateLimited { .. }) => return Err(error.into()),
+            Err(error) => {
+                let refreshable = matches!(
+                    &error,
+                    ImportError::Network(_) | ImportError::Unavailable(_)
+                );
+                last_error = Some(DownloadFailure { error, refreshable });
+            }
+        }
+    }
+    Err(last_error
+        .unwrap_or_else(|| ImportError::Unavailable("Brak dostępnego zdjęcia.".into()).into()))
+}
+
+fn prepare_photo(
+    client: &HttpClient,
+    decoder: &PhotoDecoder,
+    fresh: &Mutex<FreshPosts>,
+    mut video: Video,
+    index: usize,
+    cancel: &AtomicBool,
+) -> Result<PreparedPhoto, ImportError> {
+    let MediaSource::Photos(requested_source) = &video.source else {
+        return Err(ImportError::InvalidInput(
+            "To źródło nie jest postem ze zdjęciami.".into(),
+        ));
+    };
+    let requested_source = requested_source.clone();
+    let referrer = crate::tiktok::validate_tiktok_url(&requested_source)?;
+    let mut metadata = fresh
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .lookup(&video, Instant::now());
+    let from_fresh_page = metadata.is_some();
+    if !from_fresh_page {
+        metadata = refresh_post(client, fresh, &mut video, &referrer, cancel)?;
+    }
+    let mut metadata = metadata
+        .ok_or_else(|| ImportError::Unavailable("Brak danych postu ze zdjęciami.".into()))?;
+    let first = download_photo(client, decoder, &metadata, index, &referrer, cancel);
+    let frame = match first {
+        Ok(frame) => frame,
+        Err(failure) if from_fresh_page && failure.refreshable => {
+            check_cancelled(cancel)?;
+            fresh
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&video);
+            metadata =
+                refresh_post(client, fresh, &mut video, &referrer, cancel)?.ok_or_else(|| {
+                    ImportError::Unavailable("Brak odświeżonych danych zdjęć.".into())
+                })?;
+            download_photo(client, decoder, &metadata, index, &referrer, cancel)
+                .map_err(|failure| failure.error)?
+        }
+        Err(failure) => return Err(failure.error),
+    };
+    Ok(PreparedPhoto {
         video,
         requested_source,
-        path,
+        index,
         metadata,
+        frame,
     })
 }
 
 pub struct IoWorker {
-    shared: Arc<Shared>,
+    shared: Arc<Shared<Task>>,
+    transfers: Arc<Shared<TransferTask>>,
     thread: Option<JoinHandle<()>>,
+    transfer_thread: Option<JoinHandle<()>>,
     active_cancel: Arc<AtomicBool>,
+    stream_cancel: Arc<AtomicBool>,
     pub events: Receiver<WorkerEvent>,
     generation: u64,
 }
 
 impl IoWorker {
-    pub fn new(hwnd: HWND, cache_root: PathBuf) -> std::io::Result<Self> {
-        let shared = Arc::new(Shared {
-            queue: Mutex::new(Queue::default()),
-            ready: Condvar::new(),
-        });
-        let thread_shared = Arc::clone(&shared);
+    pub fn new(hwnd: HWND, cache_root: PathBuf, cookies: CookieSession) -> io::Result<Self> {
+        let shared = Arc::new(Shared::<Task>::new());
+        let transfers = Arc::new(Shared::<TransferTask>::new());
+        let fresh = Arc::new(Mutex::new(FreshPosts::default()));
         let (sender, events) = mpsc::channel();
-        let target = hwnd.0 as isize;
-        let thread = thread::Builder::new()
-            .name("rusttok-io".into())
+        let sink = EventSink {
+            sender,
+            target: hwnd.0 as isize,
+        };
+        let transfer_queue = Arc::clone(&transfers);
+        let transfer_fresh = Arc::clone(&fresh);
+        let transfer_cookies = cookies.clone();
+        let transfer_sink = sink.clone();
+        let transfer_thread = thread::Builder::new()
+            .name("rusttok-transfer".into())
             .spawn(move || {
                 let mut cache = DiskCache::new(cache_root, DEFAULT_CACHE_BYTES).ok();
                 let mut http = None;
-                let mut fresh = FreshPosts::default();
-                loop {
-                    let job = {
-                        let mut queue = thread_shared
-                            .queue
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
-                        while queue.pending.is_none() && !queue.stop {
-                            queue = thread_shared
-                                .ready
-                                .wait(queue)
-                                .unwrap_or_else(|e| e.into_inner());
+                while let Some(job) = transfer_queue.next() {
+                    let started = Cell::new(false);
+                    let result = (|| {
+                        let client = http_client(&mut http, &transfer_cookies)?;
+                        let cache = cache.as_mut().ok_or_else(|| {
+                            ImportError::Unavailable("Cache dyskowy jest niedostępny.".into())
+                        })?;
+                        prepare_video(
+                            client,
+                            cache,
+                            &transfer_fresh,
+                            job.task.video,
+                            &job.task.protected,
+                            &job.cancel,
+                            &transfer_sink,
+                            job.generation,
+                            &started,
+                            job.task.streaming,
+                        )
+                    })();
+                    let event = if started.get() {
+                        WorkerEvent::StreamFinished {
+                            generation: job.generation,
+                            result: result
+                                .map(|_| ())
+                                .map_err(|error: ImportError| error.to_string()),
                         }
-                        if queue.stop {
-                            break;
+                    } else {
+                        WorkerEvent::Prepared {
+                            generation: job.generation,
+                            result: result
+                                .and_then(|value| {
+                                    value.ok_or_else(|| {
+                                        ImportError::Unavailable(
+                                            "Nie opublikowano źródła wideo.".into(),
+                                        )
+                                    })
+                                })
+                                .map_err(|error| error.to_string()),
                         }
-                        queue.pending.take().expect("queue predicate checked")
                     };
-                    let result = match job.task {
+                    transfer_sink.send(&job.cancel, event);
+                }
+            })?;
+        let thread_shared = Arc::clone(&shared);
+        let thread = match thread::Builder::new()
+            .name("rusttok-io".into())
+            .spawn(move || {
+                let mut http = None;
+                let mut decoder: Option<PhotoDecoder> = None;
+                while let Some(job) = thread_shared.next() {
+                    let event = match job.task {
                         Task::Import(inputs) => {
                             let result = (|| {
                                 let mut videos = Vec::new();
                                 for input in inputs {
-                                    if job.cancel.load(Ordering::Acquire) {
-                                        return Err("Anulowano import.".into());
-                                    }
+                                    check_cancelled(&job.cancel)?;
                                     let found = if input.contains("://") {
-                                        let client =
-                                            http_client(&mut http).map_err(|e| e.to_string())?;
-                                        crate::network::resolve_input_with_client(
-                                            &input,
-                                            client,
-                                            &job.cancel,
-                                        )
+                                        let client = http_client(&mut http, &cookies)?;
+                                        if crate::tiktok::validate_tiktok_url(input.trim()).is_ok()
+                                        {
+                                            let page = crate::network::browse(
+                                                client,
+                                                &BrowseRequest::Video(input),
+                                                &job.cancel,
+                                            )?;
+                                            fresh
+                                                .lock()
+                                                .unwrap_or_else(|e| e.into_inner())
+                                                .remember_page(&page, Instant::now());
+                                            page.videos
+                                        } else {
+                                            crate::network::resolve_input_with_client(
+                                                &input,
+                                                client,
+                                                &job.cancel,
+                                            )?
+                                        }
                                     } else {
-                                        crate::tiktok::import_local(std::path::Path::new(
+                                        crate::tiktok::import_local(Path::new(
                                             input.trim().trim_matches('"'),
-                                        ))
-                                    }
-                                    .map_err(|e| e.to_string())?;
+                                        ))?
+                                    };
                                     videos.extend(found);
                                     if videos.len() > crate::app::MAX_SESSION_ITEMS {
-                                        return Err("Lista przekracza limit 10 000 filmów.".into());
+                                        return Err(ImportError::TooLarge);
                                     }
                                 }
                                 Ok(videos)
-                            })();
+                            })()
+                            .map_err(|error: ImportError| error.to_string());
                             WorkerEvent::Imported {
                                 generation: job.generation,
                                 result,
                             }
                         }
                         Task::Browse(request) => {
-                            let result = http_client(&mut http)
+                            let result = http_client(&mut http, &cookies)
                                 .and_then(|client| {
                                     crate::network::browse(client, &request, &job.cancel)
                                 })
-                                .map_err(|e| e.to_string());
+                                .map_err(|error| error.to_string());
                             if !job.cancel.load(Ordering::Acquire)
                                 && let Ok(page) = &result
                             {
-                                fresh.remember_page(page, Instant::now());
+                                fresh
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .remember_page(page, Instant::now());
                             }
                             WorkerEvent::Browsed {
                                 generation: job.generation,
@@ -431,69 +941,71 @@ impl IoWorker {
                                 result,
                             }
                         }
-                        Task::Prepare { video, protected } => {
+                        Task::Photo { video, index } => {
                             let result = (|| {
-                                let client = http_client(&mut http)?;
-                                let cache = cache.as_mut().ok_or_else(|| {
-                                    ImportError::Unavailable(
-                                        "Cache dyskowy jest niedostępny.".into(),
-                                    )
-                                })?;
-                                prepare_video(
+                                check_cancelled(&job.cancel)?;
+                                let client = http_client(&mut http, &cookies)?;
+                                if decoder.is_none() {
+                                    decoder = Some(PhotoDecoder::new().map_err(|error| {
+                                        ImportError::Unavailable(format!(
+                                            "Dekoder zdjęć jest niedostępny: {error}"
+                                        ))
+                                    })?);
+                                }
+                                prepare_photo(
                                     client,
-                                    cache,
-                                    &mut fresh,
+                                    decoder.as_ref().expect("initialized decoder"),
+                                    &fresh,
                                     video,
-                                    &protected,
+                                    index,
                                     &job.cancel,
                                 )
                             })()
-                            .map_err(|e: ImportError| e.to_string());
-                            WorkerEvent::Prepared {
+                            .map_err(|error: ImportError| error.to_string());
+                            WorkerEvent::PhotoReady {
                                 generation: job.generation,
+                                index,
                                 result,
                             }
                         }
                     };
-                    if !job.cancel.load(Ordering::Acquire) && sender.send(result).is_ok() {
-                        // SAFETY: Only integer data is posted. Drop joins this worker
-                        // before the application destroys the target window.
-                        let _ = unsafe {
-                            PostMessageW(
-                                Some(HWND(target as *mut _)),
-                                WORKER_MESSAGE,
-                                WPARAM(0),
-                                LPARAM(0),
-                            )
-                        };
-                    }
+                    sink.send(&job.cancel, event);
                 }
-            })?;
+            }) {
+            Ok(thread) => thread,
+            Err(error) => {
+                transfers.stop();
+                let _ = transfer_thread.join();
+                return Err(error);
+            }
+        };
         Ok(Self {
             shared,
+            transfers,
             thread: Some(thread),
+            transfer_thread: Some(transfer_thread),
             active_cancel: Arc::new(AtomicBool::new(false)),
+            stream_cancel: Arc::new(AtomicBool::new(false)),
             events,
             generation: 0,
         })
     }
 
-    fn submit(&mut self, task: Task) -> u64 {
-        self.active_cancel.store(true, Ordering::Release);
-        self.active_cancel = Arc::new(AtomicBool::new(false));
+    fn next_generation(&mut self) -> u64 {
         self.generation = self.generation.wrapping_add(1);
-        let job = Job {
-            generation: self.generation,
+        self.generation
+    }
+
+    fn submit(&mut self, task: Task) -> u64 {
+        self.cancel();
+        self.active_cancel = Arc::new(AtomicBool::new(false));
+        let generation = self.next_generation();
+        self.shared.submit(Job {
+            generation,
             task,
             cancel: Arc::clone(&self.active_cancel),
-        };
-        self.shared
-            .queue
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pending = Some(job);
-        self.shared.ready.notify_one();
-        self.generation
+        });
+        generation
     }
 
     pub fn import(&mut self, inputs: Vec<String>) -> u64 {
@@ -502,29 +1014,52 @@ impl IoWorker {
     pub fn browse(&mut self, request: BrowseRequest) -> u64 {
         self.submit(Task::Browse(request))
     }
+    pub fn photo(&mut self, video: Video, index: usize) -> u64 {
+        self.cancel_stream();
+        self.submit(Task::Photo { video, index })
+    }
     pub fn prepare(&mut self, video: Video, protected: Vec<PathBuf>) -> u64 {
-        self.submit(Task::Prepare { video, protected })
+        self.submit_transfer(video, protected, true)
+    }
+    pub fn prepare_cached(&mut self, video: Video, protected: Vec<PathBuf>) -> u64 {
+        self.submit_transfer(video, protected, false)
+    }
+    fn submit_transfer(&mut self, video: Video, protected: Vec<PathBuf>, streaming: bool) -> u64 {
+        self.cancel();
+        self.cancel_stream();
+        self.stream_cancel = Arc::new(AtomicBool::new(false));
+        let generation = self.next_generation();
+        self.transfers.submit(Job {
+            generation,
+            task: TransferTask {
+                video,
+                protected,
+                streaming,
+            },
+            cancel: Arc::clone(&self.stream_cancel),
+        });
+        generation
     }
     pub fn cancel(&mut self) {
         self.active_cancel.store(true, Ordering::Release);
-        self.shared
-            .queue
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pending = None;
+        self.shared.clear();
+    }
+    pub fn cancel_stream(&mut self) {
+        self.stream_cancel.store(true, Ordering::Release);
+        self.transfers.clear();
     }
 }
 
 impl Drop for IoWorker {
     fn drop(&mut self) {
         self.cancel();
-        self.shared
-            .queue
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .stop = true;
-        self.shared.ready.notify_one();
+        self.cancel_stream();
+        self.shared.stop();
+        self.transfers.stop();
         if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        if let Some(thread) = self.transfer_thread.take() {
             let _ = thread.join();
         }
     }
@@ -533,6 +1068,82 @@ impl Drop for IoWorker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comments_do_not_cancel_or_replace_the_active_transfer_queue() {
+        let (_, events) = mpsc::channel();
+        let mut worker = IoWorker {
+            shared: Arc::new(Shared::new()),
+            transfers: Arc::new(Shared::new()),
+            thread: None,
+            transfer_thread: None,
+            active_cancel: Arc::new(AtomicBool::new(false)),
+            stream_cancel: Arc::new(AtomicBool::new(false)),
+            events,
+            generation: 0,
+        };
+        let first = worker.prepare(video(1), Vec::new());
+        let playing_cancel = Arc::clone(&worker.stream_cancel);
+        let comments = worker.browse(BrowseRequest::Comments {
+            video_id: "1".into(),
+        });
+        assert_ne!(first, comments);
+        assert!(!playing_cancel.load(Ordering::Acquire));
+        assert_eq!(
+            worker
+                .transfers
+                .queue
+                .lock()
+                .unwrap()
+                .pending
+                .as_ref()
+                .unwrap()
+                .generation,
+            first
+        );
+        worker.cancel();
+        assert!(!playing_cancel.load(Ordering::Acquire));
+        let second = worker.prepare_cached(video(2), Vec::new());
+        assert!(playing_cancel.load(Ordering::Acquire));
+        let second_cancel = Arc::clone(&worker.stream_cancel);
+        let queue = worker.transfers.queue.lock().unwrap();
+        let pending = queue.pending.as_ref().unwrap();
+        assert_eq!(pending.generation, second);
+        assert!(!pending.task.streaming);
+        drop(queue);
+        worker.cancel_stream();
+        assert!(second_cancel.load(Ordering::Acquire));
+        assert!(worker.transfers.queue.lock().unwrap().pending.is_none());
+    }
+
+    #[test]
+    fn fresh_photo_metadata_matches_saved_post_without_duration_or_cdn_identity() {
+        use crate::tiktok::photo::{PhotoImage, PhotoPost};
+        let now = Instant::now();
+        let mut photo = video(1);
+        photo.duration = None;
+        photo.original_url = Some("https://www.tiktok.com/@creator/photo/1".into());
+        photo.source = MediaSource::Photos(photo.original_url.clone().unwrap());
+        let metadata = PostMetadata {
+            photo: Some(PhotoPost {
+                title: "Photo post".into(),
+                images: vec![PhotoImage {
+                    urls: vec!["https://p16.tiktokcdn.com/a.jpeg".into()],
+                    width: Some(100),
+                    height: Some(200),
+                }],
+                music: None,
+            }),
+            ..PostMetadata::default()
+        };
+        let mut fresh = FreshPosts::default();
+        fresh.remember(&photo, &metadata, now);
+        assert_eq!(fresh.lookup(&photo, now), Some(metadata));
+        let mut foreign = photo.clone();
+        foreign.source = MediaSource::Photos("https://www.tiktok.com/@creator/photo/2".into());
+        assert!(fresh.lookup(&foreign, now).is_none());
+        assert!(fresh.lookup(&photo, now + FRESH_POST_AGE).is_none());
+    }
 
     fn video(id: usize) -> Video {
         Video {

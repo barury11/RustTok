@@ -238,7 +238,10 @@ mod probe {
                 (report, Some(result))
             }
             Err(error) => {
-                let status = if matches!(error, ImportError::Unavailable(_)) {
+                let status = if matches!(
+                    error,
+                    ImportError::Unavailable(_) | ImportError::MissingPostData
+                ) {
                     "unavailable"
                 } else {
                     "failed"
@@ -258,11 +261,21 @@ mod probe {
     }
 
     fn videos_valid(result: &BrowseResult) -> bool {
-        !result.videos.is_empty() && result.videos.iter().all(|video| {
-            let Some(metadata) = result.metadata.get(&video.id) else { return false };
-            matches!(&video.source, MediaSource::Https(source) if metadata.media_candidates.contains(source))
-                && video.original_url.is_some()
-        })
+        !result.videos.is_empty()
+            && result.videos.iter().all(|video| {
+                let Some(metadata) = result.metadata.get(&video.id) else {
+                    return false;
+                };
+                video.original_url.is_some()
+                    && match &video.source {
+                        MediaSource::Https(source) => metadata.media_candidates.contains(source),
+                        MediaSource::Photos(_) => metadata
+                            .photo
+                            .as_ref()
+                            .is_some_and(|post| !post.images.is_empty()),
+                        MediaSource::Local(_) => false,
+                    }
+            })
     }
 
     // Never serialize response bodies, captions, comments, headers, signed
@@ -272,6 +285,10 @@ mod probe {
         match error {
             ImportError::InvalidInput(_) => json!({"kind":"invalid_input"}),
             ImportError::Unavailable(_) => json!({"kind":"unavailable_or_unsupported_response"}),
+            ImportError::MissingPostData => json!({"kind":"missing_public_post_data"}),
+            ImportError::RateLimited { retry_at_unix } => {
+                json!({"kind":"rate_limited","retry_at_unix":retry_at_unix})
+            }
             ImportError::TooLarge => json!({"kind":"response_size_limit"}),
             ImportError::Cancelled => json!({"kind":"cancelled"}),
             ImportError::Network(_) => json!({"kind":"network_or_http_status"}),

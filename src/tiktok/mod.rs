@@ -14,8 +14,10 @@ use std::{
 };
 use url::{Host, Url};
 
+pub mod auth;
 pub mod client;
 pub mod display_api;
+pub mod photo;
 
 pub use client::{BrowseRequest, BrowseResult, Comment, PostMetadata, Profile, parse_response};
 
@@ -28,6 +30,8 @@ pub const MAX_URL_BYTES: usize = 16 * 1024;
 pub enum MediaSource {
     Local(PathBuf),
     Https(String),
+    /// Original public post URL. Expiring image addresses live in PostMetadata.
+    Photos(String),
 }
 
 impl MediaSource {
@@ -36,7 +40,7 @@ impl MediaSource {
             Self::Local(path) => Url::from_file_path(path)
                 .map(|url| url.into())
                 .unwrap_or_else(|()| path.to_string_lossy().into_owned()),
-            Self::Https(url) => url.clone(),
+            Self::Https(url) | Self::Photos(url) => url.clone(),
         }
     }
 }
@@ -65,8 +69,14 @@ pub struct Playlist {
 pub enum ImportError {
     InvalidInput(String),
     Unavailable(String),
+    /// A valid public HTML app shell omitted the requested post scope. This
+    /// narrow state is distinct from denial, challenges and malformed data.
+    MissingPostData,
     TooLarge,
     Cancelled,
+    RateLimited {
+        retry_at_unix: Option<u64>,
+    },
     Network(String),
     Io(std::io::Error),
     Json(serde_json::Error),
@@ -79,7 +89,13 @@ impl fmt::Display for ImportError {
                 f.write_str(message)
             }
             Self::TooLarge => f.write_str("This source exceeds the configured size limit."),
+            Self::MissingPostData => {
+                f.write_str("Publiczna strona TikToka nie zawiera danych wskazanego posta.")
+            }
             Self::Cancelled => f.write_str("Import cancelled."),
+            Self::RateLimited { .. } => {
+                f.write_str("TikTok ograniczył liczbę żądań. Odczekaj przed ponowną próbą.")
+            }
             Self::Io(error) => write!(f, "Could not read or save the file: {error}"),
             Self::Json(error) => write!(f, "Invalid JSON document: {error}"),
         }
@@ -303,6 +319,18 @@ pub fn parse_playlist(data: &[u8], local_base: Option<&Path>) -> Result<Vec<Vide
         }
         match &mut video.source {
             MediaSource::Https(value) => *value = validate_media_url(value)?.into(),
+            MediaSource::Photos(value) => {
+                let mut url = validate_tiktok_url(value)?;
+                if video_id_from_url(&url).as_deref() != Some(video.id.as_str())
+                    || !url.path().split('/').any(|part| part == "photo")
+                {
+                    return Err(ImportError::InvalidInput(
+                        "A photo source must identify its original TikTok photo post.".into(),
+                    ));
+                }
+                url.set_query(None);
+                *value = url.into();
+            }
             MediaSource::Local(path) => {
                 let base = local_base.ok_or_else(|| {
                     ImportError::InvalidInput(
@@ -341,8 +369,10 @@ pub fn parse_public_page(html: &str, canonical: &Url) -> Result<Video, ImportErr
 fn video_id_from_url(url: &Url) -> Option<String> {
     let segments: Vec<_> = url.path_segments()?.collect();
     segments.windows(2).find_map(|pair| {
-        (pair[0] == "video" && !pair[1].is_empty() && pair[1].bytes().all(|b| b.is_ascii_digit()))
-            .then(|| pair[1].to_owned())
+        (matches!(pair[0], "video" | "photo")
+            && !pair[1].is_empty()
+            && pair[1].bytes().all(|b| b.is_ascii_digit()))
+        .then(|| pair[1].to_owned())
     })
 }
 
