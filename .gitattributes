@@ -1,0 +1,2 @@
+# Dependency-notice hashes must match across Linux and Windows checkouts.
+Cargo.lock text eol=lf

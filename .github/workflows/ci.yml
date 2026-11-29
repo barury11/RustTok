@@ -30,6 +30,21 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked --all-targets
+      - name: Generate locked dependency notices
+        run: |
+          cargo fetch --locked
+          rustup component add rust-docs --toolchain 1.100.1
+          python3 scripts/generate-notices.py
+      - name: Share dependency notices with Windows
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: RustTok-dependency-notices
+          path: |
+            THIRD_PARTY_NOTICES.txt
+            RUST-STANDARD-LIBRARY-NOTICES.html
+            docs/dependency-notices.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Generate synthetic streaming fixture
         run: |
           if ! command -v ffmpeg >/dev/null; then
@@ -149,11 +164,22 @@ jobs:
           cargo run --locked --release --target ${{ matrix.target }} --example photo_probe -- ./test-output/native-photo-provider.json
           if ($LASTEXITCODE -ne 0) { throw 'Public native photo decoding failed; inspect native-photo-provider.json.' }
           ./scripts/photo-smoke.ps1 -Executable ./target/${{ matrix.target }}/release/rusttok.exe -Output ./test-output
+      - name: Export native captures for review
+        if: ${{ !cancelled() && matrix.arch == 'x64' && steps.native_build.outcome == 'success' }}
+        shell: pwsh
+        run: ./scripts/capture-review.ps1 -Output ./test-output
+      - name: Download dependency notices
+        id: dependency_notices
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          name: RustTok-dependency-notices
+          path: .
       - name: Package executable and instructions
         id: package
         # Keep a failed run inspectable, without treating its binaries as a
         # verified release. Runtime failures still fail the job above.
-        if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.dependency_notices.outcome == 'success' }}
         shell: pwsh
         run: |
           ./scripts/package.ps1 -Architecture ${{ matrix.arch }} -Target ${{ matrix.target }}
